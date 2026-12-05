@@ -26,7 +26,7 @@ except ImportError:  # pywin32 ещё не установлен
 BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 LOG = logging.getLogger(__name__)
 
@@ -39,8 +39,16 @@ def normalize_target(target: str | os.PathLike[str]) -> str:
     return os.path.normcase(os.path.normpath(os.path.abspath(str(target)))).casefold()
 
 
-def make_id(target: str | os.PathLike[str]) -> str:
+def make_id(target: str | os.PathLike[str], args: tuple[str, ...] = ()) -> str:
+    """Стабильный id. Аргументы входят в id: у одного exe бывают режимы.
+
+    «Riot Client» и «League of Legends» — один и тот же RiotClientServices.exe
+    с разными аргументами, поэтому id должен различаться.
+    """
+
     normalized = normalize_target(target)
+    if args:
+        normalized = normalized + "\x00" + "\x1f".join(str(arg) for arg in args)
     return hashlib.sha1(normalized.encode("utf-8")).hexdigest()[:12]
 
 
@@ -154,6 +162,22 @@ def _prefer(candidate: AppInfo, current: AppInfo) -> bool:
     return candidate.name.casefold() < current.name.casefold()
 
 
+def _collapse_same_names(apps: list[AppInfo]) -> list[AppInfo]:
+    """Один exe с одинаковым названием — одна строка.
+
+    Discord регистрирует два ярлыка: обычный и через --processStart.
+    Это не два приложения, поэтому оставляем вариант без аргументов.
+    """
+
+    by_key: dict[tuple[str, str], AppInfo] = {}
+    for app in apps:
+        key = (normalize_target(app.target), app.name.casefold())
+        current = by_key.get(key)
+        if current is None or _prefer(app, current):
+            by_key[key] = app
+    return list(by_key.values())
+
+
 def _discover_start_menu(
     config: dict[str, Any], never_close: set[str]
 ) -> list[AppInfo]:
@@ -164,7 +188,7 @@ def _discover_start_menu(
         )
 
     shell = win32com.client.Dispatch("WScript.Shell")
-    found: dict[str, AppInfo] = {}
+    found: dict[tuple[str, tuple[str, ...]], AppInfo] = {}
 
     for directory in _shortcut_directories():
         for shortcut_path in directory.rglob("*.lnk"):
@@ -193,7 +217,7 @@ def _discover_start_menu(
                 arguments = parse_arguments(shortcut.Arguments)
                 working_directory = (shortcut.WorkingDirectory or "").strip()
                 app = AppInfo(
-                    id=make_id(target),
+                    id=make_id(target, arguments),
                     name=name,
                     target=str(target),
                     args=arguments,
@@ -203,14 +227,14 @@ def _discover_start_menu(
                     protected=process_name in never_close,
                 )
 
-                key = normalize_target(target)
+                key = (normalize_target(target), arguments)
                 current = found.get(key)
                 if current is None or _prefer(app, current):
                     found[key] = app
             except Exception as error:  # один битый ярлык не должен ломать скан
                 LOG.warning("Не удалось прочитать ярлык %s: %s", shortcut_path, error)
 
-    return list(found.values())
+    return _collapse_same_names(list(found.values()))
 
 
 def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]:
@@ -254,7 +278,7 @@ def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]
         working_directory = str(item.get("working_directory", "")).strip()
         result.append(
             AppInfo(
-                id=make_id(target),
+                id=make_id(target, args),
                 name=name,
                 target=str(target),
                 args=args,
@@ -271,11 +295,11 @@ def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]
 
 
 def _merge_apps(auto_apps: list[AppInfo], manual_apps: list[AppInfo]) -> list[AppInfo]:
-    merged: dict[str, AppInfo] = {
-        normalize_target(app.target): app for app in auto_apps
+    merged: dict[tuple[str, tuple[str, ...]], AppInfo] = {
+        (normalize_target(app.target), app.args): app for app in auto_apps
     }
     for app in manual_apps:
-        merged[normalize_target(app.target)] = app
+        merged[(normalize_target(app.target), app.args)] = app
     return sorted(merged.values(), key=lambda app: app.name.casefold())
 
 

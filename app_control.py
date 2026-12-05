@@ -69,6 +69,17 @@ def app_family_prefix(app: AppInfo) -> str:
     return Path(app.target).stem.casefold()[:FAMILY_PREFIX_LENGTH]
 
 
+def app_group_key(app: AppInfo) -> str:
+    """Ключ группы: один exe может запускаться с разными аргументами.
+
+    «Riot Client», «League of Legends» и «Teamfight Tactics» — это один
+    RiotClientServices.exe с разными параметрами. Для закрытия они должны
+    считаться одной группой, иначе выбор игры закрывал бы лаунчер.
+    """
+
+    return os.path.normcase(os.path.abspath(app.target))
+
+
 def _norm_dir(path: str | Path) -> str:
     return os.path.normcase(os.path.normpath(str(path)))
 
@@ -132,6 +143,25 @@ def _create_time(process: psutil.Process) -> float:
         return 0.0
 
 
+def _iter_processes(attrs: list[str]):
+    """Перебор процессов, устойчивый к гонкам.
+
+    psutil может бросить NoSuchProcess/AccessDenied прямо из генератора,
+    если процесс исчез между листингом и чтением атрибутов. Обычный for
+    такие ошибки не ловит — оборачиваем получение каждого элемента.
+    """
+
+    iterator = psutil.process_iter(attrs)
+    while True:
+        try:
+            process = next(iterator)
+        except StopIteration:
+            break
+        except (psutil.Error, OSError):
+            continue
+        yield process
+
+
 def running_process_snapshot() -> ProcessSnapshot:
     """Один проход по процессам: имена и каталоги запущенных exe."""
 
@@ -139,7 +169,7 @@ def running_process_snapshot() -> ProcessSnapshot:
     names: set[str] = set()
     by_dir: dict[str, list[str]] = {}
 
-    for process in psutil.process_iter(["pid", "name", "exe"]):
+    for process in _iter_processes(["pid", "name", "exe"]):
         try:
             if process.info["pid"] in protected:
                 continue
@@ -194,7 +224,7 @@ def _matching_processes(app: AppInfo) -> list[psutil.Process]:
     protected = _protected_pids()
 
     result: list[psutil.Process] = []
-    for process in psutil.process_iter(["pid", "name", "exe"]):
+    for process in _iter_processes(["pid", "name", "exe"]):
         try:
             if process.info["pid"] in protected:
                 continue
@@ -330,19 +360,37 @@ def close_app(app: AppInfo) -> tuple[int, list[str]]:
         except psutil.NoSuchProcess:
             continue
         except psutil.AccessDenied:
-            errors.append(f"{app.name}: нет прав на процесс {process.pid}")
+            errors.append(
+                f"{app.name}: нет прав на процесс {process.pid} "
+                "(запущен от администратора?)"
+            )
         except psutil.Error as error:
             errors.append(f"{app.name}: {error}")
 
     if ordered:
-        _, alive = psutil.wait_procs(ordered, timeout=3)
+        try:
+            _, alive = psutil.wait_procs(ordered, timeout=3)
+        except psutil.Error:
+            # wait_procs может бросить AccessDenied/NoSuchProcess, если процесс
+            # завершился или недоступен. Не считаем это фатальной ошибкой:
+            # просто проверяем, кто ещё жив, и добиваем.
+            alive = []
+            for process in ordered:
+                try:
+                    if process.is_running():
+                        alive.append(process)
+                except psutil.Error:
+                    continue
         for process in alive:
             try:
                 process.kill()
             except psutil.NoSuchProcess:
                 continue
             except psutil.AccessDenied:
-                errors.append(f"{app.name}: не удалось принудительно закрыть {process.pid}")
+                errors.append(
+                    f"{app.name}: не удалось принудительно закрыть {process.pid} "
+                    "(запущен от администратора?)"
+                )
             except psutil.Error as error:
                 errors.append(f"{app.name}: {error}")
 
@@ -362,23 +410,44 @@ def plan_actions(
     if snapshot is None:
         snapshot = running_process_snapshot()
 
+    groups: dict[str, list[AppInfo]] = {}
+    for app in apps:
+        groups.setdefault(app_group_key(app), []).append(app)
+
     to_close: list[AppInfo] = []
     to_launch: list[AppInfo] = []
     skipped: list[AppInfo] = []
     protected_skipped: list[AppInfo] = []
 
-    for app in apps:
-        running_now = snapshot.matches(app)
-        if app.id in selected:
-            if running_now:
-                skipped.append(app)
-            else:
-                to_launch.append(app)
+    for group in groups.values():
+        chosen = [app for app in group if app.id in selected]
+        running_now = any(snapshot.matches(app) for app in group)
+
+        if chosen:
+            if not running_now:
+                # Запускаем только один вариант: самый конкретный (с аргументами).
+                # При равенстве остаётся первый по порядку списка.
+                to_launch.append(max(chosen, key=lambda app: len(app.args)))
+                continue
+
+            # Группа уже работает. Если это лаунчер с несколькими режимами
+            # (Riot: клиент, League, TFT), выбранный режим нужно передать
+            # работающему лаунчеру — он сам откроет игру.
+            variants = {app.args for app in group}
+            if len(variants) > 1:
+                presets = [app for app in chosen if app.args]
+                if presets:
+                    to_launch.append(max(presets, key=lambda app: len(app.args)))
+                    continue
+
+            skipped.extend(chosen)
         elif running_now:
-            if app.protected:
-                protected_skipped.append(app)
+            if all(app.protected for app in group):
+                protected_skipped.extend(group)
             else:
-                to_close.append(app)
+                to_close.append(
+                    next((app for app in group if not app.protected), group[0])
+                )
 
     return to_close, to_launch, skipped, protected_skipped
 
@@ -408,13 +477,21 @@ def apply_actions(
         return result
 
     for app in to_close:
-        closed_count, errors = close_app(app)
+        try:
+            closed_count, errors = close_app(app)
+        except Exception as error:  # одна ошибка не должна срывать весь прогон
+            result.errors.append(f"{app.name}: {error}")
+            continue
         if closed_count:
             result.closed.append(app.name)
         result.errors.extend(errors)
 
     for app in to_launch:
-        ok, detail = launch_app(app)
+        try:
+            ok, detail = launch_app(app)
+        except Exception as error:
+            result.errors.append(f"{app.name}: {error}")
+            continue
         if ok:
             result.launched.append(app.name)
             if detail:

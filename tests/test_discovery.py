@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app_control import AppInfo
 from discovery import (
+    _collapse_same_names,
     _is_excluded,
     _manual_apps,
     _merge_apps,
@@ -43,6 +44,45 @@ class DiscoveryHelpersTest(unittest.TestCase):
         first = make_id(r"C:\Program Files\App\app.exe")
         second = make_id(r"c:/program files/app/app.exe")
         self.assertEqual(first, second)
+
+    def test_id_includes_arguments(self) -> None:
+        target = r"C:\Riot Games\Riot Client\RiotClientServices.exe"
+        plain = make_id(target)
+        league = make_id(target, ("--launch-product=league_of_legends",))
+        tft = make_id(target, ("--launch-product=teamfighttactics",))
+        self.assertNotEqual(plain, league)
+        self.assertNotEqual(league, tft)
+        self.assertEqual(league, make_id(target, ("--launch-product=league_of_legends",)))
+
+    def test_merge_keeps_launcher_presets(self) -> None:
+        target = r"C:\Riot Games\Riot Client\RiotClientServices.exe"
+        plain = make_app("Riot Client", target)
+        league = make_app(
+            "League of Legends",
+            target,
+            args=("--launch-product=league_of_legends",),
+        )
+        merged = _merge_apps([plain, league], [])
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(
+            [app.name for app in merged],
+            ["League of Legends", "Riot Client"],
+        )
+
+    def test_same_name_and_target_collapses_to_simplest(self) -> None:
+        target = r"C:\Discord\Discord.exe"
+        plain = make_app("Discord", target)
+        with_args = make_app("Discord", target, args=("--processStart", "Discord.exe"))
+        result = _collapse_same_names([with_args, plain])
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].args, ())
+
+    def test_same_target_different_names_are_kept(self) -> None:
+        target = r"C:\Riot Games\Riot Client\RiotClientServices.exe"
+        plain = make_app("Riot Client", target)
+        league = make_app("League of Legends", target, args=("--launch-product=lol",))
+        result = _collapse_same_names([plain, league])
+        self.assertEqual(len(result), 2)
 
     def test_normalize_target_is_case_insensitive(self) -> None:
         self.assertEqual(

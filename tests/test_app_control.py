@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -24,11 +25,13 @@ def make_app(
     *,
     processes: tuple[str, ...] = (),
     protected: bool = False,
+    args: tuple[str, ...] = (),
 ) -> AppInfo:
     return AppInfo(
         id=name.casefold(),
         name=name,
         target=target,
+        args=args,
         processes=processes,
         protected=protected,
     )
@@ -163,6 +166,18 @@ RIOT_TARGET = r"C:\Riot Games\Riot Client\RiotClientServices.exe"
 RIOT_DIR = r"C:\Riot Games\Riot Client"
 
 RIOT = make_app("Riot Client", RIOT_TARGET)
+LEAGUE = make_app(
+    "League of Legends",
+    RIOT_TARGET,
+    args=("--launch-product=league_of_legends", "--launch-patchline=live"),
+)
+TFT = make_app(
+    "Teamfight Tactics",
+    RIOT_TARGET,
+    args=("--launch-product=teamfighttactics", "--launch-patchline=live"),
+)
+RIOT_GROUP = [RIOT, LEAGUE, TFT]
+RIOT_RUNNING = ProcessSnapshot(names={"riotclientservices.exe"})
 
 
 class UniversalMatchingTest(unittest.TestCase):
@@ -215,6 +230,54 @@ class UniversalMatchingTest(unittest.TestCase):
         result = apply_actions([RIOT.id], [RIOT], dry_run=True, running=snapshot)
         self.assertEqual(result.skipped, ["Riot Client"])
         self.assertEqual(result.planned_launch, [])
+
+
+class LauncherGroupTest(unittest.TestCase):
+    def test_group_entry_launches_when_launcher_is_stopped(self) -> None:
+        result = apply_actions([LEAGUE.id], RIOT_GROUP, dry_run=True, running=set())
+        self.assertEqual(result.planned_launch, ["League of Legends"])
+        self.assertEqual(result.planned_close, [])
+
+    def test_game_preset_is_sent_to_running_launcher(self) -> None:
+        result = apply_actions(
+            [LEAGUE.id], RIOT_GROUP, dry_run=True, running=RIOT_RUNNING
+        )
+        self.assertEqual(result.planned_launch, ["League of Legends"])
+        self.assertEqual(result.planned_close, [])
+        self.assertEqual(result.skipped, [])
+
+    def test_running_group_is_closed_once_when_nothing_selected(self) -> None:
+        result = apply_actions([], RIOT_GROUP, dry_run=True, running=RIOT_RUNNING)
+        self.assertEqual(result.planned_close, ["Riot Client"])
+        self.assertEqual(result.planned_launch, [])
+
+    def test_selected_launcher_is_not_closed_while_running(self) -> None:
+        result = apply_actions(
+            [RIOT.id], RIOT_GROUP, dry_run=True, running=RIOT_RUNNING
+        )
+        self.assertEqual(result.planned_close, [])
+        self.assertEqual(result.skipped, ["Riot Client"])
+
+    def test_most_specific_preset_wins_when_several_selected(self) -> None:
+        result = apply_actions(
+            [RIOT.id, LEAGUE.id, TFT.id],
+            RIOT_GROUP,
+            dry_run=True,
+            running=set(),
+        )
+        self.assertEqual(result.planned_launch, ["League of Legends"])
+
+
+class ErrorIsolationTest(unittest.TestCase):
+    def test_one_failing_app_does_not_abort_the_run(self) -> None:
+        first = make_app("Первый", r"C:\A\a.exe")
+        second = make_app("Второй", r"C:\B\b.exe")
+        snapshot = ProcessSnapshot(names={"a.exe", "b.exe"})
+
+        with mock.patch("app_control.close_app", side_effect=RuntimeError("boom")):
+            result = apply_actions([], [first, second], running=snapshot)
+
+        self.assertEqual(result.errors, ["Первый: boom", "Второй: boom"])
 
 
 if __name__ == "__main__":
