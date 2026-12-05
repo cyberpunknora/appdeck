@@ -11,6 +11,7 @@ from discovery import (
     _is_excluded,
     _manual_apps,
     _merge_apps,
+    _never_close_names,
     _prefer,
     make_id,
     normalize_target,
@@ -100,7 +101,7 @@ class DiscoveryHelpersTest(unittest.TestCase):
                 }
             ]
         }
-        apps = _manual_apps(config)
+        apps = _manual_apps(config, set())
         self.assertEqual(len(apps), 1)
         self.assertEqual(apps[0].processes, ("notepad.exe",))
         self.assertEqual(apps[0].source, "manual")
@@ -115,7 +116,30 @@ class DiscoveryHelpersTest(unittest.TestCase):
                 }
             ]
         }
-        self.assertEqual(_manual_apps(config), [])
+        self.assertEqual(_manual_apps(config, set()), [])
+
+    def test_never_close_names_include_opencode(self) -> None:
+        names = _never_close_names({})
+        self.assertIn("opencode.exe", names)
+
+    def test_never_close_names_from_config(self) -> None:
+        names = _never_close_names({"never_close_processes": ["MyGame.exe"]})
+        self.assertIn("mygame.exe", names)
+        self.assertIn("opencode.exe", names)
+
+    def test_manual_app_can_be_protected(self) -> None:
+        config = {
+            "manual_apps": [
+                {
+                    "name": "OpenCode",
+                    "target": r"C:\Apps\OpenCode.exe",
+                    "processes": ["OpenCode.exe"],
+                }
+            ]
+        }
+        apps = _manual_apps(config, _never_close_names({}))
+        self.assertEqual(len(apps), 1)
+        self.assertTrue(apps[0].protected)
 
     def test_manual_app_overrides_discovered(self) -> None:
         auto = make_app(

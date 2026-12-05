@@ -51,6 +51,14 @@ def save_settings(settings: dict[str, Any]) -> None:
         LOG.warning("Не удалось сохранить настройки: %s", error)
 
 
+def app_status_text(app: AppInfo, is_running: bool) -> str:
+    """Текст колонки «Статус»."""
+
+    if app.protected:
+        return "запущено 🔒" if is_running else "🔒 защищено"
+    return "запущено" if is_running else "—"
+
+
 class App:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -137,8 +145,9 @@ class App:
         self.tree.heading("status", text="Статус")
         self.tree.column("check", width=44, anchor="center", stretch=False)
         self.tree.column("name", width=430, anchor="w")
-        self.tree.column("status", width=120, anchor="center", stretch=False)
+        self.tree.column("status", width=150, anchor="center", stretch=False)
         self.tree.tag_configure("running", foreground="#1a7f37")
+        self.tree.tag_configure("protected", foreground="#8a5a00")
 
         scrollbar = ttk.Scrollbar(
             tree_frame, orient="vertical", command=self.tree.yview
@@ -209,6 +218,7 @@ class App:
                 continue
             self.visible_ids.append(app.id)
             is_running = bool(app.process_names & running_names)
+            tag = "protected" if app.protected else ("running" if is_running else "")
             self.tree.insert(
                 "",
                 "end",
@@ -216,9 +226,9 @@ class App:
                 values=(
                     "☑" if app.id in self.selected_ids else "☐",
                     app.name,
-                    "запущено" if is_running else "—",
+                    app_status_text(app, is_running),
                 ),
-                tags=("running",) if is_running else (),
+                tags=(tag,) if tag else (),
             )
 
         self._update_counts()
@@ -308,6 +318,11 @@ class App:
             parts.append("Будет закрыто:\n" + "\n".join(result.planned_close))
         if result.skipped:
             parts.append("Уже запущено (останется):\n" + "\n".join(result.skipped))
+        if result.protected_skipped:
+            parts.append(
+                "Защищено от закрытия (останется):\n"
+                + "\n".join(result.protected_skipped)
+            )
         if not parts:
             parts.append("Изменений нет.")
 
@@ -368,6 +383,12 @@ class App:
             self._log("Закрыто: " + ", ".join(result.closed))
         if result.skipped:
             self._log("Уже запущено: " + ", ".join(result.skipped))
+        if result.protected_skipped:
+            self._log(
+                "Защищено, не закрываем: " + ", ".join(result.protected_skipped)
+            )
+        for note in result.notes:
+            self._log(note)
         if result.errors:
             for error in result.errors:
                 self._log("Ошибка: " + error)
@@ -377,7 +398,14 @@ class App:
                 parent=self.root,
             )
         if not any(
-            (result.launched, result.closed, result.skipped, result.errors)
+            (
+                result.launched,
+                result.closed,
+                result.skipped,
+                result.protected_skipped,
+                result.notes,
+                result.errors,
+            )
         ):
             self._log("Изменений нет.")
 
@@ -410,16 +438,14 @@ class App:
             running_names = running_process_names()
             for app in self.apps:
                 is_running = bool(app.process_names & running_names)
+                tag = "protected" if app.protected else ("running" if is_running else "")
                 try:
                     self.tree.set(
                         app.id,
                         "status",
-                        "запущено" if is_running else "—",
+                        app_status_text(app, is_running),
                     )
-                    self.tree.item(
-                        app.id,
-                        tags=("running",) if is_running else (),
-                    )
+                    self.tree.item(app.id, tags=(tag,) if tag else ())
                 except tk.TclError:
                     continue
 

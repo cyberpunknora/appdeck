@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app_control import AppInfo, PROTECTED_PROCESSES
+from app_control import NEVER_CLOSE_PROCESSES, AppInfo, PROTECTED_PROCESSES
 
 try:
     import pythoncom
@@ -26,7 +26,7 @@ except ImportError:  # pywin32 ещё не установлен
 BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 LOG = logging.getLogger(__name__)
 
@@ -84,14 +84,27 @@ def load_manual_config(path: Path = APPS_CONFIG_PATH) -> dict[str, Any]:
         path,
         {
             "manual_apps": [],
+            "never_close_processes": [],
             "exclude_name_patterns": [],
             "exclude_target_patterns": [],
         },
     )
     data.setdefault("manual_apps", [])
+    data.setdefault("never_close_processes", [])
     data.setdefault("exclude_name_patterns", [])
     data.setdefault("exclude_target_patterns", [])
     return data
+
+
+def _never_close_names(config: dict[str, Any]) -> set[str]:
+    """Процессы, которые показываем, но никогда не закрываем."""
+
+    names = {
+        str(value).strip().casefold()
+        for value in config.get("never_close_processes", [])
+        if str(value).strip()
+    }
+    return NEVER_CLOSE_PROCESSES | names
 
 
 def _system_root() -> Path:
@@ -141,7 +154,9 @@ def _prefer(candidate: AppInfo, current: AppInfo) -> bool:
     return candidate.name.casefold() < current.name.casefold()
 
 
-def _discover_start_menu(config: dict[str, Any]) -> list[AppInfo]:
+def _discover_start_menu(
+    config: dict[str, Any], never_close: set[str]
+) -> list[AppInfo]:
     if pythoncom is None or win32com is None:
         raise DiscoveryError(
             "Для поиска приложений нужен pywin32. "
@@ -185,6 +200,7 @@ def _discover_start_menu(config: dict[str, Any]) -> list[AppInfo]:
                     processes=(target.name,),
                     working_directory=working_directory or str(target.parent),
                     source="start_menu",
+                    protected=process_name in never_close,
                 )
 
                 key = normalize_target(target)
@@ -197,7 +213,7 @@ def _discover_start_menu(config: dict[str, Any]) -> list[AppInfo]:
     return list(found.values())
 
 
-def _manual_apps(config: dict[str, Any]) -> list[AppInfo]:
+def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]:
     result: list[AppInfo] = []
 
     for index, item in enumerate(config.get("manual_apps", [])):
@@ -245,6 +261,9 @@ def _manual_apps(config: dict[str, Any]) -> list[AppInfo]:
                 processes=processes,
                 working_directory=working_directory or str(target.parent),
                 source="manual",
+                protected=bool(
+                    {process.casefold() for process in processes} & never_close
+                ),
             )
         )
 
@@ -264,12 +283,13 @@ def discover_apps(config: dict[str, Any] | None = None) -> list[AppInfo]:
     """Полный скан: меню Пуск + ручные записи."""
 
     config = config or load_manual_config()
-    manual_apps = _manual_apps(config)
+    never_close = _never_close_names(config)
+    manual_apps = _manual_apps(config, never_close)
 
     if pythoncom is not None:
         pythoncom.CoInitialize()
     try:
-        auto_apps = _discover_start_menu(config)
+        auto_apps = _discover_start_menu(config, never_close)
     finally:
         if pythoncom is not None:
             pythoncom.CoUninitialize()
@@ -323,6 +343,7 @@ def load_cache() -> list[AppInfo] | None:
                     processes=processes,
                     working_directory=str(item.get("working_directory", "")),
                     source=str(item.get("source", "cache")),
+                    protected=bool(item.get("protected", False)),
                 )
             )
         except (KeyError, TypeError):
@@ -334,11 +355,12 @@ def load_or_discover(force: bool = False) -> list[AppInfo]:
     """Загрузить кэш или выполнить скан. Ручные записи применяются всегда."""
 
     config = load_manual_config()
+    never_close = _never_close_names(config)
 
     if not force:
         cached = load_cache()
         if cached is not None:
-            return _merge_apps(cached, _manual_apps(config))
+            return _merge_apps(cached, _manual_apps(config, never_close))
 
     apps = discover_apps(config)
     save_cache(apps)

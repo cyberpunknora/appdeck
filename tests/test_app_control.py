@@ -20,12 +20,14 @@ def make_app(
     target: str,
     *,
     processes: tuple[str, ...] = (),
+    protected: bool = False,
 ) -> AppInfo:
     return AppInfo(
         id=name.casefold(),
         name=name,
         target=target,
         processes=processes,
+        protected=protected,
     )
 
 
@@ -38,6 +40,12 @@ CALC = make_app(
     "Калькулятор",
     r"C:\Windows\System32\calc.exe",
     processes=("CalculatorApp.exe",),
+)
+OPENCODE = make_app(
+    "OpenCode",
+    r"C:\Users\User\AppData\Local\Programs\ai.opencode.desktop\OpenCode.exe",
+    processes=("opencode.exe",),
+    protected=True,
 )
 
 
@@ -110,6 +118,42 @@ class ProcessControlTest(unittest.TestCase):
         ok, error = launch_app(explorer)
         self.assertFalse(ok)
         self.assertIn("защищённый", error)
+
+    def test_running_protected_app_is_not_closed(self) -> None:
+        result = apply_actions(
+            selected_ids=[],
+            apps=[NOTEPAD, OPENCODE],
+            dry_run=True,
+            running_names={"notepad.exe", "opencode.exe"},
+        )
+        self.assertEqual(result.planned_close, ["Блокнот"])
+        self.assertEqual(result.protected_skipped, ["OpenCode"])
+
+    def test_protected_app_chosen_to_launch_is_not_closed(self) -> None:
+        result = apply_actions(
+            selected_ids=[OPENCODE.id],
+            apps=[OPENCODE],
+            dry_run=True,
+            running_names={"opencode.exe"},
+        )
+        self.assertEqual(result.skipped, ["OpenCode"])
+        self.assertEqual(result.protected_skipped, [])
+
+    def test_protected_app_close_is_refused(self) -> None:
+        count, errors = close_app(OPENCODE)
+        self.assertEqual(count, 0)
+        self.assertTrue(errors)
+        self.assertIn("защищено", errors[0])
+
+    def test_never_close_guard_works_without_flag(self) -> None:
+        unmarked = make_app(
+            "OpenCode",
+            r"C:\Apps\OpenCode.exe",
+            processes=("opencode.exe",),
+        )
+        count, errors = close_app(unmarked)
+        self.assertEqual(count, 0)
+        self.assertTrue(errors)
 
 
 if __name__ == "__main__":
