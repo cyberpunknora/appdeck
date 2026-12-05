@@ -13,7 +13,12 @@ from typing import Any
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from app_control import AppInfo, OperationResult, apply_actions, running_process_names
+from app_control import (
+    AppInfo,
+    OperationResult,
+    apply_actions,
+    running_process_snapshot,
+)
 from discovery import load_or_discover
 
 
@@ -210,14 +215,14 @@ class App:
             self.tree.delete(item)
 
         query = self.search_var.get().strip().casefold()
-        running_names = running_process_names()
+        snapshot = running_process_snapshot()
         self.visible_ids = []
 
         for app in self.apps:
             if query and query not in app.name.casefold():
                 continue
             self.visible_ids.append(app.id)
-            is_running = bool(app.process_names & running_names)
+            is_running = snapshot.matches(app)
             tag = "protected" if app.protected else ("running" if is_running else "")
             self.tree.insert(
                 "",
@@ -435,9 +440,9 @@ class App:
 
     def _refresh_statuses(self) -> None:
         if not self.busy and self.apps:
-            running_names = running_process_names()
+            snapshot = running_process_snapshot()
             for app in self.apps:
-                is_running = bool(app.process_names & running_names)
+                is_running = snapshot.matches(app)
                 tag = "protected" if app.protected else ("running" if is_running else "")
                 try:
                     self.tree.set(

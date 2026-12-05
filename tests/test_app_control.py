@@ -8,6 +8,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app_control import (
     AppInfo,
+    ProcessSnapshot,
+    _norm_dir,
+    app_family_prefix,
     apply_actions,
     close_app,
     is_running,
@@ -71,7 +74,7 @@ class ProcessControlTest(unittest.TestCase):
             selected_ids=[],
             apps=[NOTEPAD, CALC],
             dry_run=True,
-            running_names={"notepad.exe"},
+            running={"notepad.exe"},
         )
         self.assertEqual(result.planned_close, ["Блокнот"])
         self.assertEqual(result.planned_launch, [])
@@ -83,7 +86,7 @@ class ProcessControlTest(unittest.TestCase):
             selected_ids=[CALC.id],
             apps=[NOTEPAD, CALC],
             dry_run=True,
-            running_names={"notepad.exe"},
+            running={"notepad.exe"},
         )
         self.assertEqual(result.planned_close, ["Блокнот"])
         self.assertEqual(result.planned_launch, ["Калькулятор"])
@@ -93,7 +96,7 @@ class ProcessControlTest(unittest.TestCase):
             selected_ids=[NOTEPAD.id],
             apps=[NOTEPAD, CALC],
             dry_run=True,
-            running_names={"notepad.exe"},
+            running={"notepad.exe"},
         )
         self.assertEqual(result.skipped, ["Блокнот"])
         self.assertEqual(result.planned_close, [])
@@ -124,7 +127,7 @@ class ProcessControlTest(unittest.TestCase):
             selected_ids=[],
             apps=[NOTEPAD, OPENCODE],
             dry_run=True,
-            running_names={"notepad.exe", "opencode.exe"},
+            running={"notepad.exe", "opencode.exe"},
         )
         self.assertEqual(result.planned_close, ["Блокнот"])
         self.assertEqual(result.protected_skipped, ["OpenCode"])
@@ -134,7 +137,7 @@ class ProcessControlTest(unittest.TestCase):
             selected_ids=[OPENCODE.id],
             apps=[OPENCODE],
             dry_run=True,
-            running_names={"opencode.exe"},
+            running={"opencode.exe"},
         )
         self.assertEqual(result.skipped, ["OpenCode"])
         self.assertEqual(result.protected_skipped, [])
@@ -154,6 +157,64 @@ class ProcessControlTest(unittest.TestCase):
         count, errors = close_app(unmarked)
         self.assertEqual(count, 0)
         self.assertTrue(errors)
+
+
+RIOT_TARGET = r"C:\Riot Games\Riot Client\RiotClientServices.exe"
+RIOT_DIR = r"C:\Riot Games\Riot Client"
+
+RIOT = make_app("Riot Client", RIOT_TARGET)
+
+
+class UniversalMatchingTest(unittest.TestCase):
+    def test_family_prefix_truncates_to_eight_chars(self) -> None:
+        self.assertEqual(app_family_prefix(RIOT), "riotclie")
+
+    def test_helper_process_in_same_dir_counts_as_running(self) -> None:
+        snapshot = ProcessSnapshot(
+            names={"riotclientcrashhandler.exe"},
+            by_dir={_norm_dir(RIOT_DIR): ("riotclientcrashhandler.exe",)},
+        )
+        self.assertTrue(snapshot.matches(RIOT))
+
+    def test_neighbour_app_in_same_dir_is_not_matched(self) -> None:
+        git_bash = make_app("Git Bash", r"C:\Program Files\Git\git-bash.exe")
+        snapshot = ProcessSnapshot(
+            names={"git-cmd.exe"},
+            by_dir={_norm_dir(r"C:\Program Files\Git"): ("git-cmd.exe",)},
+        )
+        self.assertFalse(snapshot.matches(git_bash))
+
+    def test_same_helper_name_in_other_dir_is_not_matched(self) -> None:
+        snapshot = ProcessSnapshot(
+            names={"riotclientcrashhandler.exe"},
+            by_dir={_norm_dir(r"C:\Other"): ("riotclientcrashhandler.exe",)},
+        )
+        self.assertFalse(snapshot.matches(RIOT))
+
+    def test_snapshot_never_matches_protected_process(self) -> None:
+        explorer = make_app(
+            "Explorer",
+            r"C:\Windows\explorer.exe",
+            processes=("explorer.exe",),
+        )
+        self.assertFalse(ProcessSnapshot(names={"explorer.exe"}).matches(explorer))
+
+    def test_plan_closes_app_when_only_helper_is_running(self) -> None:
+        snapshot = ProcessSnapshot(
+            names={"riotclientcrashhandler.exe"},
+            by_dir={_norm_dir(RIOT_DIR): ("riotclientcrashhandler.exe",)},
+        )
+        result = apply_actions([], [RIOT], dry_run=True, running=snapshot)
+        self.assertEqual(result.planned_close, ["Riot Client"])
+
+    def test_plan_keeps_selected_app_when_only_helper_is_running(self) -> None:
+        snapshot = ProcessSnapshot(
+            names={"riotclientcrashhandler.exe"},
+            by_dir={_norm_dir(RIOT_DIR): ("riotclientcrashhandler.exe",)},
+        )
+        result = apply_actions([RIOT.id], [RIOT], dry_run=True, running=snapshot)
+        self.assertEqual(result.skipped, ["Riot Client"])
+        self.assertEqual(result.planned_launch, [])
 
 
 if __name__ == "__main__":

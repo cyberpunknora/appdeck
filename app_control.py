@@ -56,6 +56,49 @@ class AppInfo:
         return names
 
 
+# Сколько первых символов имени exe считаем «фамилией» приложения.
+# RiotClientServices -> "riotclie", поэтому RiotClientCrashHandler тоже
+# считается частью Riot Client. Для Git Bash ("git-bash") Git CMD
+# ("git-cmd") не подходит, хотя exe лежат в одной папке.
+FAMILY_PREFIX_LENGTH = 8
+
+
+def app_family_prefix(app: AppInfo) -> str:
+    """Общий префикс имени, по которому узнаём родственные процессы."""
+
+    return Path(app.target).stem.casefold()[:FAMILY_PREFIX_LENGTH]
+
+
+def _norm_dir(path: str | Path) -> str:
+    return os.path.normcase(os.path.normpath(str(path)))
+
+
+@dataclass(frozen=True)
+class ProcessSnapshot:
+    """Снимок процессов: имена и каталоги exe.
+
+    Нужен, чтобы за один проход по системе ответить, запущено ли каждое
+    приложение, включая вспомогательные процессы с другим именем.
+    """
+
+    names: set[str] = field(default_factory=set)
+    by_dir: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def matches(self, app: AppInfo) -> bool:
+        wanted = app.process_names
+        if wanted & PROTECTED_PROCESSES:
+            return False
+        if wanted & self.names:
+            return True
+
+        siblings = self.by_dir.get(_norm_dir(Path(app.target).parent))
+        if not siblings:
+            return False
+
+        prefix = app_family_prefix(app)
+        return any(name.startswith(prefix) for name in siblings)
+
+
 @dataclass
 class OperationResult:
     """Результат пробного или реального прогона."""
@@ -89,28 +132,55 @@ def _create_time(process: psutil.Process) -> float:
         return 0.0
 
 
-def running_process_names() -> set[str]:
-    """Один проход по процессам: имена всех запущенных приложений."""
+def running_process_snapshot() -> ProcessSnapshot:
+    """Один проход по процессам: имена и каталоги запущенных exe."""
 
     protected = _protected_pids()
     names: set[str] = set()
-    for process in psutil.process_iter(["pid", "name"]):
+    by_dir: dict[str, list[str]] = {}
+
+    for process in psutil.process_iter(["pid", "name", "exe"]):
         try:
             if process.info["pid"] in protected:
                 continue
             name = (process.info.get("name") or "").casefold()
-            if name and name not in PROTECTED_PROCESSES:
-                names.add(name)
+            if not name or name in PROTECTED_PROCESSES:
+                continue
+            names.add(name)
+            exe = process.info.get("exe")
+            if exe:
+                by_dir.setdefault(_norm_dir(Path(exe).parent), []).append(name)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
-    return names
+
+    return ProcessSnapshot(
+        names=names,
+        by_dir={directory: tuple(items) for directory, items in by_dir.items()},
+    )
 
 
-def is_running(app: AppInfo, running_names: set[str] | None = None) -> bool:
+def running_process_names() -> set[str]:
+    """Только имена запущенных процессов (совместимость и быстрые проверки)."""
+
+    return running_process_snapshot().names
+
+
+def _as_snapshot(
+    running: ProcessSnapshot | set[str] | None,
+) -> ProcessSnapshot | None:
+    if running is None or isinstance(running, ProcessSnapshot):
+        return running
+    return ProcessSnapshot(names=set(running))
+
+
+def is_running(
+    app: AppInfo, running: ProcessSnapshot | set[str] | None = None
+) -> bool:
     if app.process_names & PROTECTED_PROCESSES:
         return False
-    if running_names is not None:
-        return bool(app.process_names & running_names)
+    snapshot = _as_snapshot(running)
+    if snapshot is not None:
+        return snapshot.matches(app)
     return bool(_matching_processes(app))
 
 
@@ -119,16 +189,29 @@ def _matching_processes(app: AppInfo) -> list[psutil.Process]:
     if not wanted or wanted & PROTECTED_PROCESSES:
         return []
 
+    target_dir = _norm_dir(Path(app.target).parent)
+    prefix = app_family_prefix(app)
     protected = _protected_pids()
+
     result: list[psutil.Process] = []
-    for process in psutil.process_iter(["pid", "name"]):
+    for process in psutil.process_iter(["pid", "name", "exe"]):
         try:
             if process.info["pid"] in protected:
                 continue
             name = (process.info.get("name") or "").casefold()
-            if name in PROTECTED_PROCESSES:
+            if not name or name in PROTECTED_PROCESSES:
                 continue
+
             if name in wanted:
+                result.append(process)
+                continue
+
+            exe = process.info.get("exe")
+            if not exe:
+                continue
+            if _norm_dir(Path(exe).parent) != target_dir:
+                continue
+            if name.startswith(prefix):
                 result.append(process)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
@@ -269,13 +352,15 @@ def close_app(app: AppInfo) -> tuple[int, list[str]]:
 def plan_actions(
     selected_ids: Iterable[str],
     apps: Iterable[AppInfo],
-    running_names: set[str] | None = None,
+    running: ProcessSnapshot | set[str] | None = None,
 ) -> tuple[list[AppInfo], list[AppInfo], list[AppInfo], list[AppInfo]]:
     """Вернуть четыре списка: закрыть, запустить, уже запущено и выбрано,
     а также запущено, но защищено от закрытия."""
 
     selected = set(selected_ids)
-    names = running_names if running_names is not None else running_process_names()
+    snapshot = _as_snapshot(running)
+    if snapshot is None:
+        snapshot = running_process_snapshot()
 
     to_close: list[AppInfo] = []
     to_launch: list[AppInfo] = []
@@ -283,13 +368,13 @@ def plan_actions(
     protected_skipped: list[AppInfo] = []
 
     for app in apps:
-        running = bool(app.process_names & names)
+        running_now = snapshot.matches(app)
         if app.id in selected:
-            if running:
+            if running_now:
                 skipped.append(app)
             else:
                 to_launch.append(app)
-        elif running:
+        elif running_now:
             if app.protected:
                 protected_skipped.append(app)
             else:
@@ -302,13 +387,13 @@ def apply_actions(
     selected_ids: Iterable[str],
     apps: Iterable[AppInfo],
     dry_run: bool = False,
-    running_names: set[str] | None = None,
+    running: ProcessSnapshot | set[str] | None = None,
 ) -> OperationResult:
     """Закрыть невыбранные приложения и запустить выбранные."""
 
     apps_list = list(apps)
     to_close, to_launch, skipped, protected_skipped = plan_actions(
-        selected_ids, apps_list, running_names=running_names
+        selected_ids, apps_list, running=running
     )
 
     result = OperationResult(
