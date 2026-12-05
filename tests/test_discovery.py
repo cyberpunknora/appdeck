@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app_control import AppInfo
+from discovery import (
+    _is_excluded,
+    _manual_apps,
+    _merge_apps,
+    _prefer,
+    make_id,
+    normalize_target,
+    parse_arguments,
+)
+
+
+def make_app(
+    name: str,
+    target: str,
+    *,
+    args: tuple[str, ...] = (),
+    processes: tuple[str, ...] = (),
+    source: str = "start_menu",
+) -> AppInfo:
+    return AppInfo(
+        id=make_id(target),
+        name=name,
+        target=target,
+        args=args,
+        processes=processes,
+        working_directory=str(Path(target).parent),
+        source=source,
+    )
+
+
+class DiscoveryHelpersTest(unittest.TestCase):
+    def test_id_is_stable_for_path_variants(self) -> None:
+        first = make_id(r"C:\Program Files\App\app.exe")
+        second = make_id(r"c:/program files/app/app.exe")
+        self.assertEqual(first, second)
+
+    def test_normalize_target_is_case_insensitive(self) -> None:
+        self.assertEqual(
+            normalize_target(r"C:\Foo\Bar.exe"),
+            normalize_target(r"c:\foo\bar.exe"),
+        )
+
+    def test_parse_arguments_empty(self) -> None:
+        self.assertEqual(parse_arguments(""), ())
+        self.assertEqual(parse_arguments(None), ())
+
+    def test_parse_arguments_simple(self) -> None:
+        self.assertEqual(
+            parse_arguments("--source-shortcut-location=start-menu"),
+            ("--source-shortcut-location=start-menu",),
+        )
+
+    def test_parse_arguments_quoted_path(self) -> None:
+        parsed = parse_arguments(r'"C:\Program Files\App\app.exe" --flag')
+        self.assertEqual(parsed, (r"C:\Program Files\App\app.exe", "--flag"))
+
+    def test_exclude_by_name(self) -> None:
+        config = {"exclude_name_patterns": ["unins*"], "exclude_target_patterns": []}
+        self.assertTrue(_is_excluded("Uninstall App", Path(r"C:\App\unins.exe"), config))
+        self.assertFalse(_is_excluded("Google Chrome", Path(r"C:\App\chrome.exe"), config))
+
+    def test_exclude_by_target(self) -> None:
+        config = {
+            "exclude_name_patterns": [],
+            "exclude_target_patterns": [r"*\Windows\System32\*"],
+        }
+        self.assertTrue(
+            _is_excluded(
+                "Notepad",
+                Path(r"C:\Windows\System32\notepad.exe"),
+                config,
+            )
+        )
+
+    def test_prefer_shortcut_without_arguments(self) -> None:
+        plain = make_app("Discord", r"C:\Discord\Discord.exe")
+        with_args = make_app(
+            "Discord",
+            r"C:\Discord\Discord.exe",
+            args=("--processStart", "Discord.exe"),
+        )
+        self.assertTrue(_prefer(plain, with_args))
+        self.assertFalse(_prefer(with_args, plain))
+
+    def test_manual_apps_default_process(self) -> None:
+        config = {
+            "manual_apps": [
+                {
+                    "name": "Блокнот",
+                    "target": r"C:\Windows\System32\notepad.exe",
+                }
+            ]
+        }
+        apps = _manual_apps(config)
+        self.assertEqual(len(apps), 1)
+        self.assertEqual(apps[0].processes, ("notepad.exe",))
+        self.assertEqual(apps[0].source, "manual")
+
+    def test_manual_apps_reject_protected_process(self) -> None:
+        config = {
+            "manual_apps": [
+                {
+                    "name": "Explorer",
+                    "target": r"C:\Windows\explorer.exe",
+                    "processes": ["explorer.exe"],
+                }
+            ]
+        }
+        self.assertEqual(_manual_apps(config), [])
+
+    def test_manual_app_overrides_discovered(self) -> None:
+        auto = make_app(
+            "Riot Client",
+            r"C:\Riot Games\Riot Client\RiotClientServices.exe",
+            processes=("RiotClientServices.exe",),
+        )
+        manual = make_app(
+            "Riot Client",
+            r"C:\Riot Games\Riot Client\RiotClientServices.exe",
+            processes=("RiotClientServices.exe", "RiotClientCrashHandler.exe"),
+            source="manual",
+        )
+        merged = _merge_apps([auto], [manual])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(
+            merged[0].processes,
+            ("RiotClientServices.exe", "RiotClientCrashHandler.exe"),
+        )
+        self.assertEqual(merged[0].source, "manual")
+
+
+if __name__ == "__main__":
+    unittest.main()

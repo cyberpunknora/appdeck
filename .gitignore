@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+apps_cache.json
+settings.json
+*.log
+Thumbs.db
