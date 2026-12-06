@@ -219,7 +219,7 @@ Close applications gracefully before forcing them
 - `_discover_shortcuts` (переименовать из `_discover_start_menu`) использует
   источник из пары.
 - Приоритет источников: `manual > start_menu > desktop > registry...`.
-- `CACHE_VERSION` увеличить до 4.
+- `CACHE_VERSION` увеличить до 5: версия 4 уже занята UWP-сканом.
 
 ### Тесты
 
@@ -258,7 +258,7 @@ Discover applications from desktop shortcuts
   - имя/путь под `exclude_*` → пропустить;
   - деинсталлятор → пропустить.
 - `source`: `registry_app_paths`, `registry_uninstall`.
-- `CACHE_VERSION` увеличить до 5.
+- `CACHE_VERSION` увеличить до 6.
 
 ### Тесты
 
@@ -412,6 +412,7 @@ Document new discovery and elevation flows
 | 1 | Controller + storage | средний | `Extract controller and storage from GUI` |
 | 2 | UAC-помощник | высокий | `Close elevated apps through a single UAC helper` |
 | 2b | Мягкое закрытие (`WM_CLOSE`) | средний | `Close applications gracefully before forcing them` |
+| 3a | UWP/Store из меню Пуск | средний | `Discover packaged apps from the Start Menu` |
 | 3 | Рабочий стол | низкий | `Discover applications from desktop shortcuts` |
 | 4 | Реестр | средний | `Discover applications from App Paths and Uninstall registry` |
 | 5 | Добавить приложение | низкий | `Add manual application dialog` |
