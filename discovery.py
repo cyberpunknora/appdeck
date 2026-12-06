@@ -1,4 +1,4 @@
-"""Поиск установленных приложений по ярлыкам меню Пуск."""
+"""Поиск приложений: меню Пуск, рабочий стол и UWP/Store."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ except ImportError:  # pywin32 ещё не установлен
 BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
-CACHE_VERSION = 4
+CACHE_VERSION = 5
 
 LOG = logging.getLogger(__name__)
 
@@ -212,21 +212,65 @@ def _is_excluded(
     return False
 
 
-def _shortcut_directories() -> list[Path]:
+def _shortcut_directories() -> list[tuple[Path, str]]:
+    """Папки с ярлыками и источник: меню Пуск или рабочий стол."""
+
     program_data = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
     app_data = Path(os.environ.get("APPDATA", ""))
-    candidates = [
-        program_data / "Microsoft" / "Windows" / "Start Menu" / "Programs",
-        app_data / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+    user_profile = Path(os.environ.get("USERPROFILE", str(Path.home())))
+    public = Path(os.environ.get("PUBLIC", r"C:\Users\Public"))
+
+    candidates: list[tuple[Path, str]] = [
+        (
+            program_data / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+            "start_menu",
+        ),
+        (
+            app_data / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+            "start_menu",
+        ),
+        (public / "Desktop", "desktop"),
+        (user_profile / "Desktop", "desktop"),
     ]
-    return [path for path in candidates if path.is_dir()]
+    for variable in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        base = os.environ.get(variable)
+        if base:
+            candidates.append((Path(base) / "Desktop", "desktop"))
+
+    result: list[tuple[Path, str]] = []
+    seen: set[str] = set()
+    for path, source in candidates:
+        try:
+            if not path.is_dir():
+                continue
+            key = str(path.resolve()).casefold()
+        except OSError:
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append((path, source))
+    return result
+
+
+SOURCE_PRIORITY = {
+    "manual": 0,
+    "start_menu": 1,
+    "desktop": 2,
+}
 
 
 def _prefer(candidate: AppInfo, current: AppInfo) -> bool:
-    """Из двух ярлыков на один exe выбрать более простой."""
+    """Из двух ярлыков на один exe выбрать более подходящий."""
 
     if len(candidate.args) != len(current.args):
         return len(candidate.args) < len(current.args)
+
+    candidate_rank = SOURCE_PRIORITY.get(candidate.source, 99)
+    current_rank = SOURCE_PRIORITY.get(current.source, 99)
+    if candidate_rank != current_rank:
+        return candidate_rank < current_rank
+
     if len(candidate.name) != len(current.name):
         return len(candidate.name) < len(current.name)
     return candidate.name.casefold() < current.name.casefold()
@@ -248,7 +292,7 @@ def _collapse_same_names(apps: list[AppInfo]) -> list[AppInfo]:
     return list(by_key.values())
 
 
-def _discover_start_menu(
+def _discover_shortcuts(
     config: dict[str, Any], never_close: set[str]
 ) -> list[AppInfo]:
     if pythoncom is None or win32com is None:
@@ -260,7 +304,7 @@ def _discover_start_menu(
     shell = win32com.client.Dispatch("WScript.Shell")
     found: dict[tuple[str, tuple[str, ...]], AppInfo] = {}
 
-    for directory in _shortcut_directories():
+    for directory, source in _shortcut_directories():
         for shortcut_path in directory.rglob("*.lnk"):
             try:
                 shortcut = shell.CreateShortcut(str(shortcut_path))
@@ -291,7 +335,7 @@ def _discover_start_menu(
                     args=arguments,
                     processes=(target.name,),
                     working_directory=working_directory or str(target.parent),
-                    source="start_menu",
+                    source=source,
                     protected=(
                         process_name in never_close
                         or _is_system_protected(name, target, (target.name,))
@@ -546,7 +590,7 @@ def discover_apps(config: dict[str, Any] | None = None) -> list[AppInfo]:
     if pythoncom is not None:
         pythoncom.CoInitialize()
     try:
-        auto_apps = _discover_start_menu(config, never_close)
+        auto_apps = _discover_shortcuts(config, never_close)
         reserved = {
             process
             for app in [*manual_apps, *auto_apps]

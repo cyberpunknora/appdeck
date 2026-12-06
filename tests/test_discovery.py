@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ from discovery import (
     _merge_apps,
     _never_close_names,
     _prefer,
+    _shortcut_directories,
     make_id,
     normalize_target,
     parse_arguments,
@@ -350,6 +352,73 @@ class UwpDiscoveryTest(unittest.TestCase):
                 config,
             )
         )
+
+
+class ShortcutSourcesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.programs_public = (
+            self.root / "ProgramData" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        )
+        self.programs_user = (
+            self.root / "AppData" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        )
+        self.public_desktop = self.root / "Public" / "Desktop"
+        self.user_desktop = self.root / "User" / "Desktop"
+        for directory in (
+            self.programs_public,
+            self.programs_user,
+            self.public_desktop,
+            self.user_desktop,
+        ):
+            directory.mkdir(parents=True)
+
+        self.env = {
+            "ProgramData": str(self.root / "ProgramData"),
+            "APPDATA": str(self.root / "AppData"),
+            "PUBLIC": str(self.root / "Public"),
+            "USERPROFILE": str(self.root / "User"),
+            "OneDrive": "",
+            "OneDriveConsumer": "",
+            "OneDriveCommercial": "",
+        }
+
+    def test_start_menu_and_desktop_are_scanned(self) -> None:
+        with mock.patch.dict(os.environ, self.env):
+            directories = _shortcut_directories()
+
+        start_menu = [path for path, source in directories if source == "start_menu"]
+        desktop = [path for path, source in directories if source == "desktop"]
+
+        self.assertEqual(
+            [path.resolve() for path in start_menu],
+            [self.programs_public.resolve(), self.programs_user.resolve()],
+        )
+        self.assertEqual(
+            [path.resolve() for path in desktop],
+            [self.public_desktop.resolve(), self.user_desktop.resolve()],
+        )
+
+    def test_onedrive_desktop_is_deduplicated(self) -> None:
+        env = dict(self.env, OneDrive=str(self.root / "User"))
+        with mock.patch.dict(os.environ, env):
+            directories = _shortcut_directories()
+
+        desktop = [path for path, source in directories if source == "desktop"]
+        self.assertEqual(
+            [path.resolve() for path in desktop],
+            [self.public_desktop.resolve(), self.user_desktop.resolve()],
+        )
+
+    def test_start_menu_wins_over_desktop_for_same_target(self) -> None:
+        target = r"C:\Program Files\App\app.exe"
+        from_start = make_app("App", target, source="start_menu")
+        from_desktop = make_app("App (desktop)", target, source="desktop")
+
+        self.assertTrue(_prefer(from_start, from_desktop))
+        self.assertFalse(_prefer(from_desktop, from_start))
 
 
 if __name__ == "__main__":
