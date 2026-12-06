@@ -1,0 +1,257 @@
+"""Состояние и оркестрация App Opener, независимые от интерфейса.
+
+Здесь живёт всё, что решает «что показать и что сделать»: список приложений,
+выбор, настройки, пробный прогон и ПУСК. Модуль не импортирует ни Tkinter,
+ни Qt, поэтому представление (Tkinter сейчас, Qt позже) можно заменить,
+не переписывая логику.
+
+Долгие операции (скан ярлыков, закрытие и запуск процессов) выполняются
+в фоновом потоке. Результат приходит представлению через очередь событий:
+Tkinter можно трогать только из главного потока.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+import storage
+from app_control import (
+    AppInfo,
+    OperationResult,
+    ProcessSnapshot,
+    apply_actions,
+    running_process_snapshot,
+)
+from discovery import load_or_discover
+
+LOG = logging.getLogger(__name__)
+
+DiscoverFunc = Callable[[bool], list[AppInfo]]
+ApplyFunc = Callable[..., OperationResult]
+SnapshotFunc = Callable[[], ProcessSnapshot]
+SpawnFunc = Callable[[Callable[[], None]], None]
+
+
+@dataclass(frozen=True)
+class ControllerEvent:
+    """Событие контроллера для представления.
+
+    kind: "apps" | "result" | "error" | "log" | "busy".
+    """
+
+    kind: str
+    payload: Any = None
+
+
+def _spawn_thread(worker: Callable[[], None]) -> None:
+    threading.Thread(target=worker, daemon=True).start()
+
+
+class AppController:
+    """Единственное место, где живёт состояние приложения."""
+
+    def __init__(
+        self,
+        *,
+        settings_path: Path = storage.SETTINGS_PATH,
+        discover: DiscoverFunc = load_or_discover,
+        apply: ApplyFunc = apply_actions,
+        snapshot: SnapshotFunc = running_process_snapshot,
+        spawn: SpawnFunc = _spawn_thread,
+    ) -> None:
+        self.settings_path = Path(settings_path)
+        self.events: queue.Queue[ControllerEvent] = queue.Queue()
+
+        self.settings = storage.load_settings(self.settings_path)
+        self.selected_ids: set[str] = self._load_selection()
+        self.apps: list[AppInfo] = []
+        self.busy = False
+
+        self._discover = discover
+        self._apply = apply
+        self._snapshot = snapshot
+        self._spawn = spawn
+        self._lock = threading.RLock()
+
+    # ---------------------------------------------------------------- загрузка
+
+    def start(self) -> bool:
+        """Первичная загрузка списка приложений (обычно из кэша)."""
+
+        return self.load_apps(force=False)
+
+    def load_apps(self, force: bool = False) -> bool:
+        """Загрузить приложения в фоне. False — уже идёт другая операция."""
+
+        with self._lock:
+            if self.busy:
+                return False
+            self.busy = True
+        self._emit("busy", True)
+
+        def worker() -> None:
+            try:
+                apps = self._discover(force)
+            except Exception as error:  # ошибка скана не должна падать в потоке
+                LOG.exception("Ошибка загрузки приложений")
+                self._emit("error", str(error))
+                self._set_idle()
+                return
+
+            with self._lock:
+                self.apps = list(apps)
+                valid_ids = {app.id for app in self.apps}
+                self.selected_ids &= valid_ids
+
+            self.save_settings()
+            self._emit("log", f"Загружено приложений: {len(self.apps)}")
+            self._emit("apps", list(self.apps))
+            self._set_idle()
+
+        self._spawn(worker)
+        return True
+
+    def refresh_snapshot(self) -> ProcessSnapshot:
+        """Один проход по процессам: хватает для статусов всех приложений."""
+
+        return self._snapshot()
+
+    # ------------------------------------------------------------------ выбор
+
+    def toggle(self, app_id: str) -> bool:
+        """Переключить галочку и сразу сохранить выбор."""
+
+        with self._lock:
+            if self.busy:
+                return False
+            if app_id in self.selected_ids:
+                self.selected_ids.remove(app_id)
+            else:
+                self.selected_ids.add(app_id)
+        self.save_settings()
+        return True
+
+    def select_all(self, app_ids: Iterable[str]) -> bool:
+        """Отметить указанные приложения (обычно — видимые после поиска)."""
+
+        with self._lock:
+            if self.busy:
+                return False
+            self.selected_ids.update(app_ids)
+        self.save_settings()
+        return True
+
+    def clear_all(self, app_ids: Iterable[str]) -> bool:
+        """Снять отметки с указанных приложений."""
+
+        with self._lock:
+            if self.busy:
+                return False
+            self.selected_ids.difference_update(app_ids)
+        self.save_settings()
+        return True
+
+    def is_selected(self, app_id: str) -> bool:
+        with self._lock:
+            return app_id in self.selected_ids
+
+    def selected_count(self, app_ids: Iterable[str] | None = None) -> int:
+        with self._lock:
+            if app_ids is None:
+                return len(self.selected_ids)
+            return sum(1 for app_id in app_ids if app_id in self.selected_ids)
+
+    def visible_apps(self, query: str = "") -> list[AppInfo]:
+        """Отфильтровать список по подстроке имени (без учёта регистра)."""
+
+        with self._lock:
+            apps = list(self.apps)
+
+        normalized = (query or "").strip().casefold()
+        if not normalized:
+            return apps
+        return [app for app in apps if normalized in app.name.casefold()]
+
+    # ------------------------------------------------------------- прогон ПУСК
+
+    def plan(self) -> OperationResult | None:
+        """Пробный прогон без действий. None — сейчас занято."""
+
+        with self._lock:
+            if self.busy:
+                return None
+            selected = set(self.selected_ids)
+            apps = list(self.apps)
+
+        return self._apply(
+            selected,
+            apps,
+            dry_run=True,
+            running=self._snapshot(),
+        )
+
+    def run(self) -> bool:
+        """Реальный ПУСК в фоне. False — сейчас занято."""
+
+        with self._lock:
+            if self.busy:
+                return False
+            self.busy = True
+            selected = set(self.selected_ids)
+            apps = list(self.apps)
+        self._emit("busy", True)
+
+        def worker() -> None:
+            try:
+                result = self._apply(selected, apps)
+            except Exception as error:
+                LOG.exception("Ошибка выполнения ПУСК")
+                self._emit("error", str(error))
+                self._set_idle()
+                return
+
+            self._emit("result", result)
+            self._set_idle()
+
+        self._spawn(worker)
+        return True
+
+    # -------------------------------------------------------------- настройки
+
+    def needs_warning(self) -> bool:
+        """Показывать ли предупреждение о закрытии невыбранных приложений."""
+
+        return not self.settings.get("warning_shown")
+
+    def acknowledge_warning(self) -> None:
+        self.settings["warning_shown"] = True
+        self.save_settings()
+
+    def save_settings(self) -> bool:
+        """Сохранить выбор и настройки. Ошибка записи не роняет приложение."""
+
+        with self._lock:
+            self.settings["selected_ids"] = sorted(self.selected_ids)
+            settings = dict(self.settings)
+        return storage.save_settings(self.settings_path, settings)
+
+    # ------------------------------------------------------------- внутреннее
+
+    def _load_selection(self) -> set[str]:
+        raw = self.settings.get("selected_ids", [])
+        if not isinstance(raw, list):
+            return set()
+        return {str(value) for value in raw}
+
+    def _emit(self, kind: str, payload: Any = None) -> None:
+        self.events.put(ControllerEvent(kind, payload))
+
+    def _set_idle(self) -> None:
+        with self._lock:
+            self.busy = False
+        self._emit("busy", False)

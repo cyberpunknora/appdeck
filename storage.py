@@ -1,0 +1,168 @@
+"""Чтение и запись пользовательских данных App Opener.
+
+Модуль ничего не знает про интерфейс и процессы: только JSON-файлы рядом
+с приложением. Все записи атомарные, чтобы сбой питания или падение
+приложения не оставило полузаписанный файл.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+BASE_DIR = Path(__file__).resolve().parent
+SETTINGS_PATH = BASE_DIR / "settings.json"
+APPS_CONFIG_PATH = BASE_DIR / "apps.json"
+
+DEFAULT_APPS_CONFIG: dict[str, Any] = {
+    "manual_apps": [],
+    "never_close_processes": [],
+    "exclude_name_patterns": [],
+    "exclude_target_patterns": [],
+}
+
+LOG = logging.getLogger(__name__)
+
+
+class StorageError(RuntimeError):
+    """Ошибка чтения или записи пользовательских данных."""
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    """Прочитать JSON-объект. Файла нет — пустой словарь."""
+
+    if not path.exists():
+        return {}
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise StorageError(f"Не удалось прочитать {path}: {error}") from error
+
+    if not isinstance(data, dict):
+        raise StorageError(f"{path}: ожидался JSON-объект")
+    return data
+
+
+def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    """Записать JSON во временный файл рядом и подменить им старый.
+
+    os.replace на Windows атомарен в пределах одной папки, поэтому временный
+    файл создаётся именно в папке назначения, а не в системном temp.
+    """
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    descriptor, temp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        dir=str(path.parent),
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, path)
+    except BaseException:
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        raise
+
+
+def load_settings(path: Path = SETTINGS_PATH) -> dict[str, Any]:
+    """Настройки. Битый файл не должен мешать запуску приложения."""
+
+    try:
+        return _read_json(Path(path))
+    except StorageError as error:
+        LOG.warning("Не удалось прочитать настройки: %s", error)
+        return {}
+
+
+def save_settings(path: Path, settings: dict[str, Any]) -> bool:
+    """Сохранить настройки. False — запись не удалась, приложение работает дальше."""
+
+    try:
+        _write_json_atomic(Path(path), settings)
+    except OSError as error:
+        LOG.warning("Не удалось сохранить настройки: %s", error)
+        return False
+    return True
+
+
+def load_apps_config(path: Path = APPS_CONFIG_PATH) -> dict[str, Any]:
+    """Конфигурация приложений с заполненными по умолчанию ключами.
+
+    В отличие от настроек, битый apps.json — это ошибка: молча потерять
+    ручные записи и защищённые процессы нельзя.
+    """
+
+    data = _read_json(Path(path))
+    for key, default in DEFAULT_APPS_CONFIG.items():
+        data.setdefault(key, list(default))
+    return data
+
+
+def save_apps_config(path: Path, config: dict[str, Any]) -> None:
+    """Сохранить конфигурацию приложений. Ошибка — StorageError."""
+
+    try:
+        _write_json_atomic(Path(path), config)
+    except OSError as error:
+        raise StorageError(f"Не удалось сохранить {path}: {error}") from error
+
+
+def _target_key(target: str) -> str:
+    """Нормализованный путь запуска: как в discovery.normalize_target.
+
+    Своя копия вместо импорта discovery: storage не должен тянуть за собой
+    pywin32 и сканирование ярлыков.
+    """
+
+    expanded = os.path.expandvars(str(target))
+    return os.path.normcase(os.path.normpath(os.path.abspath(expanded))).casefold()
+
+
+def entry_key(entry: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
+    """Ключ уникальности ручной записи: путь плюс аргументы."""
+
+    raw_args = entry.get("args") or []
+    if not isinstance(raw_args, (list, tuple)):
+        raw_args = [raw_args]
+    return _target_key(str(entry.get("target", ""))), tuple(str(arg) for arg in raw_args)
+
+
+def add_manual_app(path: Path, entry: dict[str, Any]) -> bool:
+    """Добавить ручную запись или обновить существующую.
+
+    True — запись добавлена, False — уже была и обновлена. Дубликат
+    определяется по (target, args): один exe с разными аргументами — это
+    разные приложения (Riot Client и League of Legends).
+    """
+
+    config = load_apps_config(Path(path))
+    manual = config.get("manual_apps")
+    if not isinstance(manual, list):
+        manual = []
+        config["manual_apps"] = manual
+
+    key = entry_key(entry)
+    for index, item in enumerate(manual):
+        if isinstance(item, dict) and entry_key(item) == key:
+            merged = dict(item)
+            merged.update(entry)
+            manual[index] = merged
+            save_apps_config(Path(path), config)
+            return False
+
+    manual.append(dict(entry))
+    save_apps_config(Path(path), config)
+    return True

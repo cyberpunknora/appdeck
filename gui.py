@@ -1,59 +1,23 @@
-"""Tkinter-интерфейс App Opener."""
+"""Tkinter-представление App Opener.
+
+Здесь только виджеты, диалоги и реакция на события контроллера. Никаких
+решений «что закрыть», никакой работы с файлами и процессов: всё это
+в controller.py. Благодаря этому вид можно заменить на Qt, не трогая логику.
+"""
 
 from __future__ import annotations
 
-import json
 import logging
 import queue
-import threading
 from datetime import datetime
-from pathlib import Path
-from typing import Any
 
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from app_control import (
-    AppInfo,
-    OperationResult,
-    apply_actions,
-    running_process_snapshot,
-)
-from discovery import load_or_discover
+from app_control import AppInfo, OperationResult
+from controller import AppController, ControllerEvent
 
-
-BASE_DIR = Path(__file__).resolve().parent
-SETTINGS_PATH = BASE_DIR / "settings.json"
-LOG_PATH = BASE_DIR / "app.log"
-
-logging.basicConfig(
-    filename=LOG_PATH,
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(message)s",
-    encoding="utf-8",
-)
-LOG = logging.getLogger("app_opener")
-
-
-def load_settings() -> dict[str, Any]:
-    if not SETTINGS_PATH.exists():
-        return {}
-    try:
-        data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError) as error:
-        LOG.warning("Не удалось прочитать настройки: %s", error)
-        return {}
-
-
-def save_settings(settings: dict[str, Any]) -> None:
-    try:
-        SETTINGS_PATH.write_text(
-            json.dumps(settings, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-    except OSError as error:
-        LOG.warning("Не удалось сохранить настройки: %s", error)
+LOG = logging.getLogger(__name__)
 
 
 def app_status_text(app: AppInfo, is_running: bool) -> str:
@@ -65,23 +29,19 @@ def app_status_text(app: AppInfo, is_running: bool) -> str:
 
 
 class App:
-    def __init__(self, root: tk.Tk) -> None:
+    def __init__(self, root: tk.Tk, controller: AppController) -> None:
         self.root = root
-        self.apps: list[AppInfo] = []
-        self.selected_ids: set[str] = set()
+        self.controller = controller
         self.visible_ids: list[str] = []
-        self.settings = load_settings()
-        self.selected_ids = {
-            str(value) for value in self.settings.get("selected_ids", [])
-        }
-        self.messages: queue.Queue[tuple[str, Any]] = queue.Queue()
-        self.busy = False
 
         self._setup_window()
         self._build_ui()
-        self._load_apps_async(force=False)
 
-        self.root.after(100, self._poll_messages)
+        if self.controller.start():
+            self.status_var.set("Загрузка списка приложений...")
+        self._set_busy(self.controller.busy)
+
+        self.root.after(100, self._poll_events)
         self.root.after(3000, self._refresh_statuses)
 
     def _setup_window(self) -> None:
@@ -110,7 +70,7 @@ class App:
         self.search_var.trace_add("write", self._on_search)
 
         self.refresh_button = ttk.Button(
-            top, text="Обновить список", command=lambda: self._load_apps_async(force=True)
+            top, text="Обновить список", command=self._on_refresh
         )
         self.refresh_button.pack(side="right")
 
@@ -180,47 +140,41 @@ class App:
         self.log_text.pack(side="left", fill="both", expand=True)
         log_scroll.pack(side="right", fill="y")
 
-    def _load_apps_async(self, force: bool) -> None:
-        if self.busy:
-            return
-        self._set_busy(True)
-        self.status_var.set(
-            "Обновление списка приложений..." if force else "Загрузка списка приложений..."
-        )
-        threading.Thread(
-            target=self._load_apps_worker,
-            args=(force,),
-            daemon=True,
-        ).start()
+    # ---------------------------------------------------- события контроллера
 
-    def _load_apps_worker(self, force: bool) -> None:
-        try:
-            apps = load_or_discover(force=force)
-            self.messages.put(("apps", apps))
-        except Exception as error:  # показываем пользователю понятную ошибку
-            LOG.exception("Ошибка загрузки приложений")
-            self.messages.put(("error", str(error)))
+    def _poll_events(self) -> None:
+        while True:
+            try:
+                event = self.controller.events.get_nowait()
+            except queue.Empty:
+                break
+            self._handle_event(event)
 
-    def _set_apps(self, apps: list[AppInfo]) -> None:
-        self.apps = list(apps)
-        valid_ids = {app.id for app in self.apps}
-        self.selected_ids &= valid_ids
-        self._save_settings()
-        self._populate_tree()
-        self._set_busy(False)
-        self._log(f"Загружено приложений: {len(self.apps)}")
+        self.root.after(100, self._poll_events)
+
+    def _handle_event(self, event: ControllerEvent) -> None:
+        if event.kind == "apps":
+            self._populate_tree()
+        elif event.kind == "result":
+            self._on_result(event.payload)
+        elif event.kind == "error":
+            self._on_error(str(event.payload))
+        elif event.kind == "log":
+            self._log(str(event.payload))
+        elif event.kind == "busy":
+            self._set_busy(bool(event.payload))
+
+    # ------------------------------------------------------------------ список
 
     def _populate_tree(self) -> None:
         for item in self.tree.get_children():
             self.tree.delete(item)
 
-        query = self.search_var.get().strip().casefold()
-        snapshot = running_process_snapshot()
+        apps = self.controller.visible_apps(self.search_var.get())
+        snapshot = self.controller.refresh_snapshot()
         self.visible_ids = []
 
-        for app in self.apps:
-            if query and query not in app.name.casefold():
-                continue
+        for app in apps:
             self.visible_ids.append(app.id)
             is_running = snapshot.matches(app)
             tag = "protected" if app.protected else ("running" if is_running else "")
@@ -229,7 +183,7 @@ class App:
                 "end",
                 iid=app.id,
                 values=(
-                    "☑" if app.id in self.selected_ids else "☐",
+                    "☑" if self.controller.is_selected(app.id) else "☐",
                     app.name,
                     app_status_text(app, is_running),
                 ),
@@ -239,19 +193,17 @@ class App:
         self._update_counts()
 
     def _update_counts(self) -> None:
-        selected_visible = sum(
-            1 for app_id in self.visible_ids if app_id in self.selected_ids
-        )
         self.status_var.set(
-            f"Найдено: {len(self.apps)} | Показано: {len(self.visible_ids)} | "
-            f"Выбрано: {selected_visible}"
+            f"Найдено: {len(self.controller.apps)} | "
+            f"Показано: {len(self.visible_ids)} | "
+            f"Выбрано: {self.controller.selected_count(self.visible_ids)}"
         )
 
     def _on_search(self, *_args: object) -> None:
         self._populate_tree()
 
     def _on_tree_click(self, event: tk.Event) -> None:
-        if self.busy:
+        if self.controller.busy:
             return
         if self.tree.identify("region", event.x, event.y) != "cell":
             return
@@ -262,7 +214,7 @@ class App:
             self._toggle(app_id)
 
     def _on_tree_space(self, _event: tk.Event) -> str:
-        if self.busy:
+        if self.controller.busy:
             return "break"
         selection = self.tree.selection()
         if selection:
@@ -270,50 +222,47 @@ class App:
         return "break"
 
     def _toggle(self, app_id: str) -> None:
-        if self.busy:
+        if not self.controller.toggle(app_id):
             return
-        if app_id in self.selected_ids:
-            self.selected_ids.remove(app_id)
-        else:
-            self.selected_ids.add(app_id)
-
-        self._save_settings()
         try:
             self.tree.set(
                 app_id,
                 "check",
-                "☑" if app_id in self.selected_ids else "☐",
+                "☑" if self.controller.is_selected(app_id) else "☐",
             )
         except tk.TclError:
             pass
         self._update_counts()
 
     def _select_all_visible(self) -> None:
-        if self.busy:
-            return
-        self.selected_ids.update(self.visible_ids)
-        self._save_settings()
-        self._populate_tree()
+        if self.controller.select_all(self.visible_ids):
+            self._populate_tree()
 
     def _clear_all_visible(self) -> None:
-        if self.busy:
-            return
-        self.selected_ids.difference_update(self.visible_ids)
-        self._save_settings()
-        self._populate_tree()
+        if self.controller.clear_all(self.visible_ids):
+            self._populate_tree()
+
+    # --------------------------------------------------------------- действия
+
+    def _on_refresh(self) -> None:
+        if self.controller.load_apps(force=True):
+            self.status_var.set("Обновление списка приложений...")
 
     def _on_check(self) -> None:
-        if self.busy:
+        if self.controller.busy:
             return
-        if not self.apps:
+        if not self.controller.apps:
             messagebox.showinfo("Проверка", "Список приложений пока пуст.", parent=self.root)
             return
 
         try:
-            result = apply_actions(self.selected_ids, self.apps, dry_run=True)
+            result = self.controller.plan()
         except Exception as error:
             LOG.exception("Ошибка пробного прогона")
             messagebox.showerror("Ошибка", str(error), parent=self.root)
+            return
+
+        if result is None:
             return
 
         parts: list[str] = []
@@ -334,13 +283,13 @@ class App:
         messagebox.showinfo("Проверка", "\n\n".join(parts), parent=self.root)
 
     def _on_start(self) -> None:
-        if self.busy:
+        if self.controller.busy:
             return
-        if not self.apps:
+        if not self.controller.apps:
             messagebox.showinfo("ПУСК", "Список приложений пока пуст.", parent=self.root)
             return
 
-        if not self.selected_ids:
+        if not self.controller.selected_ids:
             close_all = messagebox.askyesno(
                 "Ничего не выбрано",
                 "Закрыть все приложения из списка?",
@@ -349,7 +298,7 @@ class App:
             if not close_all:
                 return
 
-        if not self.settings.get("warning_shown"):
+        if self.controller.needs_warning():
             messagebox.showwarning(
                 "Внимание",
                 "ПУСК закрывает невыбранные приложения из списка без дополнительного "
@@ -358,30 +307,12 @@ class App:
                 "чтобы сначала увидеть план действий.",
                 parent=self.root,
             )
-            self.settings["warning_shown"] = True
-            self._save_settings()
+            self.controller.acknowledge_warning()
 
-        selected = set(self.selected_ids)
-        apps = list(self.apps)
-        self._set_busy(True)
-        self.status_var.set("Выполняется...")
-        threading.Thread(
-            target=self._apply_worker,
-            args=(selected, apps),
-            daemon=True,
-        ).start()
-
-    def _apply_worker(self, selected: set[str], apps: list[AppInfo]) -> None:
-        try:
-            result = apply_actions(selected, apps)
-            self.messages.put(("result", result))
-        except Exception as error:
-            LOG.exception("Ошибка выполнения ПУСК")
-            self.messages.put(("error", str(error)))
+        if self.controller.run():
+            self.status_var.set("Выполняется...")
 
     def _on_result(self, result: OperationResult) -> None:
-        self._set_busy(False)
-
         if result.launched:
             self._log("Запущено: " + ", ".join(result.launched))
         if result.closed:
@@ -417,31 +348,16 @@ class App:
         self._populate_tree()
 
     def _on_error(self, message: str) -> None:
-        self._set_busy(False)
         self.status_var.set("Ошибка")
         self._log("Ошибка: " + message)
         messagebox.showerror("Ошибка", message, parent=self.root)
 
-    def _poll_messages(self) -> None:
-        while True:
-            try:
-                kind, payload = self.messages.get_nowait()
-            except queue.Empty:
-                break
-
-            if kind == "apps":
-                self._set_apps(payload)
-            elif kind == "result":
-                self._on_result(payload)
-            elif kind == "error":
-                self._on_error(payload)
-
-        self.root.after(100, self._poll_messages)
+    # ------------------------------------------------------------- оформление
 
     def _refresh_statuses(self) -> None:
-        if not self.busy and self.apps:
-            snapshot = running_process_snapshot()
-            for app in self.apps:
+        if not self.controller.busy and self.controller.apps:
+            snapshot = self.controller.refresh_snapshot()
+            for app in self.controller.apps:
                 is_running = snapshot.matches(app)
                 tag = "protected" if app.protected else ("running" if is_running else "")
                 try:
@@ -457,7 +373,6 @@ class App:
         self.root.after(3000, self._refresh_statuses)
 
     def _set_busy(self, busy: bool) -> None:
-        self.busy = busy
         state = "disabled" if busy else "normal"
         for button in (
             self.start_button,
@@ -468,10 +383,6 @@ class App:
         ):
             button.configure(state=state)
 
-    def _save_settings(self) -> None:
-        self.settings["selected_ids"] = sorted(self.selected_ids)
-        save_settings(self.settings)
-
     def _log(self, message: str) -> None:
         timestamp = datetime.now().strftime("%H:%M:%S")
         self.log_text.configure(state="normal")
@@ -481,5 +392,5 @@ class App:
         LOG.info(message)
 
     def _on_close(self) -> None:
-        self._save_settings()
+        self.controller.save_settings()
         self.root.destroy()

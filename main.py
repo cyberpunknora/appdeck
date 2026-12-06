@@ -5,12 +5,31 @@ from __future__ import annotations
 import ctypes
 import logging
 import tkinter as tk
+from pathlib import Path
 from tkinter import messagebox
 
+from controller import AppController
 from gui import App
 
+BASE_DIR = Path(__file__).resolve().parent
+LOG_PATH = BASE_DIR / "app.log"
 
 LOG = logging.getLogger("app_opener")
+
+
+def configure_logging() -> None:
+    """Журнал в файл рядом с приложением.
+
+    Выполняется до создания контроллера, чтобы фоновые потоки тоже писали
+    в app.log, а не только в консоль.
+    """
+
+    logging.basicConfig(
+        filename=LOG_PATH,
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        encoding="utf-8",
+    )
 
 
 def enable_dpi_awareness() -> None:
@@ -29,10 +48,12 @@ def report_callback_exception(exc_type: type[BaseException], exc_value: BaseExce
 
 
 def main() -> None:
+    configure_logging()
     enable_dpi_awareness()
+    controller = AppController()
     root = tk.Tk()
     root.report_callback_exception = report_callback_exception
-    App(root)
+    App(root, controller)
     root.mainloop()
 
 
