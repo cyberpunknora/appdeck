@@ -7,7 +7,9 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shlex
+import subprocess
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,16 +28,74 @@ except ImportError:  # pywin32 ещё не установлен
 BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 
 LOG = logging.getLogger(__name__)
+
+
+# Системные компоненты и административные утилиты. Их видно в списке и можно
+# запускать, но закрывать нельзя: это не рабочие приложения пользователя.
+# Это отдельный список — PROTECTED_PROCESSES вообще не показываются.
+SYSTEM_PROTECTED_EXECUTABLES = {
+    "cmd.exe",
+    "powershell.exe",
+    "powershell_ise.exe",
+    "pwsh.exe",
+    "regedit.exe",
+    "taskmgr.exe",
+    "mmc.exe",
+    "control.exe",
+    "msconfig.exe",
+    "msinfo32.exe",
+    "dfrgui.exe",
+    "cleanmgr.exe",
+    "mdsched.exe",
+    "recoverydrive.exe",
+    "odbcad32.exe",
+    "iscsicpl.exe",
+    "eventvwr.exe",
+    "perfmon.exe",
+    "resmon.exe",
+    "dcomcnfg.exe",
+    "quickassist.exe",
+    "msra.exe",
+    "msdt.exe",
+}
+
+SYSTEM_PROTECTED_AUMIDS = (
+    "windows.immersivecontrolpanel_",  # Параметры
+    "microsoft.sechealthui_",          # Безопасность Windows
+    "microsoftwindows.client.cbs_",    # Начало работы, Архивация
+    "microsoftwindows.client.coreai_", # Click to Do
+)
+
+SYSTEM_PROTECTED_NAMES = {
+    "settings",
+    "параметры",
+    "windows security",
+    "безопасность windows",
+    "windows tools",
+    "control panel",
+    "панель управления",
+    "run",
+    "выполнить",
+}
+
+SHELL_APPS_FOLDER = "shell:AppsFolder\\"
 
 
 class DiscoveryError(RuntimeError):
     """Ошибка поиска приложений."""
 
 
+def _is_shell_target(target: str | os.PathLike[str]) -> bool:
+    return str(target).casefold().startswith("shell:")
+
+
 def normalize_target(target: str | os.PathLike[str]) -> str:
+    if _is_shell_target(target):
+        # shell:AppsFolder\<AUMID> — не путь на диске: abspath испортил бы id.
+        return str(target).casefold()
     return os.path.normcase(os.path.normpath(os.path.abspath(str(target)))).casefold()
 
 
@@ -95,12 +155,14 @@ def load_manual_config(path: Path = APPS_CONFIG_PATH) -> dict[str, Any]:
             "never_close_processes": [],
             "exclude_name_patterns": [],
             "exclude_target_patterns": [],
+            "exclude_aumid_patterns": [],
         },
     )
     data.setdefault("manual_apps", [])
     data.setdefault("never_close_processes", [])
     data.setdefault("exclude_name_patterns", [])
     data.setdefault("exclude_target_patterns", [])
+    data.setdefault("exclude_aumid_patterns", [])
     return data
 
 
@@ -115,19 +177,23 @@ def _never_close_names(config: dict[str, Any]) -> set[str]:
     return NEVER_CLOSE_PROCESSES | names
 
 
-def _system_root() -> Path:
-    return Path(os.environ.get("SystemRoot", r"C:\Windows"))
+def _is_system_protected(
+    name: str, target: str | os.PathLike[str], processes: tuple[str, ...] = ()
+) -> bool:
+    """Системный компонент: показываем и запускаем, но не закрываем."""
 
-
-def _is_system_target(target: Path) -> bool:
-    try:
-        target.resolve().relative_to(_system_root().resolve())
+    names = {process.casefold() for process in processes if process}
+    if names & SYSTEM_PROTECTED_EXECUTABLES:
         return True
-    except (OSError, ValueError):
-        return False
+    if name.strip().casefold() in SYSTEM_PROTECTED_NAMES:
+        return True
+    target_folded = str(target).casefold()
+    return any(prefix in target_folded for prefix in SYSTEM_PROTECTED_AUMIDS)
 
 
-def _is_excluded(name: str, target: Path, config: dict[str, Any]) -> bool:
+def _is_excluded(
+    name: str, target: str | os.PathLike[str], config: dict[str, Any]
+) -> bool:
     name_folded = name.casefold()
     target_folded = str(target).casefold()
 
@@ -136,6 +202,10 @@ def _is_excluded(name: str, target: Path, config: dict[str, Any]) -> bool:
             return True
 
     for pattern in config.get("exclude_target_patterns", []):
+        if fnmatch.fnmatch(target_folded, str(pattern).casefold()):
+            return True
+
+    for pattern in config.get("exclude_aumid_patterns", []):
         if fnmatch.fnmatch(target_folded, str(pattern).casefold()):
             return True
 
@@ -203,8 +273,6 @@ def _discover_start_menu(
                     continue
                 if not target.is_file():
                     continue
-                if _is_system_target(target):
-                    continue
 
                 name = shortcut_path.stem.strip()
                 if not name or _is_excluded(name, target, config):
@@ -224,7 +292,10 @@ def _discover_start_menu(
                     processes=(target.name,),
                     working_directory=working_directory or str(target.parent),
                     source="start_menu",
-                    protected=process_name in never_close,
+                    protected=(
+                        process_name in never_close
+                        or _is_system_protected(name, target, (target.name,))
+                    ),
                 )
 
                 key = (normalize_target(target), arguments)
@@ -235,6 +306,168 @@ def _discover_start_menu(
                 LOG.warning("Не удалось прочитать ярлык %s: %s", shortcut_path, error)
 
     return _collapse_same_names(list(found.values()))
+
+
+def _apps_folder_items() -> list[tuple[str, str]]:
+    """Элементы shell:AppsFolder: (имя, AUMID или путь)."""
+
+    if win32com is None:
+        return []
+
+    try:
+        shell = win32com.client.Dispatch("Shell.Application")
+        folder = shell.NameSpace("shell:AppsFolder")
+        items = list(folder.Items())
+    except Exception as error:  # COM может быть недоступен в урезанной среде
+        LOG.warning("Не удалось перечислить shell:AppsFolder: %s", error)
+        return []
+
+    result: list[tuple[str, str]] = []
+    for item in items:
+        try:
+            aumid = str(item.Path or "").strip()
+            if aumid:
+                result.append((str(item.Name).strip(), aumid))
+        except Exception:
+            continue
+    return result
+
+
+def _installed_packages() -> dict[str, str]:
+    """PackageFamilyName -> InstallLocation для установленных пакетов."""
+
+    command = [
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-AppxPackage | Select-Object PackageFamilyName,InstallLocation "
+        "| ConvertTo-Json -Compress",
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        LOG.warning("Не удалось получить список пакетов: %s", error)
+        return {}
+
+    if completed.returncode != 0 or not completed.stdout.strip():
+        LOG.warning("Get-AppxPackage вернул код %s", completed.returncode)
+        return {}
+
+    try:
+        data = json.loads(completed.stdout.lstrip("\ufeff"))
+    except json.JSONDecodeError as error:
+        LOG.warning("Не удалось разобрать список пакетов: %s", error)
+        return {}
+
+    if isinstance(data, dict):
+        data = [data]
+
+    result: dict[str, str] = {}
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        family = str(item.get("PackageFamilyName") or "").strip()
+        location = str(item.get("InstallLocation") or "").strip()
+        if family and location:
+            result[family] = location
+    return result
+
+
+_APPLICATION_TAG = re.compile(r"<Application\b[^>]*>", re.IGNORECASE)
+
+
+def _xml_attribute(tag: str, name: str) -> str:
+    match = re.search(rf'\b{re.escape(name)}="([^"]*)"', tag, re.IGNORECASE)
+    return match.group(1).strip() if match else ""
+
+
+def _manifest_executables(location: str | os.PathLike[str]) -> dict[str, str]:
+    """Id приложения -> имя exe из AppxManifest.xml пакета."""
+
+    path = Path(location) / "AppxManifest.xml"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+
+    result: dict[str, str] = {}
+    for match in _APPLICATION_TAG.finditer(text):
+        tag = match.group(0)
+        app_id = _xml_attribute(tag, "Id")
+        executable = _xml_attribute(tag, "Executable")
+        if app_id and executable:
+            result[app_id] = Path(executable).name
+    return result
+
+
+def _discover_uwp_apps(
+    config: dict[str, Any], reserved_processes: set[str]
+) -> list[AppInfo]:
+    """UWP/Store-приложения из меню Пуск (у них нет .lnk)."""
+
+    items = _apps_folder_items()
+    if not items:
+        return []
+
+    packages = _installed_packages()
+    if not packages:
+        return []
+
+    manifest_cache: dict[str, dict[str, str]] = {}
+    seen_names: set[str] = set()
+    found: list[AppInfo] = []
+
+    for name, aumid in items:
+        if "!" not in aumid:
+            continue
+
+        family, app_id = aumid.split("!", 1)
+        location = packages.get(family)
+        if not location:
+            continue
+
+        executables = manifest_cache.get(location)
+        if executables is None:
+            executables = _manifest_executables(location)
+            manifest_cache[location] = executables
+
+        process = executables.get(app_id)
+        if not process:
+            continue
+
+        process_folded = process.casefold()
+        if process_folded in PROTECTED_PROCESSES:
+            continue
+        if process_folded in reserved_processes:
+            continue
+        if not name or _is_excluded(name, aumid, config):
+            continue
+        if name.casefold() in seen_names:
+            continue
+
+        target = f"{SHELL_APPS_FOLDER}{aumid}"
+        seen_names.add(name.casefold())
+        found.append(
+            AppInfo(
+                id=make_id(target),
+                name=name,
+                target=target,
+                processes=(process,),
+                working_directory="",
+                source="uwp",
+                protected=_is_system_protected(name, target, (process,)),
+            )
+        )
+
+    return found
 
 
 def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]:
@@ -314,6 +547,12 @@ def discover_apps(config: dict[str, Any] | None = None) -> list[AppInfo]:
         pythoncom.CoInitialize()
     try:
         auto_apps = _discover_start_menu(config, never_close)
+        reserved = {
+            process
+            for app in [*manual_apps, *auto_apps]
+            for process in app.process_names
+        }
+        auto_apps.extend(_discover_uwp_apps(config, reserved))
     finally:
         if pythoncom is not None:
             pythoncom.CoUninitialize()

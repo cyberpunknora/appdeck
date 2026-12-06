@@ -15,6 +15,7 @@ from app_control import (
     ProcessSnapshot,
     _norm_dir,
     app_family_prefix,
+    app_group_key,
     apply_actions,
     close_app,
     is_running,
@@ -589,6 +590,94 @@ class GracefulCloseTest(unittest.TestCase):
         close.assert_not_called()
         post.assert_not_called()
         self.assertEqual(result.planned_close, [self.app.name])
+
+
+class ShellLaunchTest(unittest.TestCase):
+    TARGET = "shell:AppsFolder\\Microsoft.ScreenSketch_8wekyb3d8bbwe!App"
+
+    def make_app(self) -> AppInfo:
+        return AppInfo(
+            id="uwp-1",
+            name="Snipping Tool",
+            target=self.TARGET,
+            processes=("SnippingTool.exe",),
+            working_directory="",
+            source="uwp",
+        )
+
+    def test_shell_target_is_launched_via_shell(self) -> None:
+        app = self.make_app()
+
+        with mock.patch("app_control.is_running", return_value=False), mock.patch(
+            "app_control.os.startfile"
+        ) as startfile, mock.patch(
+            "app_control._wait_until_running", return_value=True
+        ) as wait:
+            ok, detail = launch_app(app)
+
+        self.assertTrue(ok)
+        self.assertEqual(detail, "")
+        startfile.assert_called_once_with(self.TARGET)
+        wait.assert_called_once()
+
+    def test_shell_target_does_not_require_file_on_disk(self) -> None:
+        app = self.make_app()
+
+        with mock.patch("app_control.is_running", return_value=False), mock.patch(
+            "app_control.os.startfile"
+        ), mock.patch("app_control._wait_until_running", return_value=True), mock.patch(
+            "app_control.Path"
+        ) as path_type:
+            ok, _detail = launch_app(app)
+
+        self.assertTrue(ok)
+        path_type.assert_not_called()
+
+    def test_slow_shell_launch_returns_note(self) -> None:
+        app = self.make_app()
+
+        with mock.patch("app_control.is_running", return_value=False), mock.patch(
+            "app_control.os.startfile"
+        ), mock.patch("app_control._wait_until_running", return_value=False):
+            ok, detail = launch_app(app)
+
+        self.assertTrue(ok)
+        self.assertIn("оболочку", detail)
+
+    def test_shell_launch_error_is_reported(self) -> None:
+        app = self.make_app()
+
+        with mock.patch("app_control.is_running", return_value=False), mock.patch(
+            "app_control.os.startfile", side_effect=OSError("нет доступа")
+        ):
+            ok, detail = launch_app(app)
+
+        self.assertFalse(ok)
+        self.assertIn("нет доступа", detail)
+
+    def test_shell_targets_group_case_insensitively(self) -> None:
+        upper = AppInfo(
+            id="a",
+            name="A",
+            target=self.TARGET.upper(),
+            processes=("SnippingTool.exe",),
+        )
+        lower = AppInfo(
+            id="b",
+            name="B",
+            target=self.TARGET,
+            processes=("SnippingTool.exe",),
+        )
+        other = AppInfo(
+            id="c",
+            name="C",
+            target="shell:AppsFolder\\Other.Package_1!App",
+            processes=("Other.exe",),
+        )
+
+        self.assertEqual(app_group_key(upper), app_group_key(lower))
+        self.assertEqual(app_group_key(lower), self.TARGET.casefold())
+        self.assertNotEqual(app_group_key(lower), app_group_key(other))
 
 
 if __name__ == "__main__":

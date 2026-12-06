@@ -81,6 +81,8 @@ def app_group_key(app: AppInfo) -> str:
     считаться одной группой, иначе выбор игры закрывал бы лаунчер.
     """
 
+    if str(app.target).casefold().startswith("shell:"):
+        return str(app.target).casefold()
     return os.path.normcase(os.path.abspath(app.target))
 
 
@@ -336,7 +338,19 @@ def launch_app(app: AppInfo) -> tuple[bool, str]:
     if is_running(app):
         return False, "уже запущено"
 
-    target = Path(app.target)
+    target_text = str(app.target)
+    if target_text.casefold().startswith("shell:"):
+        # UWP/Store: запуск через оболочку по AUMID, файла на диске нет.
+        try:
+            os.startfile(target_text)
+        except OSError as error:
+            winerror = getattr(error, "winerror", 0) or 0
+            return False, _shell_error_text(winerror) if winerror else str(error)
+        if not _wait_until_running(app, timeout=10.0):
+            return True, "запуск передан в оболочку"
+        return True, ""
+
+    target = Path(target_text)
     if not target.exists():
         return False, f"файл не найден: {target}"
 

@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app_control import AppInfo
 from discovery import (
     _collapse_same_names,
+    _discover_uwp_apps,
     _is_excluded,
+    _is_system_protected,
+    _manifest_executables,
     _manual_apps,
     _merge_apps,
     _never_close_names,
@@ -200,6 +205,151 @@ class DiscoveryHelpersTest(unittest.TestCase):
             ("RiotClientServices.exe", "RiotClientCrashHandler.exe"),
         )
         self.assertEqual(merged[0].source, "manual")
+
+
+def write_manifest(directory: Path, applications: dict[str, str]) -> None:
+    body = "".join(
+        f'<Application Id="{app_id}" Executable="{executable}" />'
+        for app_id, executable in applications.items()
+    )
+    (directory / "AppxManifest.xml").write_text(
+        f"<Package><Applications>{body}</Applications></Package>",
+        encoding="utf-8",
+    )
+
+
+class UwpDiscoveryTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.config = {
+            "exclude_name_patterns": [],
+            "exclude_target_patterns": [],
+            "exclude_aumid_patterns": [],
+        }
+
+    def package(self, name: str, applications: dict[str, str]) -> str:
+        location = self.root / name
+        location.mkdir()
+        write_manifest(location, applications)
+        return str(location)
+
+    def discover(
+        self, items: list[tuple[str, str]], packages: dict[str, str], reserved: set[str] | None = None
+    ) -> list[AppInfo]:
+        with mock.patch("discovery._apps_folder_items", return_value=items), mock.patch(
+            "discovery._installed_packages", return_value=packages
+        ):
+            return _discover_uwp_apps(self.config, reserved or set())
+
+    def test_manifest_executables_reads_application_tags(self) -> None:
+        location = self.package(
+            "pkg", {"App": r"Tool\SnippingTool.exe", "Other": r"Other.exe"}
+        )
+        self.assertEqual(
+            _manifest_executables(location),
+            {"App": "SnippingTool.exe", "Other": "Other.exe"},
+        )
+
+    def test_manifest_executables_ignores_missing_file(self) -> None:
+        self.assertEqual(_manifest_executables(self.root / "absent"), {})
+
+    def test_uwp_app_targets_shell_folder(self) -> None:
+        location = self.package("pkg", {"App": r"Tool\SnippingTool.exe"})
+        apps = self.discover(
+            [("Snipping Tool", "Microsoft.ScreenSketch_8wekyb3d8bbwe!App")],
+            {"Microsoft.ScreenSketch_8wekyb3d8bbwe": location},
+        )
+
+        self.assertEqual(len(apps), 1)
+        app = apps[0]
+        self.assertEqual(app.name, "Snipping Tool")
+        self.assertEqual(app.processes, ("SnippingTool.exe",))
+        self.assertEqual(
+            app.target,
+            "shell:AppsFolder\\Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
+        )
+        self.assertEqual(app.source, "uwp")
+        self.assertFalse(app.protected)
+        self.assertEqual(app.id, make_id(app.target))
+
+    def test_uwp_app_is_skipped_when_process_already_known(self) -> None:
+        location = self.package("pkg", {"App": r"Notepad.exe"})
+        apps = self.discover(
+            [("Notepad", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App")],
+            {"Microsoft.WindowsNotepad_8wekyb3d8bbwe": location},
+            reserved={"notepad.exe"},
+        )
+        self.assertEqual(apps, [])
+
+    def test_uwp_app_without_package_or_exe_is_skipped(self) -> None:
+        location = self.package("pkg", {"Other": r"Other.exe"})
+        apps = self.discover(
+            [
+                ("Unknown", "Missing.Package_123!App"),
+                ("No executable", "Known.Package_123!App"),
+            ],
+            {"Known.Package_123": location},
+        )
+        self.assertEqual(apps, [])
+
+    def test_uwp_apps_with_same_name_are_collapsed(self) -> None:
+        location = self.package("pkg", {"App": r"One.exe", "Other": r"Two.exe"})
+        apps = self.discover(
+            [
+                ("Same", "Known.Package_123!App"),
+                ("Same", "Known.Package_123!Other"),
+            ],
+            {"Known.Package_123": location},
+        )
+        self.assertEqual(len(apps), 1)
+        self.assertEqual(apps[0].processes, ("One.exe",))
+
+    def test_system_uwp_apps_are_protected(self) -> None:
+        location = self.package("settings", {"App": r"SystemSettings.exe"})
+        apps = self.discover(
+            [("Settings", "windows.immersivecontrolpanel_cw5n1h2txyewy!App")],
+            {"windows.immersivecontrolpanel_cw5n1h2txyewy": location},
+        )
+        self.assertEqual(len(apps), 1)
+        self.assertTrue(apps[0].protected)
+
+    def test_system_tools_are_protected_but_shown(self) -> None:
+        self.assertTrue(
+            _is_system_protected(
+                "Command Prompt", r"C:\Windows\System32\cmd.exe", ("cmd.exe",)
+            )
+        )
+        self.assertTrue(
+            _is_system_protected("Settings", r"shell:AppsFolder\x", ())
+        )
+        self.assertFalse(
+            _is_system_protected(
+                "Character Map",
+                r"C:\Windows\System32\charmap.exe",
+                ("charmap.exe",),
+            )
+        )
+
+    def test_shell_target_is_not_normalized_as_path(self) -> None:
+        target = "shell:AppsFolder\\Microsoft.ScreenSketch_8wekyb3d8bbwe!App"
+        self.assertEqual(normalize_target(target), target.casefold())
+        self.assertEqual(make_id(target), make_id(target.casefold()))
+
+    def test_aumid_exclusion_patterns_are_applied(self) -> None:
+        config = {
+            "exclude_name_patterns": [],
+            "exclude_target_patterns": [],
+            "exclude_aumid_patterns": ["microsoft.sechealthui_*"],
+        }
+        self.assertTrue(
+            _is_excluded(
+                "Windows Security",
+                "microsoft.sechealthui_8wekyb3d8bbwe!SecHealthUI",
+                config,
+            )
+        )
 
 
 if __name__ == "__main__":
