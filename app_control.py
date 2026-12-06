@@ -11,6 +11,8 @@ from typing import Iterable
 
 import psutil
 
+from elevation import ProcessIdentity, close_elevated
+
 
 # Эти процессы утилита не трогает вообще: не показывает, не запускает,
 # не закрывает. Здесь только системные и собственные процессы Python.
@@ -123,6 +125,7 @@ class OperationResult:
     notes: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     dry_run: bool = False
+    elevated: bool = False
 
 
 def _protected_pids() -> set[int]:
@@ -141,6 +144,25 @@ def _create_time(process: psutil.Process) -> float:
         return process.create_time()
     except psutil.Error:
         return 0.0
+
+
+def _process_name(process: psutil.Process, app: AppInfo) -> str:
+    """Имя exe для идентификатора: из снимка psutil или из ярлыка."""
+
+    try:
+        name = (process.info or {}).get("name") if process.info else None
+    except (AttributeError, TypeError):
+        name = None
+    return str(name) if name else Path(app.target).name
+
+
+def _identity(process: psutil.Process, app: AppInfo) -> ProcessIdentity:
+    return ProcessIdentity(
+        pid=process.pid,
+        create_time=_create_time(process),
+        name=_process_name(process, app),
+        app_name=app.name,
+    )
 
 
 def _iter_processes(attrs: list[str]):
@@ -326,8 +348,14 @@ def launch_app(app: AppInfo) -> tuple[bool, str]:
     return True, "запрошены права администратора (окно UAC)"
 
 
-def close_app(app: AppInfo) -> tuple[int, list[str]]:
-    """Закрыть все процессы приложения, включая дочерние."""
+def close_app(
+    app: AppInfo, denied: list[ProcessIdentity] | None = None
+) -> tuple[int, list[str]]:
+    """Закрыть все процессы приложения, включая дочерние.
+
+    Процессы, на которые не хватило прав, добавляются в ``denied`` — их
+    потом одним заходом закроет повышенный помощник.
+    """
 
     if app.process_names & PROTECTED_PROCESSES:
         return 0, [f"{app.name}: процесс входит в защищённый список"]
@@ -341,6 +369,13 @@ def close_app(app: AppInfo) -> tuple[int, list[str]]:
 
     errors: list[str] = []
     targets: dict[int, psutil.Process] = {}
+    denied_pids: set[int] = set()
+
+    def record_denied(process: psutil.Process) -> None:
+        if denied is None or process.pid in denied_pids:
+            return
+        denied_pids.add(process.pid)
+        denied.append(_identity(process, app))
 
     for process in processes:
         try:
@@ -360,10 +395,12 @@ def close_app(app: AppInfo) -> tuple[int, list[str]]:
         except psutil.NoSuchProcess:
             continue
         except psutil.AccessDenied:
-            errors.append(
-                f"{app.name}: нет прав на процесс {process.pid} "
-                "(запущен от администратора?)"
-            )
+            record_denied(process)
+            if denied is None:
+                errors.append(
+                    f"{app.name}: нет прав на процесс {process.pid} "
+                    "(запущен от администратора?)"
+                )
         except psutil.Error as error:
             errors.append(f"{app.name}: {error}")
 
@@ -387,10 +424,12 @@ def close_app(app: AppInfo) -> tuple[int, list[str]]:
             except psutil.NoSuchProcess:
                 continue
             except psutil.AccessDenied:
-                errors.append(
-                    f"{app.name}: не удалось принудительно закрыть {process.pid} "
-                    "(запущен от администратора?)"
-                )
+                record_denied(process)
+                if denied is None:
+                    errors.append(
+                        f"{app.name}: не удалось принудительно закрыть {process.pid} "
+                        "(запущен от администратора?)"
+                    )
             except psutil.Error as error:
                 errors.append(f"{app.name}: {error}")
 
@@ -452,13 +491,49 @@ def plan_actions(
     return to_close, to_launch, skipped, protected_skipped
 
 
+def _close_denied(
+    denied: list[ProcessIdentity], result: OperationResult
+) -> None:
+    """Один заход повышенного помощника после обычного закрытия."""
+
+    try:
+        elevation = close_elevated(denied)
+    except Exception as error:  # помощник не должен срывать остальной прогон
+        result.errors.append(
+            f"не удалось закрыть приложения от администратора: {error}"
+        )
+        return
+
+    result.elevated = True
+    names_by_pid = {identity.pid: identity.app_name for identity in denied}
+    elevated_closed: list[str] = []
+
+    for pid in elevation.closed:
+        name = names_by_pid.get(pid, "")
+        if not name or name in elevated_closed:
+            continue
+        elevated_closed.append(name)
+        if name not in result.closed:
+            result.closed.append(name)
+        result.notes.append(f"{name}: закрыто с правами администратора")
+
+    for failure in elevation.failed:
+        result.errors.append(failure.message)
+    result.errors.extend(elevation.errors)
+
+
 def apply_actions(
     selected_ids: Iterable[str],
     apps: Iterable[AppInfo],
     dry_run: bool = False,
     running: ProcessSnapshot | set[str] | None = None,
+    denied: list[ProcessIdentity] | None = None,
 ) -> OperationResult:
-    """Закрыть невыбранные приложения и запустить выбранные."""
+    """Закрыть невыбранные приложения и запустить выбранные.
+
+    Процессы от администратора собираются в один запрос: UAC показывается
+    не чаще одного раза за прогон.
+    """
 
     apps_list = list(apps)
     to_close, to_launch, skipped, protected_skipped = plan_actions(
@@ -476,15 +551,20 @@ def apply_actions(
     if dry_run:
         return result
 
+    denied_list = denied if denied is not None else []
+
     for app in to_close:
         try:
-            closed_count, errors = close_app(app)
+            closed_count, errors = close_app(app, denied=denied_list)
         except Exception as error:  # одна ошибка не должна срывать весь прогон
             result.errors.append(f"{app.name}: {error}")
             continue
         if closed_count:
             result.closed.append(app.name)
         result.errors.extend(errors)
+
+    if denied_list:
+        _close_denied(denied_list, result)
 
     for app in to_launch:
         try:

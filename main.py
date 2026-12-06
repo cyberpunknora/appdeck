@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox
 
-from controller import AppController
-from gui import App
+from elevation import elevated_close_main
 
 BASE_DIR = Path(__file__).resolve().parent
 LOG_PATH = BASE_DIR / "app.log"
@@ -47,7 +47,18 @@ def report_callback_exception(exc_type: type[BaseException], exc_value: BaseExce
     messagebox.showerror("Ошибка", f"{exc_type.__name__}: {exc_value}")
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+
+    # Повышенный помощник: никакого Tk и тяжёлых импортов, только завершение
+    # процессов по идентификаторам. Запускается через UAC из elevation.py.
+    if arguments[:1] == ["--elevated-close"]:
+        raise SystemExit(elevated_close_main(arguments))
+
+    # Импортируем GUI только для обычного режима: помощнику он не нужен.
+    from controller import AppController
+    from gui import App
+
     configure_logging()
     enable_dpi_awareness()
     controller = AppController()

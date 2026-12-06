@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import psutil
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app_control import (
@@ -17,6 +19,7 @@ from app_control import (
     is_running,
     launch_app,
 )
+from elevation import ElevationResult, FailedProcess, ProcessIdentity
 
 
 def make_app(
@@ -278,6 +281,153 @@ class ErrorIsolationTest(unittest.TestCase):
             result = apply_actions([], [first, second], running=snapshot)
 
         self.assertEqual(result.errors, ["Первый: boom", "Второй: boom"])
+
+
+REVO_TARGET = r"C:\Program Files\Revo Uninstaller\RevoUnin.exe"
+REVO = make_app("Revo Uninstaller", REVO_TARGET, processes=("RevoUnin.exe",))
+REVO_RUNNING = ProcessSnapshot(names={"revounin.exe"})
+DENIED_IDENTITY = ProcessIdentity(
+    pid=12596,
+    create_time=1765000000.123,
+    name="RevoUnin.exe",
+    app_name="Revo Uninstaller",
+)
+
+
+def make_denied_process(pid: int = 12596) -> mock.Mock:
+    process = mock.Mock()
+    process.pid = pid
+    process.info = {"name": "RevoUnin.exe"}
+    process.create_time.return_value = 1765000000.123
+    process.children.return_value = []
+    return process
+
+
+class EscalationTest(unittest.TestCase):
+    def test_access_denied_is_collected_without_duplicate_error(self) -> None:
+        process = make_denied_process()
+        process.terminate.side_effect = psutil.AccessDenied(pid=process.pid)
+        denied: list[ProcessIdentity] = []
+
+        with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
+            "app_control.psutil.wait_procs", return_value=([], [process])
+        ):
+            count, errors = close_app(REVO, denied=denied)
+
+        self.assertEqual(count, 1)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(denied), 1)
+        self.assertEqual(denied[0].pid, 12596)
+        self.assertEqual(denied[0].name, "RevoUnin.exe")
+        self.assertEqual(denied[0].app_name, "Revo Uninstaller")
+        self.assertAlmostEqual(denied[0].create_time, 1765000000.123)
+
+    def test_access_denied_without_bucket_stays_an_error(self) -> None:
+        process = make_denied_process()
+        process.terminate.side_effect = psutil.AccessDenied(pid=process.pid)
+
+        with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
+            "app_control.psutil.wait_procs", return_value=([], [process])
+        ):
+            _count, errors = close_app(REVO)
+
+        self.assertEqual(len(errors), 1)
+        self.assertIn("нет прав", errors[0])
+
+    def test_all_denied_apps_share_one_uac_request(self) -> None:
+        identities = [
+            ProcessIdentity(1, 1.0, "revounin.exe", "Revo Uninstaller"),
+            ProcessIdentity(2, 2.0, "calculatorapp.exe", "Калькулятор"),
+        ]
+        calls: list[list[ProcessIdentity]] = []
+
+        def fake_close(app, denied=None):
+            denied.append(next(item for item in identities if item.app_name == app.name))
+            return 0, []
+
+        def fake_elevated(requests, timeout=20.0):
+            calls.append(list(requests))
+            return ElevationResult(closed=[item.pid for item in identities])
+
+        with mock.patch("app_control.close_app", side_effect=fake_close), mock.patch(
+            "app_control.close_elevated", side_effect=fake_elevated
+        ):
+            result = apply_actions([], [REVO, CALC], running=ProcessSnapshot(names={"revounin.exe", "calculatorapp.exe"}))
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls[0]), 2)
+        self.assertTrue(result.elevated)
+        self.assertIn("Revo Uninstaller", result.closed)
+        self.assertIn("Калькулятор", result.closed)
+        self.assertTrue(any("с правами администратора" in note for note in result.notes))
+
+    def test_cancelled_uac_is_reported_after_other_apps_are_done(self) -> None:
+        def fake_close(app, denied=None):
+            denied.append(DENIED_IDENTITY)
+            return 0, []
+
+        def fake_elevated(requests, timeout=20.0):
+            return ElevationResult(cancelled=True, errors=["запуск отменён в окне UAC"])
+
+        with mock.patch("app_control.close_app", side_effect=fake_close), mock.patch(
+            "app_control.close_elevated", side_effect=fake_elevated
+        ):
+            result = apply_actions([], [REVO], running=REVO_RUNNING)
+
+        self.assertTrue(result.elevated)
+        self.assertEqual(result.errors, ["запуск отменён в окне UAC"])
+
+    def test_helper_failure_is_merged_into_errors(self) -> None:
+        def fake_close(app, denied=None):
+            denied.append(DENIED_IDENTITY)
+            return 0, []
+
+        def fake_elevated(requests, timeout=20.0):
+            return ElevationResult(
+                failed=[FailedProcess(12596, "нет прав даже с правами администратора", "Revo Uninstaller")]
+            )
+
+        with mock.patch("app_control.close_app", side_effect=fake_close), mock.patch(
+            "app_control.close_elevated", side_effect=fake_elevated
+        ):
+            result = apply_actions([], [REVO], running=REVO_RUNNING)
+
+        self.assertEqual(
+            result.errors,
+            ["Revo Uninstaller: нет прав даже с правами администратора"],
+        )
+
+    def test_helper_exception_does_not_abort_the_run(self) -> None:
+        def fake_close(app, denied=None):
+            denied.append(DENIED_IDENTITY)
+            return 0, []
+
+        with mock.patch("app_control.close_app", side_effect=fake_close), mock.patch(
+            "app_control.close_elevated", side_effect=RuntimeError("boom")
+        ):
+            result = apply_actions([], [REVO], running=REVO_RUNNING)
+
+        self.assertEqual(len(result.errors), 1)
+        self.assertIn("boom", result.errors[0])
+
+    def test_no_denied_processes_means_no_uac(self) -> None:
+        with mock.patch("app_control.close_app", return_value=(1, [])), mock.patch(
+            "app_control.close_elevated"
+        ) as elevation:
+            result = apply_actions([], [REVO], running=REVO_RUNNING)
+
+        elevation.assert_not_called()
+        self.assertFalse(result.elevated)
+
+    def test_dry_run_never_escalates(self) -> None:
+        with mock.patch("app_control.close_app") as close, mock.patch(
+            "app_control.close_elevated"
+        ) as elevation:
+            result = apply_actions([], [REVO], dry_run=True, running=REVO_RUNNING)
+
+        close.assert_not_called()
+        elevation.assert_not_called()
+        self.assertTrue(result.dry_run)
 
 
 if __name__ == "__main__":

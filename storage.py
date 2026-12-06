@@ -48,7 +48,7 @@ def _read_json(path: Path) -> dict[str, Any]:
     return data
 
 
-def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
     """Записать JSON во временный файл рядом и подменить им старый.
 
     os.replace на Windows атомарен в пределах одной папки, поэтому временный
@@ -91,7 +91,7 @@ def save_settings(path: Path, settings: dict[str, Any]) -> bool:
     """Сохранить настройки. False — запись не удалась, приложение работает дальше."""
 
     try:
-        _write_json_atomic(Path(path), settings)
+        write_json_atomic(Path(path), settings)
     except OSError as error:
         LOG.warning("Не удалось сохранить настройки: %s", error)
         return False
@@ -115,7 +115,7 @@ def save_apps_config(path: Path, config: dict[str, Any]) -> None:
     """Сохранить конфигурацию приложений. Ошибка — StorageError."""
 
     try:
-        _write_json_atomic(Path(path), config)
+        write_json_atomic(Path(path), config)
     except OSError as error:
         raise StorageError(f"Не удалось сохранить {path}: {error}") from error
 
