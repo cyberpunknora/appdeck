@@ -255,7 +255,18 @@ class RunTest(ControllerTestBase):
 
         self.assertTrue(controller.run())
 
-        self.assertEqual(calls[0], ({CALC.id}, [NOTEPAD, CALC], {}))
+        self.assertEqual(
+            calls[0],
+            (
+                {CALC.id},
+                [NOTEPAD, CALC],
+                {
+                    "graceful": True,
+                    "graceful_timeout": 5.0,
+                    "force_after_timeout": False,
+                },
+            ),
+        )
         events = drain(controller)
         self.assertEqual([event.kind for event in events], ["busy", "result", "busy"])
         self.assertEqual(events[1].payload.launched, ["Калькулятор"])
@@ -273,6 +284,55 @@ class RunTest(ControllerTestBase):
         events = drain(controller)
         self.assertIn("error", [event.kind for event in events])
         self.assertFalse(controller.busy)
+
+
+class CloseOptionsTest(ControllerTestBase):
+    def test_defaults_are_safe(self) -> None:
+        controller = self.make_controller()
+
+        self.assertEqual(
+            controller.close_options(),
+            {
+                "graceful": True,
+                "graceful_timeout": 5.0,
+                "force_after_timeout": False,
+            },
+        )
+
+    def test_settings_override_defaults(self) -> None:
+        save_settings(
+            self.settings_path,
+            {
+                "graceful_close": False,
+                "graceful_timeout_seconds": 7.5,
+                "force_close_after_timeout": True,
+            },
+        )
+        controller = self.make_controller()
+
+        self.assertEqual(
+            controller.close_options(),
+            {
+                "graceful": False,
+                "graceful_timeout": 7.5,
+                "force_after_timeout": True,
+            },
+        )
+
+    def test_bad_timeout_falls_back(self) -> None:
+        save_settings(self.settings_path, {"graceful_timeout_seconds": "soon"})
+        controller = self.make_controller()
+
+        self.assertEqual(controller.close_options()["graceful_timeout"], 5.0)
+
+    def test_timeout_is_clamped(self) -> None:
+        for raw, expected in ((0, 0.5), (1000, 60.0)):
+            with self.subTest(raw=raw):
+                save_settings(self.settings_path, {"graceful_timeout_seconds": raw})
+                controller = self.make_controller()
+                self.assertEqual(
+                    controller.close_options()["graceful_timeout"], expected
+                )
 
 
 class SettingsTest(ControllerTestBase):

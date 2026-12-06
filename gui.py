@@ -315,8 +315,14 @@ class App:
     def _on_result(self, result: OperationResult) -> None:
         if result.launched:
             self._log("Запущено: " + ", ".join(result.launched))
-        if result.closed:
-            self._log("Закрыто: " + ", ".join(result.closed))
+        if result.graceful_closed:
+            self._log("Закрыто: " + ", ".join(result.graceful_closed))
+        if result.forced_closed:
+            self._log("Закрыто принудительно: " + ", ".join(result.forced_closed))
+        if result.awaiting_user:
+            self._log(
+                "Ожидает подтверждения: " + ", ".join(result.awaiting_user)
+            )
         if result.skipped:
             self._log("Уже запущено: " + ", ".join(result.skipped))
         if result.protected_skipped:
@@ -333,10 +339,19 @@ class App:
                 "\n".join(result.errors),
                 parent=self.root,
             )
+        if result.awaiting_user:
+            messagebox.showwarning(
+                "Ожидают подтверждения",
+                "Эти приложения не закрыты: они показывают диалог или остались "
+                "в трее.\n\n" + "\n".join(result.awaiting_user),
+                parent=self.root,
+            )
         if not any(
             (
                 result.launched,
-                result.closed,
+                result.graceful_closed,
+                result.forced_closed,
+                result.awaiting_user,
                 result.skipped,
                 result.protected_skipped,
                 result.notes,

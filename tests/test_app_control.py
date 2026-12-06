@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app_control import (
     AppInfo,
+    CloseOutcome,
     ProcessSnapshot,
     _norm_dir,
     app_family_prefix,
@@ -114,9 +115,9 @@ class ProcessControlTest(unittest.TestCase):
             r"C:\Windows\explorer.exe",
             processes=("explorer.exe",),
         )
-        count, errors = close_app(explorer)
-        self.assertEqual(count, 0)
-        self.assertTrue(errors)
+        outcome = close_app(explorer)
+        self.assertEqual(outcome.matched, 0)
+        self.assertTrue(outcome.errors)
 
     def test_protected_process_launch_is_refused(self) -> None:
         explorer = make_app(
@@ -149,10 +150,10 @@ class ProcessControlTest(unittest.TestCase):
         self.assertEqual(result.protected_skipped, [])
 
     def test_protected_app_close_is_refused(self) -> None:
-        count, errors = close_app(OPENCODE)
-        self.assertEqual(count, 0)
-        self.assertTrue(errors)
-        self.assertIn("защищено", errors[0])
+        outcome = close_app(OPENCODE)
+        self.assertEqual(outcome.matched, 0)
+        self.assertTrue(outcome.errors)
+        self.assertIn("защищено", outcome.errors[0])
 
     def test_never_close_guard_works_without_flag(self) -> None:
         unmarked = make_app(
@@ -160,9 +161,9 @@ class ProcessControlTest(unittest.TestCase):
             r"C:\Apps\OpenCode.exe",
             processes=("opencode.exe",),
         )
-        count, errors = close_app(unmarked)
-        self.assertEqual(count, 0)
-        self.assertTrue(errors)
+        outcome = close_app(unmarked)
+        self.assertEqual(outcome.matched, 0)
+        self.assertTrue(outcome.errors)
 
 
 RIOT_TARGET = r"C:\Riot Games\Riot Client\RiotClientServices.exe"
@@ -310,12 +311,12 @@ class EscalationTest(unittest.TestCase):
         denied: list[ProcessIdentity] = []
 
         with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
-            "app_control.psutil.wait_procs", return_value=([], [process])
-        ):
-            count, errors = close_app(REVO, denied=denied)
+            "app_control._visible_window_handles", return_value=[]
+        ), mock.patch("app_control.psutil.wait_procs", return_value=([], [process])):
+            outcome = close_app(REVO, denied=denied)
 
-        self.assertEqual(count, 1)
-        self.assertEqual(errors, [])
+        self.assertEqual(outcome.matched, 1)
+        self.assertEqual(outcome.errors, [])
         self.assertEqual(len(denied), 1)
         self.assertEqual(denied[0].pid, 12596)
         self.assertEqual(denied[0].name, "RevoUnin.exe")
@@ -327,12 +328,12 @@ class EscalationTest(unittest.TestCase):
         process.terminate.side_effect = psutil.AccessDenied(pid=process.pid)
 
         with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
-            "app_control.psutil.wait_procs", return_value=([], [process])
-        ):
-            _count, errors = close_app(REVO)
+            "app_control._visible_window_handles", return_value=[]
+        ), mock.patch("app_control.psutil.wait_procs", return_value=([], [process])):
+            outcome = close_app(REVO)
 
-        self.assertEqual(len(errors), 1)
-        self.assertIn("нет прав", errors[0])
+        self.assertEqual(len(outcome.errors), 1)
+        self.assertIn("нет прав", outcome.errors[0])
 
     def test_all_denied_apps_share_one_uac_request(self) -> None:
         identities = [
@@ -341,9 +342,9 @@ class EscalationTest(unittest.TestCase):
         ]
         calls: list[list[ProcessIdentity]] = []
 
-        def fake_close(app, denied=None):
+        def fake_close(app, denied=None, **kwargs):
             denied.append(next(item for item in identities if item.app_name == app.name))
-            return 0, []
+            return CloseOutcome(matched=1, graceful_closed=True)
 
         def fake_elevated(requests, timeout=20.0):
             calls.append(list(requests))
@@ -362,9 +363,9 @@ class EscalationTest(unittest.TestCase):
         self.assertTrue(any("с правами администратора" in note for note in result.notes))
 
     def test_cancelled_uac_is_reported_after_other_apps_are_done(self) -> None:
-        def fake_close(app, denied=None):
+        def fake_close(app, denied=None, **kwargs):
             denied.append(DENIED_IDENTITY)
-            return 0, []
+            return CloseOutcome(matched=1, graceful_closed=True)
 
         def fake_elevated(requests, timeout=20.0):
             return ElevationResult(cancelled=True, errors=["запуск отменён в окне UAC"])
@@ -378,9 +379,9 @@ class EscalationTest(unittest.TestCase):
         self.assertEqual(result.errors, ["запуск отменён в окне UAC"])
 
     def test_helper_failure_is_merged_into_errors(self) -> None:
-        def fake_close(app, denied=None):
+        def fake_close(app, denied=None, **kwargs):
             denied.append(DENIED_IDENTITY)
-            return 0, []
+            return CloseOutcome(matched=1, graceful_closed=True)
 
         def fake_elevated(requests, timeout=20.0):
             return ElevationResult(
@@ -398,9 +399,9 @@ class EscalationTest(unittest.TestCase):
         )
 
     def test_helper_exception_does_not_abort_the_run(self) -> None:
-        def fake_close(app, denied=None):
+        def fake_close(app, denied=None, **kwargs):
             denied.append(DENIED_IDENTITY)
-            return 0, []
+            return CloseOutcome(matched=1, graceful_closed=True)
 
         with mock.patch("app_control.close_app", side_effect=fake_close), mock.patch(
             "app_control.close_elevated", side_effect=RuntimeError("boom")
@@ -411,9 +412,10 @@ class EscalationTest(unittest.TestCase):
         self.assertIn("boom", result.errors[0])
 
     def test_no_denied_processes_means_no_uac(self) -> None:
-        with mock.patch("app_control.close_app", return_value=(1, [])), mock.patch(
-            "app_control.close_elevated"
-        ) as elevation:
+        with mock.patch(
+            "app_control.close_app",
+            return_value=CloseOutcome(matched=1, graceful_closed=True),
+        ), mock.patch("app_control.close_elevated") as elevation:
             result = apply_actions([], [REVO], running=REVO_RUNNING)
 
         elevation.assert_not_called()
@@ -428,6 +430,165 @@ class EscalationTest(unittest.TestCase):
         close.assert_not_called()
         elevation.assert_not_called()
         self.assertTrue(result.dry_run)
+
+
+class GracefulCloseTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.app = make_app(
+            "Тестовое",
+            r"C:\Apps\grace.exe",
+            processes=("grace.exe",),
+        )
+        self.snapshot = ProcessSnapshot(names={"grace.exe"})
+
+    def make_process(self) -> mock.Mock:
+        process = mock.Mock()
+        process.pid = 500
+        process.info = {"name": "grace.exe"}
+        process.create_time.return_value = 100.0
+        process.children.return_value = []
+        process.is_running.return_value = True
+        return process
+
+    def test_window_gets_wm_close_and_app_closes_itself(self) -> None:
+        process = self.make_process()
+        process.is_running.return_value = False
+
+        with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
+            "app_control._visible_window_handles", return_value=[(100, process.pid)]
+        ), mock.patch("app_control._post_wm_close", return_value=1) as post:
+            outcome = close_app(self.app, graceful_timeout=0.05)
+
+        post.assert_called_once_with([100])
+        self.assertEqual(outcome.matched, 1)
+        self.assertTrue(outcome.graceful_closed)
+        self.assertFalse(outcome.forced_closed)
+        self.assertFalse(outcome.awaiting_user)
+        process.terminate.assert_not_called()
+
+    def test_window_that_ignores_close_awaits_user(self) -> None:
+        process = self.make_process()
+
+        with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
+            "app_control._visible_window_handles", return_value=[(100, process.pid)]
+        ), mock.patch("app_control._post_wm_close", return_value=1):
+            outcome = close_app(self.app, graceful_timeout=0)
+
+        self.assertTrue(outcome.awaiting_user)
+        self.assertFalse(outcome.graceful_closed)
+        self.assertFalse(outcome.forced_closed)
+        process.terminate.assert_not_called()
+        process.kill.assert_not_called()
+
+    def test_force_after_timeout_kills_window(self) -> None:
+        process = self.make_process()
+
+        with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
+            "app_control._visible_window_handles", return_value=[(100, process.pid)]
+        ), mock.patch("app_control._post_wm_close", return_value=1), mock.patch(
+            "app_control.psutil.wait_procs", return_value=([], [process])
+        ):
+            outcome = close_app(
+                self.app,
+                graceful_timeout=0,
+                force_after_timeout=True,
+            )
+
+        self.assertTrue(outcome.forced_closed)
+        self.assertFalse(outcome.awaiting_user)
+        process.terminate.assert_called_once()
+        process.kill.assert_called_once()
+
+    def test_process_without_windows_is_terminated(self) -> None:
+        process = self.make_process()
+
+        with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
+            "app_control._visible_window_handles", return_value=[]
+        ), mock.patch("app_control.psutil.wait_procs", return_value=([], [])):
+            outcome = close_app(self.app)
+
+        self.assertTrue(outcome.forced_closed)
+        self.assertFalse(outcome.graceful_closed)
+        process.terminate.assert_called_once()
+
+    def test_graceful_disabled_skips_windows(self) -> None:
+        process = self.make_process()
+
+        with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
+            "app_control._visible_window_handles"
+        ) as windows, mock.patch("app_control.psutil.wait_procs", return_value=([], [])):
+            outcome = close_app(self.app, graceful=False)
+
+        windows.assert_not_called()
+        self.assertTrue(outcome.forced_closed)
+
+    def test_failed_wm_close_falls_back_to_force(self) -> None:
+        process = self.make_process()
+
+        with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
+            "app_control._visible_window_handles", return_value=[(100, process.pid)]
+        ), mock.patch("app_control._post_wm_close", return_value=0), mock.patch(
+            "app_control.psutil.wait_procs", return_value=([], [])
+        ):
+            outcome = close_app(self.app)
+
+        self.assertTrue(outcome.forced_closed)
+        self.assertFalse(outcome.awaiting_user)
+
+    def test_apply_actions_reports_awaiting_user(self) -> None:
+        with mock.patch(
+            "app_control.close_app",
+            return_value=CloseOutcome(matched=1, awaiting_user=True),
+        ):
+            result = apply_actions([], [self.app], running=self.snapshot)
+
+        self.assertEqual(result.awaiting_user, [self.app.name])
+        self.assertEqual(result.closed, [])
+        self.assertEqual(result.graceful_closed, [])
+        self.assertEqual(result.forced_closed, [])
+
+    def test_apply_actions_reports_forced_close(self) -> None:
+        with mock.patch(
+            "app_control.close_app",
+            return_value=CloseOutcome(matched=1, forced_closed=True),
+        ):
+            result = apply_actions([], [self.app], running=self.snapshot)
+
+        self.assertEqual(result.forced_closed, [self.app.name])
+        self.assertEqual(result.closed, [self.app.name])
+        self.assertEqual(result.graceful_closed, [])
+
+    def test_apply_actions_reports_graceful_close(self) -> None:
+        with mock.patch(
+            "app_control.close_app",
+            return_value=CloseOutcome(matched=1, graceful_closed=True),
+        ):
+            result = apply_actions([], [self.app], running=self.snapshot)
+
+        self.assertEqual(result.graceful_closed, [self.app.name])
+        self.assertEqual(result.closed, [self.app.name])
+
+    def test_helpers_force_closed_still_count_as_graceful_app(self) -> None:
+        with mock.patch(
+            "app_control.close_app",
+            return_value=CloseOutcome(matched=2, graceful_closed=True, forced_closed=True),
+        ):
+            result = apply_actions([], [self.app], running=self.snapshot)
+
+        self.assertEqual(result.graceful_closed, [self.app.name])
+        self.assertEqual(result.forced_closed, [])
+
+    def test_dry_run_sends_no_wm_close(self) -> None:
+        with mock.patch("app_control.close_app") as close, mock.patch(
+            "app_control._post_wm_close"
+        ) as post:
+            result = apply_actions(
+                [], [self.app], dry_run=True, running=self.snapshot
+            )
+
+        close.assert_not_called()
+        post.assert_not_called()
+        self.assertEqual(result.planned_close, [self.app.name])
 
 
 if __name__ == "__main__":

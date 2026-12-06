@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.wintypes as wintypes
 import os
 import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 import psutil
 
@@ -126,6 +128,29 @@ class OperationResult:
     errors: list[str] = field(default_factory=list)
     dry_run: bool = False
     elevated: bool = False
+    graceful_closed: list[str] = field(default_factory=list)
+    forced_closed: list[str] = field(default_factory=list)
+    awaiting_user: list[str] = field(default_factory=list)
+
+
+DEFAULT_GRACEFUL_TIMEOUT = 5.0
+WM_CLOSE = 0x0010
+
+
+@dataclass
+class CloseOutcome:
+    """Итог закрытия одного приложения.
+
+    graceful_closed — приложение закрылось само после WM_CLOSE;
+    forced_closed — процессы пришлось завершать принудительно;
+    awaiting_user — окно осталось (скорее всего, диалог сохранения).
+    """
+
+    matched: int = 0
+    errors: list[str] = field(default_factory=list)
+    graceful_closed: bool = False
+    forced_closed: bool = False
+    awaiting_user: bool = False
 
 
 def _protected_pids() -> set[int]:
@@ -348,26 +373,173 @@ def launch_app(app: AppInfo) -> tuple[bool, str]:
     return True, "запрошены права администратора (окно UAC)"
 
 
+def _process_alive(process: psutil.Process) -> bool:
+    try:
+        return process.is_running()
+    except psutil.Error:
+        return False
+
+
+def _visible_window_handles(pids: set[int]) -> list[tuple[int, int]]:
+    """(hwnd, pid) для видимых окон с заголовком, принадлежащих pids.
+
+    Окна без заголовка — служебные: WM_CLOSE им ничего не даст, а трогать
+    чужие окна нельзя вообще.
+    """
+
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+    except (AttributeError, OSError):
+        return []
+
+    user32.GetWindowThreadProcessId.argtypes = [
+        wintypes.HWND,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+
+    found: list[tuple[int, int]] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def callback(hwnd: int, _lparam: int) -> bool:
+        try:
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value not in pids:
+                return True
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            if user32.GetWindowTextLengthW(hwnd) <= 0:
+                return True
+            found.append((int(hwnd), int(pid.value)))
+        except Exception:
+            return True
+        return True
+
+    try:
+        user32.EnumWindows(callback, 0)
+    except OSError:
+        return []
+    return found
+
+
+def _post_wm_close(handles: Iterable[int]) -> int:
+    """Попросить окна закрыться нормально. Возвращает число окон."""
+
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+    except (AttributeError, OSError):
+        return 0
+
+    user32.PostMessageW.argtypes = [
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+    ]
+    user32.PostMessageW.restype = wintypes.BOOL
+
+    posted = 0
+    for handle in handles:
+        try:
+            if user32.PostMessageW(handle, WM_CLOSE, 0, 0):
+                posted += 1
+        except OSError:
+            continue
+    return posted
+
+
+def _wait_until_gone(processes: list[psutil.Process], timeout: float) -> None:
+    deadline = time.monotonic() + max(0.0, timeout)
+    while time.monotonic() < deadline:
+        if not any(_process_alive(process) for process in processes):
+            return
+        time.sleep(0.1)
+
+
+def _force_terminate(
+    processes: list[psutil.Process],
+    app: AppInfo,
+    denied: list[ProcessIdentity] | None,
+    record_denied: Callable[[psutil.Process], None],
+    errors: list[str],
+) -> None:
+    """Принудительное завершение оставшихся процессов."""
+
+    for process in processes:
+        try:
+            process.terminate()
+        except psutil.NoSuchProcess:
+            continue
+        except psutil.AccessDenied:
+            record_denied(process)
+            if denied is None:
+                errors.append(
+                    f"{app.name}: нет прав на процесс {process.pid} "
+                    "(запущен от администратора?)"
+                )
+        except psutil.Error as error:
+            errors.append(f"{app.name}: {error}")
+
+    try:
+        _, alive = psutil.wait_procs(processes, timeout=3)
+    except psutil.Error:
+        # wait_procs может бросить AccessDenied/NoSuchProcess, если процесс
+        # завершился или недоступен. Не считаем это фатальной ошибкой:
+        # просто проверяем, кто ещё жив, и добиваем.
+        alive = [process for process in processes if _process_alive(process)]
+
+    for process in alive:
+        try:
+            process.kill()
+        except psutil.NoSuchProcess:
+            continue
+        except psutil.AccessDenied:
+            record_denied(process)
+            if denied is None:
+                errors.append(
+                    f"{app.name}: не удалось принудительно закрыть {process.pid} "
+                    "(запущен от администратора?)"
+                )
+        except psutil.Error as error:
+            errors.append(f"{app.name}: {error}")
+
+
 def close_app(
-    app: AppInfo, denied: list[ProcessIdentity] | None = None
-) -> tuple[int, list[str]]:
+    app: AppInfo,
+    denied: list[ProcessIdentity] | None = None,
+    graceful: bool = True,
+    graceful_timeout: float = DEFAULT_GRACEFUL_TIMEOUT,
+    force_after_timeout: bool = False,
+) -> CloseOutcome:
     """Закрыть все процессы приложения, включая дочерние.
 
+    Сначала видимым окнам отправляется WM_CLOSE — приложение успевает
+    сохранить состояние. Если окно осталось, это, скорее всего, диалог
+    сохранения: по умолчанию процесс не убиваем, а помечаем awaiting_user.
+    Процессы без окон и оставшиеся хвосты завершаются принудительно.
     Процессы, на которые не хватило прав, добавляются в ``denied`` — их
     потом одним заходом закроет повышенный помощник.
     """
 
+    outcome = CloseOutcome()
+
     if app.process_names & PROTECTED_PROCESSES:
-        return 0, [f"{app.name}: процесс входит в защищённый список"]
+        outcome.errors.append(f"{app.name}: процесс входит в защищённый список")
+        return outcome
 
     if app.protected or (app.process_names & NEVER_CLOSE_PROCESSES):
-        return 0, [f"{app.name}: приложение защищено от закрытия"]
+        outcome.errors.append(f"{app.name}: приложение защищено от закрытия")
+        return outcome
 
     processes = _matching_processes(app)
     if not processes:
-        return 0, []
+        return outcome
 
-    errors: list[str] = []
     targets: dict[int, psutil.Process] = {}
     denied_pids: set[int] = set()
 
@@ -385,55 +557,44 @@ def close_app(
         except psutil.NoSuchProcess:
             continue
         except psutil.Error as error:
-            errors.append(f"{app.name}: {error}")
+            outcome.errors.append(f"{app.name}: {error}")
 
     ordered = sorted(targets.values(), key=_create_time, reverse=True)
+    outcome.matched = len(targets)
+    if not ordered:
+        return outcome
 
-    for process in ordered:
-        try:
-            process.terminate()
-        except psutil.NoSuchProcess:
-            continue
-        except psutil.AccessDenied:
-            record_denied(process)
-            if denied is None:
-                errors.append(
-                    f"{app.name}: нет прав на процесс {process.pid} "
-                    "(запущен от администратора?)"
-                )
-        except psutil.Error as error:
-            errors.append(f"{app.name}: {error}")
+    windows: list[tuple[int, int]] = []
+    if graceful:
+        windows = _visible_window_handles({process.pid for process in ordered})
 
-    if ordered:
-        try:
-            _, alive = psutil.wait_procs(ordered, timeout=3)
-        except psutil.Error:
-            # wait_procs может бросить AccessDenied/NoSuchProcess, если процесс
-            # завершился или недоступен. Не считаем это фатальной ошибкой:
-            # просто проверяем, кто ещё жив, и добиваем.
-            alive = []
-            for process in ordered:
-                try:
-                    if process.is_running():
-                        alive.append(process)
-                except psutil.Error:
-                    continue
-        for process in alive:
-            try:
-                process.kill()
-            except psutil.NoSuchProcess:
-                continue
-            except psutil.AccessDenied:
-                record_denied(process)
-                if denied is None:
-                    errors.append(
-                        f"{app.name}: не удалось принудительно закрыть {process.pid} "
-                        "(запущен от администратора?)"
-                    )
-            except psutil.Error as error:
-                errors.append(f"{app.name}: {error}")
+    if windows:
+        posted = _post_wm_close([handle for handle, _pid in windows])
+        if posted == 0:
+            windows = []
 
-    return len(targets), errors
+    if windows:
+        windowed_pids = {pid for _handle, pid in windows}
+        windowed = [process for process in ordered if process.pid in windowed_pids]
+        _wait_until_gone(windowed, graceful_timeout)
+        alive_windowed = [process for process in windowed if _process_alive(process)]
+
+        if alive_windowed and not force_after_timeout:
+            outcome.awaiting_user = True
+            return outcome
+
+        if alive_windowed:
+            outcome.forced_closed = True
+        else:
+            outcome.graceful_closed = True
+    else:
+        outcome.forced_closed = True
+
+    remaining = [process for process in ordered if _process_alive(process)]
+    if remaining:
+        _force_terminate(remaining, app, denied, record_denied, outcome.errors)
+
+    return outcome
 
 
 def plan_actions(
@@ -528,6 +689,9 @@ def apply_actions(
     dry_run: bool = False,
     running: ProcessSnapshot | set[str] | None = None,
     denied: list[ProcessIdentity] | None = None,
+    graceful: bool = True,
+    graceful_timeout: float = DEFAULT_GRACEFUL_TIMEOUT,
+    force_after_timeout: bool = False,
 ) -> OperationResult:
     """Закрыть невыбранные приложения и запустить выбранные.
 
@@ -555,13 +719,27 @@ def apply_actions(
 
     for app in to_close:
         try:
-            closed_count, errors = close_app(app, denied=denied_list)
+            outcome = close_app(
+                app,
+                denied=denied_list,
+                graceful=graceful,
+                graceful_timeout=graceful_timeout,
+                force_after_timeout=force_after_timeout,
+            )
         except Exception as error:  # одна ошибка не должна срывать весь прогон
             result.errors.append(f"{app.name}: {error}")
             continue
-        if closed_count:
-            result.closed.append(app.name)
-        result.errors.extend(errors)
+        result.errors.extend(outcome.errors)
+        if not outcome.matched:
+            continue
+        if outcome.awaiting_user:
+            result.awaiting_user.append(app.name)
+            continue
+        result.closed.append(app.name)
+        if outcome.forced_closed and not outcome.graceful_closed:
+            result.forced_closed.append(app.name)
+        else:
+            result.graceful_closed.append(app.name)
 
     if denied_list:
         _close_denied(denied_list, result)

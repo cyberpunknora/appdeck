@@ -21,6 +21,7 @@ from typing import Any, Callable, Iterable
 
 import storage
 from app_control import (
+    DEFAULT_GRACEFUL_TIMEOUT,
     AppInfo,
     OperationResult,
     ProcessSnapshot,
@@ -204,11 +205,12 @@ class AppController:
             self.busy = True
             selected = set(self.selected_ids)
             apps = list(self.apps)
+        close_options = self.close_options()
         self._emit("busy", True)
 
         def worker() -> None:
             try:
-                result = self._apply(selected, apps)
+                result = self._apply(selected, apps, **close_options)
             except Exception as error:
                 LOG.exception("Ошибка выполнения ПУСК")
                 self._emit("error", str(error))
@@ -220,6 +222,26 @@ class AppController:
 
         self._spawn(worker)
         return True
+
+    def close_options(self) -> dict[str, Any]:
+        """Настройки мягкого закрытия из settings.json с безопасными умолчаниями."""
+
+        raw_timeout = self.settings.get(
+            "graceful_timeout_seconds", DEFAULT_GRACEFUL_TIMEOUT
+        )
+        try:
+            timeout = float(raw_timeout)
+        except (TypeError, ValueError):
+            timeout = DEFAULT_GRACEFUL_TIMEOUT
+        timeout = min(max(timeout, 0.5), 60.0)
+
+        return {
+            "graceful": bool(self.settings.get("graceful_close", True)),
+            "graceful_timeout": timeout,
+            "force_after_timeout": bool(
+                self.settings.get("force_close_after_timeout", False)
+            ),
+        }
 
     # -------------------------------------------------------------- настройки
 
