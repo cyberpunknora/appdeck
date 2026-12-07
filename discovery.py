@@ -15,6 +15,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+try:
+    import winreg
+except ImportError:  # не Windows — реестр просто пропускается
+    winreg = None
+
 from app_control import NEVER_CLOSE_PROCESSES, AppInfo, PROTECTED_PROCESSES
 
 try:
@@ -28,7 +33,7 @@ except ImportError:  # pywin32 ещё не установлен
 BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
-CACHE_VERSION = 5
+CACHE_VERSION = 6
 
 LOG = logging.getLogger(__name__)
 
@@ -82,6 +87,37 @@ SYSTEM_PROTECTED_NAMES = {
 }
 
 SHELL_APPS_FOLDER = "shell:AppsFolder\\"
+
+APP_PATHS_REGISTRY_PATH = r"Software\Microsoft\Windows\CurrentVersion\App Paths"
+UNINSTALL_REGISTRY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+
+# Реестр полон служебных записей: установщики, ярлыки на компоненты Windows
+# и внутренние процессы пакетов. Это не приложения пользователя.
+REGISTRY_NOISE_TARGETS = (
+    r"*\WindowsApps\*",
+    r"*\Windows\Installer\*",
+    r"*\Package Cache\*",
+    r"*\Internet Explorer\*",
+    r"*\Windows Mail\*",
+    r"*\microsoft shared\ink\*",
+)
+
+INSTALLER_NAME_PATTERNS = (
+    "unins*",
+    "uninst*",
+    "uninstall*",
+    "setup*",
+    "install*",
+    "update*",
+    "arpproduct*",
+    "msiexec.exe",
+)
+
+UNINSTALL_NOISE_RELEASE_TYPES = {
+    "update",
+    "hotfix",
+    "security update",
+}
 
 
 class DiscoveryError(RuntimeError):
@@ -257,6 +293,8 @@ SOURCE_PRIORITY = {
     "manual": 0,
     "start_menu": 1,
     "desktop": 2,
+    "registry_app_paths": 3,
+    "registry_uninstall": 4,
 }
 
 
@@ -514,6 +552,292 @@ def _discover_uwp_apps(
     return found
 
 
+def _registry_roots() -> list[tuple[Any, str]]:
+    if winreg is None:
+        return []
+    return [
+        (winreg.HKEY_LOCAL_MACHINE, "HKLM"),
+        (winreg.HKEY_CURRENT_USER, "HKCU"),
+    ]
+
+
+def _registry_paths(path: str) -> tuple[str, ...]:
+    """64-битная ветка и Wow6432Node для 32-битных программ."""
+
+    return (path, path.replace("Software", r"Software\Wow6432Node", 1))
+
+
+def _registry_subkeys(root: Any, path: str) -> list[tuple[str, dict[str, Any]]]:
+    """Подключи реестра и их значения. Только чтение."""
+
+    if winreg is None:
+        return []
+
+    try:
+        key = winreg.OpenKey(root, path)
+    except OSError:
+        return []
+
+    result: list[tuple[str, dict[str, Any]]] = []
+    index = 0
+    try:
+        while True:
+            try:
+                subkey_name = winreg.EnumKey(key, index)
+            except OSError:
+                break
+            index += 1
+
+            try:
+                subkey = winreg.OpenKey(key, subkey_name)
+            except OSError:
+                continue
+
+            values: dict[str, Any] = {}
+            try:
+                value_index = 0
+                while True:
+                    try:
+                        name, value, _kind = winreg.EnumValue(subkey, value_index)
+                    except OSError:
+                        break
+                    values[name] = value
+                    value_index += 1
+            finally:
+                winreg.CloseKey(subkey)
+
+            result.append((subkey_name, values))
+    finally:
+        winreg.CloseKey(key)
+
+    return result
+
+
+def _app_path_entries() -> list[tuple[str, str]]:
+    """Пары (имя ключа, путь к exe) из App Paths."""
+
+    result: list[tuple[str, str]] = []
+    seen: set[str] = set()
+
+    for root, _label in _registry_roots():
+        for path in _registry_paths(APP_PATHS_REGISTRY_PATH):
+            for name, values in _registry_subkeys(root, path):
+                target = str(values.get("", "") or values.get("Path", "")).strip()
+                target = os.path.expandvars(target).strip().strip('"')
+                if not target:
+                    continue
+                key = target.casefold()
+                if key in seen:
+                    continue
+                seen.add(key)
+                result.append((name, target))
+
+    return result
+
+
+def _uninstall_entries() -> list[dict[str, Any]]:
+    """Значения записей из веток Uninstall."""
+
+    result: list[dict[str, Any]] = []
+    for root, _label in _registry_roots():
+        for path in _registry_paths(UNINSTALL_REGISTRY_PATH):
+            for _name, values in _registry_subkeys(root, path):
+                result.append(values)
+    return result
+
+
+def _clean_executable_path(value: Any) -> Path | None:
+    text = os.path.expandvars(str(value or "").strip().strip('"'))
+    if not text:
+        return None
+    path = Path(text)
+    if path.suffix.casefold() != ".exe":
+        return None
+    return path
+
+
+def _exe_from_display_icon(value: Any) -> Path | None:
+    """Путь exe из DisplayIcon: убирает кавычки, индекс иконки и переменные."""
+
+    text = str(value or "").strip()
+    if not text:
+        return None
+
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        text = text[1:end] if end != -1 else text[1:]
+    else:
+        text = text.split(",", 1)[0]
+
+    return _clean_executable_path(text)
+
+
+def _is_installer_executable(path: Path) -> bool:
+    name = path.name.casefold()
+    return any(
+        fnmatch.fnmatch(name, pattern.casefold())
+        for pattern in INSTALLER_NAME_PATTERNS
+    )
+
+
+def _is_noise_registry_target(path: Path) -> bool:
+    """Служебные папки Windows и установщики — не приложения."""
+
+    folded = str(path).casefold()
+    if any(
+        fnmatch.fnmatch(folded, pattern.casefold())
+        for pattern in REGISTRY_NOISE_TARGETS
+    ):
+        return True
+
+    system_root = os.environ.get("SystemRoot", r"C:\Windows").strip() or r"C:\Windows"
+    try:
+        path.resolve().relative_to(Path(system_root).resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _is_uninstall_noise(entry: dict[str, Any]) -> bool:
+    if str(entry.get("SystemComponent", "0")).strip() == "1":
+        return True
+    if str(entry.get("ParentKeyName", "")).strip():
+        return True
+    release_type = str(entry.get("ReleaseType", "")).strip().casefold()
+    return release_type in UNINSTALL_NOISE_RELEASE_TYPES
+
+
+def _registry_app(
+    name: str,
+    exe: Path,
+    source: str,
+    config: dict[str, Any],
+    never_close: set[str],
+) -> AppInfo | None:
+    name = name.strip()
+    if not name or _is_noise_registry_target(exe) or _is_installer_executable(exe):
+        return None
+
+    process = exe.name
+    process_folded = process.casefold()
+    if process_folded in PROTECTED_PROCESSES:
+        return None
+    if _is_excluded(name, exe, config):
+        return None
+
+    return AppInfo(
+        id=make_id(exe),
+        name=name,
+        target=str(exe),
+        processes=(process,),
+        working_directory=str(exe.parent),
+        source=source,
+        protected=(
+            process_folded in never_close
+            or _is_system_protected(name, exe, (process,))
+        ),
+    )
+
+
+def _uninstall_entry_to_app(
+    entry: dict[str, Any],
+    config: dict[str, Any],
+    never_close: set[str],
+) -> AppInfo | None:
+    if _is_uninstall_noise(entry):
+        return None
+
+    name = str(entry.get("DisplayName", "")).strip()
+    if not name:
+        return None
+
+    exe = _exe_from_display_icon(entry.get("DisplayIcon", ""))
+    if exe is None or not exe.is_file():
+        return None
+
+    return _registry_app(name, exe, "registry_uninstall", config, never_close)
+
+
+def _registry_entry_reserved(
+    app: AppInfo,
+    reserved_processes: set[str],
+    reserved_names: set[str],
+) -> bool:
+    """Запись реестра не должна дублировать уже найденное приложение."""
+
+    if app.name.casefold() in reserved_names:
+        return True
+    return any(
+        process.casefold() in reserved_processes for process in app.process_names
+    )
+
+
+def _discover_app_paths(
+    config: dict[str, Any],
+    never_close: set[str],
+    reserved_processes: set[str] | None = None,
+    reserved_names: set[str] | None = None,
+) -> list[AppInfo]:
+    reserved_processes = reserved_processes if reserved_processes is not None else set()
+    reserved_names = reserved_names if reserved_names is not None else set()
+    found: dict[str, AppInfo] = {}
+
+    for key_name, target_text in _app_path_entries():
+        exe = _clean_executable_path(target_text)
+        if exe is None or not exe.is_file():
+            continue
+
+        name = key_name.strip()
+        if name.casefold().endswith(".exe"):
+            name = name[:-4].strip()
+
+        app = _registry_app(name, exe, "registry_app_paths", config, never_close)
+        if app is None or _registry_entry_reserved(
+            app, reserved_processes, reserved_names
+        ):
+            continue
+
+        key = normalize_target(app.target)
+        if key in found:
+            continue
+        found[key] = app
+        reserved_processes.update(
+            process.casefold() for process in app.process_names
+        )
+        reserved_names.add(app.name.casefold())
+
+    return list(found.values())
+
+
+def _discover_uninstall(
+    config: dict[str, Any],
+    never_close: set[str],
+    reserved_processes: set[str] | None = None,
+    reserved_names: set[str] | None = None,
+) -> list[AppInfo]:
+    reserved_processes = reserved_processes if reserved_processes is not None else set()
+    reserved_names = reserved_names if reserved_names is not None else set()
+    found: dict[str, AppInfo] = {}
+
+    for entry in _uninstall_entries():
+        app = _uninstall_entry_to_app(entry, config, never_close)
+        if app is None or _registry_entry_reserved(
+            app, reserved_processes, reserved_names
+        ):
+            continue
+
+        key = normalize_target(app.target)
+        if key in found:
+            continue
+        found[key] = app
+        reserved_processes.update(
+            process.casefold() for process in app.process_names
+        )
+        reserved_names.add(app.name.casefold())
+
+    return list(found.values())
+
+
 def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]:
     result: list[AppInfo] = []
 
@@ -572,16 +896,20 @@ def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]
 
 
 def _merge_apps(auto_apps: list[AppInfo], manual_apps: list[AppInfo]) -> list[AppInfo]:
-    merged: dict[tuple[str, tuple[str, ...]], AppInfo] = {
-        (normalize_target(app.target), app.args): app for app in auto_apps
-    }
+    merged: dict[tuple[str, tuple[str, ...]], AppInfo] = {}
+    for app in auto_apps:
+        key = (normalize_target(app.target), app.args)
+        current = merged.get(key)
+        if current is None or _prefer(app, current):
+            merged[key] = app
+    # Ручные записи выигрывают у любого автопоиска.
     for app in manual_apps:
         merged[(normalize_target(app.target), app.args)] = app
     return sorted(merged.values(), key=lambda app: app.name.casefold())
 
 
 def discover_apps(config: dict[str, Any] | None = None) -> list[AppInfo]:
-    """Полный скан: меню Пуск + ручные записи."""
+    """Полный скан: ярлыки, UWP, реестр и ручные записи."""
 
     config = config or load_manual_config()
     never_close = _never_close_names(config)
@@ -591,12 +919,29 @@ def discover_apps(config: dict[str, Any] | None = None) -> list[AppInfo]:
         pythoncom.CoInitialize()
     try:
         auto_apps = _discover_shortcuts(config, never_close)
-        reserved = {
-            process
+        reserved_processes = {
+            process.casefold()
             for app in [*manual_apps, *auto_apps]
             for process in app.process_names
         }
-        auto_apps.extend(_discover_uwp_apps(config, reserved))
+        reserved_names = {app.name.casefold() for app in [*manual_apps, *auto_apps]}
+
+        uwp_apps = _discover_uwp_apps(config, reserved_processes)
+        auto_apps.extend(uwp_apps)
+        for app in uwp_apps:
+            reserved_processes.update(
+                process.casefold() for process in app.process_names
+            )
+            reserved_names.add(app.name.casefold())
+
+        for discover in (_discover_app_paths, _discover_uninstall):
+            found = discover(config, never_close, reserved_processes, reserved_names)
+            auto_apps.extend(found)
+            for app in found:
+                reserved_processes.update(
+                    process.casefold() for process in app.process_names
+                )
+                reserved_names.add(app.name.casefold())
     finally:
         if pythoncom is not None:
             pythoncom.CoUninitialize()

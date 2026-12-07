@@ -12,15 +12,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app_control import AppInfo
 from discovery import (
     _collapse_same_names,
+    _discover_app_paths,
+    _discover_uninstall,
     _discover_uwp_apps,
+    _exe_from_display_icon,
     _is_excluded,
     _is_system_protected,
+    _is_uninstall_noise,
     _manifest_executables,
     _manual_apps,
     _merge_apps,
     _never_close_names,
     _prefer,
     _shortcut_directories,
+    _uninstall_entry_to_app,
     make_id,
     normalize_target,
     parse_arguments,
@@ -419,6 +424,270 @@ class ShortcutSourcesTest(unittest.TestCase):
 
         self.assertTrue(_prefer(from_start, from_desktop))
         self.assertFalse(_prefer(from_desktop, from_start))
+
+
+class RegistryDiscoveryTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.config = {
+            "exclude_name_patterns": [],
+            "exclude_target_patterns": [],
+            "exclude_aumid_patterns": [],
+        }
+        self.never_close = _never_close_names({})
+
+    def exe(self, name: str, folder: Path | None = None) -> Path:
+        path = (folder or self.root) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"")
+        return path
+
+    def uninstall_entry(self, exe: Path, **values: object) -> dict[str, object]:
+        entry: dict[str, object] = {
+            "DisplayName": "My App",
+            "DisplayIcon": f'"{exe}",0',
+        }
+        entry.update(values)
+        return entry
+
+    def test_display_icon_cleans_index_and_quotes(self) -> None:
+        self.assertEqual(
+            _exe_from_display_icon(r'"C:\Program Files\App\app.exe",0'),
+            Path(r"C:\Program Files\App\app.exe"),
+        )
+        self.assertEqual(
+            _exe_from_display_icon(r"C:\App\app.exe,-1"),
+            Path(r"C:\App\app.exe"),
+        )
+        self.assertEqual(
+            _exe_from_display_icon(r'"C:\App\app.exe"'),
+            Path(r"C:\App\app.exe"),
+        )
+
+    def test_display_icon_expands_environment_variables(self) -> None:
+        with mock.patch.dict(os.environ, {"MYAPPDIR": r"C:\Apps\MyApp"}):
+            self.assertEqual(
+                _exe_from_display_icon(r"%MYAPPDIR%\app.exe,0"),
+                Path(r"C:\Apps\MyApp\app.exe"),
+            )
+
+    def test_display_icon_rejects_non_executable(self) -> None:
+        self.assertIsNone(_exe_from_display_icon(r"C:\App\icon.dll,0"))
+        self.assertIsNone(_exe_from_display_icon(""))
+        self.assertIsNone(_exe_from_display_icon(None))
+
+    def test_uninstall_noise_flags(self) -> None:
+        self.assertTrue(_is_uninstall_noise({"SystemComponent": 1}))
+        self.assertTrue(_is_uninstall_noise({"SystemComponent": "1"}))
+        self.assertTrue(_is_uninstall_noise({"ParentKeyName": "Windows"}))
+        for release_type in ("Update", "Hotfix", "Security Update", "security update"):
+            self.assertTrue(_is_uninstall_noise({"ReleaseType": release_type}))
+        self.assertFalse(_is_uninstall_noise({"DisplayName": "My App"}))
+
+    def test_uninstall_entry_builds_app(self) -> None:
+        exe = self.exe("MyApp.exe")
+        app = _uninstall_entry_to_app(
+            self.uninstall_entry(exe), self.config, self.never_close
+        )
+
+        self.assertIsNotNone(app)
+        assert app is not None
+        self.assertEqual(app.name, "My App")
+        self.assertEqual(app.target, str(exe))
+        self.assertEqual(app.processes, ("MyApp.exe",))
+        self.assertEqual(app.working_directory, str(exe.parent))
+        self.assertEqual(app.source, "registry_uninstall")
+        self.assertFalse(app.protected)
+
+    def test_uninstall_entry_requires_name_and_existing_exe(self) -> None:
+        exe = self.exe("MyApp.exe")
+        self.assertIsNone(
+            _uninstall_entry_to_app(
+                self.uninstall_entry(exe, DisplayName=""),
+                self.config,
+                self.never_close,
+            )
+        )
+        self.assertIsNone(
+            _uninstall_entry_to_app(
+                self.uninstall_entry(exe, DisplayIcon=f'"{exe.parent / "icon.dll"}",0'),
+                self.config,
+                self.never_close,
+            )
+        )
+        self.assertIsNone(
+            _uninstall_entry_to_app(
+                self.uninstall_entry(exe, DisplayIcon=r"C:\Missing\app.exe,0"),
+                self.config,
+                self.never_close,
+            )
+        )
+
+    def test_uninstall_entry_skips_installers(self) -> None:
+        for name in ("unins000.exe", "uninstall.exe", "setup.exe", "update.exe"):
+            exe = self.exe(name)
+            self.assertIsNone(
+                _uninstall_entry_to_app(
+                    self.uninstall_entry(exe), self.config, self.never_close
+                ),
+                name,
+            )
+
+    def test_uninstall_entry_skips_system_components(self) -> None:
+        exe = self.exe("MyApp.exe")
+        self.assertIsNone(
+            _uninstall_entry_to_app(
+                self.uninstall_entry(exe, SystemComponent=1),
+                self.config,
+                self.never_close,
+            )
+        )
+        self.assertIsNone(
+            _uninstall_entry_to_app(
+                self.uninstall_entry(exe, ParentKeyName="Windows"),
+                self.config,
+                self.never_close,
+            )
+        )
+
+    def test_uninstall_entry_skips_noise_folders(self) -> None:
+        exe = self.exe("app.exe", self.root / "Package Cache" / "{GUID}")
+        self.assertIsNone(
+            _uninstall_entry_to_app(
+                self.uninstall_entry(exe), self.config, self.never_close
+            )
+        )
+
+    def test_uninstall_entry_skips_protected_process(self) -> None:
+        exe = self.exe("explorer.exe")
+        self.assertIsNone(
+            _uninstall_entry_to_app(
+                self.uninstall_entry(exe), self.config, self.never_close
+            )
+        )
+
+    def test_uninstall_entry_respects_exclude_patterns(self) -> None:
+        exe = self.exe("Noisy.exe")
+        config = dict(self.config, exclude_name_patterns=["Noisy*"])
+        self.assertIsNone(
+            _uninstall_entry_to_app(
+                self.uninstall_entry(exe, DisplayName="Noisy App"),
+                config,
+                self.never_close,
+            )
+        )
+
+    def test_app_paths_adds_existing_executable(self) -> None:
+        exe = self.exe("MyTool.exe")
+        with mock.patch(
+            "discovery._app_path_entries", return_value=[("MyTool.exe", str(exe))]
+        ):
+            apps = _discover_app_paths(self.config, self.never_close)
+
+        self.assertEqual(len(apps), 1)
+        app = apps[0]
+        self.assertEqual(app.name, "MyTool")
+        self.assertEqual(app.target, str(exe))
+        self.assertEqual(app.processes, ("MyTool.exe",))
+        self.assertEqual(app.source, "registry_app_paths")
+
+    def test_app_paths_skips_missing_and_non_executable(self) -> None:
+        dll = self.root / "tool.dll"
+        dll.write_bytes(b"")
+        entries = [
+            ("Missing.exe", str(self.root / "missing.exe")),
+            ("Tool.dll", str(dll)),
+        ]
+        with mock.patch("discovery._app_path_entries", return_value=entries):
+            self.assertEqual(
+                _discover_app_paths(self.config, self.never_close), []
+            )
+
+    def test_app_paths_skips_system_root_and_windows_apps(self) -> None:
+        windows = self.root / "Windows"
+        system_exe = self.exe("tool.exe", windows / "System32")
+        packaged_exe = self.exe(
+            "helper.exe", self.root / "Program Files" / "WindowsApps" / "Package"
+        )
+        entries = [
+            ("Tool.exe", str(system_exe)),
+            ("Helper.exe", str(packaged_exe)),
+        ]
+        with mock.patch.dict(os.environ, {"SystemRoot": str(windows)}), mock.patch(
+            "discovery._app_path_entries", return_value=entries
+        ):
+            self.assertEqual(
+                _discover_app_paths(self.config, self.never_close), []
+            )
+
+    def test_app_paths_skips_reserved_process_and_name(self) -> None:
+        exe = self.exe("MyTool.exe")
+        entries = [("MyTool.exe", str(exe))]
+        with mock.patch("discovery._app_path_entries", return_value=entries):
+            self.assertEqual(
+                _discover_app_paths(
+                    self.config, self.never_close, {"mytool.exe"}, set()
+                ),
+                [],
+            )
+            self.assertEqual(
+                _discover_app_paths(
+                    self.config, self.never_close, set(), {"mytool"}
+                ),
+                [],
+            )
+
+    def test_app_paths_does_not_duplicate_same_target(self) -> None:
+        exe = self.exe("MyTool.exe")
+        entries = [
+            ("MyTool.exe", str(exe)),
+            ("MyTool.exe", str(exe)),
+        ]
+        with mock.patch("discovery._app_path_entries", return_value=entries):
+            apps = _discover_app_paths(self.config, self.never_close)
+        self.assertEqual(len(apps), 1)
+
+    def test_registry_system_tool_is_protected(self) -> None:
+        exe = self.exe("cmd.exe")
+        with mock.patch(
+            "discovery._app_path_entries", return_value=[("Command Prompt", str(exe))]
+        ):
+            apps = _discover_app_paths(self.config, self.never_close)
+
+        self.assertEqual(len(apps), 1)
+        self.assertTrue(apps[0].protected)
+
+    def test_uninstall_skips_duplicates_from_other_sources(self) -> None:
+        exe = self.exe("MyApp.exe")
+        entry = self.uninstall_entry(exe)
+        with mock.patch("discovery._uninstall_entries", return_value=[entry]):
+            self.assertEqual(
+                _discover_uninstall(
+                    self.config, self.never_close, {"myapp.exe"}, set()
+                ),
+                [],
+            )
+            self.assertEqual(
+                _discover_uninstall(
+                    self.config, self.never_close, set(), {"my app"}
+                ),
+                [],
+            )
+
+    def test_merge_prefers_start_menu_over_registry(self) -> None:
+        target = r"C:\Program Files\App\app.exe"
+        from_start = make_app(
+            "App", target, processes=("app.exe",), source="start_menu"
+        )
+        from_registry = make_app(
+            "App 1.0", target, processes=("app.exe",), source="registry_uninstall"
+        )
+
+        merged = _merge_apps([from_registry, from_start], [])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0].source, "start_menu")
 
 
 if __name__ == "__main__":
