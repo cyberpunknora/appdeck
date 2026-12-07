@@ -261,6 +261,61 @@ Close applications that hide to the tray
 
 ---
 
+## Этап 2d. Свёрнутые окна и зависимости лаунчеров
+
+### Цель
+
+1. Приложение, которое свернулось в трей, должно закрываться так же, как
+   спрятавшееся.
+2. Выбранная игра должна запускаться, даже если её лаунчер уже работает.
+3. Лаунчер, от которого зависит выбранная работающая игра, нельзя закрывать.
+4. Такие ситуации не должны выглядеть как ошибки и требовать лишних
+   подтверждений.
+
+### Изменения `app_control.py`
+
+- `_window_handles(..., non_iconic_only=False)`; `_blocking_window_handles`
+  отбрасывает окна с `IsIconic`.
+- `_wait_until_closed` ждёт исчезновения несвёрнутых окон, а не всех окон.
+- `close_app`: свёрнутое окно при живом процессе → `forced_closed`.
+- `launch_app(..., allow_running=False)`: режим лаунчера можно передать
+  работающему exe; обычный повторный запуск по-прежнему запрещён.
+- `_is_launcher_preset`: один exe с несколькими наборами аргументов.
+- `_running_dependent`: выбранное работающее приложение является потомком
+  закрываемого → закрытие отменяется, пишется пояснение в `notes`.
+- `apply_actions`: проверка зависимостей до закрытия, в том числе в dry-run;
+  «уже запущено» → `skipped`, а не `errors`.
+
+### Тесты
+
+- [x] `IsIconic` отбрасывается для «блокирующих» окон;
+- [x] свёрнутое в трей окно + живой процесс → `forced_closed`;
+- [x] обычное видимое окно остаётся блокирующим;
+- [x] preset уходит работающему лаунчеру с `allow_running=True`;
+- [x] обычное приложение не запускается повторно;
+- [x] «уже запущено» → `skipped`, ошибок нет;
+- [x] потомок отменяет закрытие родителя и даёт пояснение;
+- [x] независимое приложение не отменяет закрытие;
+- [x] dry-run показывает скорректированный план.
+
+### Живая проверка
+
+- `TrayTest.exe`: режимы `close`, `tray`, `minimize`, `dialog` —
+  `graceful_closed`, `forced_closed`, `forced_closed`, `awaiting_user`.
+- Riot Client запущен, выбран League of Legends: preset передан клиенту,
+  `launched`, ошибок нет, второй `RiotClientServices.exe` не появился.
+- `ParentTest.exe` запускает `ChildTest.exe`; выбран дочерний, родитель
+  не выбран → родитель не закрыт, в журнале
+  «ParentTest не закрыт: от него зависит ChildTest».
+
+### Коммит
+
+```text
+Respect launcher dependencies and minimized tray windows
+```
+
+---
+
 ## Этап 3. Ярлыки рабочего стола
 
 ### Цель
@@ -477,6 +532,7 @@ Document new discovery and elevation flows
 | 2 | UAC-помощник | высокий | `Close elevated apps through a single UAC helper` |
 | 2b | Мягкое закрытие (`WM_CLOSE`) | средний | `Close applications gracefully before forcing them` |
 | 2c | Приложения в трее | средний | `Close applications that hide to the tray` |
+| 2d | Свёрнутые окна и зависимости лаунчеров | высокий | `Respect launcher dependencies and minimized tray windows` |
 | 3a | UWP/Store из меню Пуск | средний | `Discover packaged apps from the Start Menu` |
 | 3 | Рабочий стол | низкий | `Discover applications from desktop shortcuts` |
 | 4 | Реестр | средний | `Discover applications from App Paths and Uninstall registry` |
