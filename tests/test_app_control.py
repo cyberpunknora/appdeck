@@ -481,6 +481,64 @@ class GracefulCloseTest(unittest.TestCase):
         process.terminate.assert_not_called()
         process.kill.assert_not_called()
 
+    def test_window_hidden_to_tray_is_force_terminated(self) -> None:
+        process = self.make_process()
+        calls = 0
+
+        def windows(_pids: set[int]) -> list[tuple[int, int]]:
+            nonlocal calls
+            calls += 1
+            return [(100, process.pid)] if calls == 1 else []
+
+        with mock.patch(
+            "app_control._matching_processes", return_value=[process]
+        ), mock.patch(
+            "app_control._visible_window_handles", side_effect=windows
+        ), mock.patch(
+            "app_control._post_wm_close", return_value=1
+        ), mock.patch(
+            "app_control.psutil.wait_procs", return_value=([], [process])
+        ):
+            outcome = close_app(self.app, graceful_timeout=0)
+
+        self.assertTrue(outcome.forced_closed)
+        self.assertFalse(outcome.awaiting_user)
+        self.assertFalse(outcome.graceful_closed)
+        process.terminate.assert_called_once()
+        process.kill.assert_called_once()
+
+    def test_tray_close_can_be_disabled(self) -> None:
+        process = self.make_process()
+
+        with mock.patch(
+            "app_control._matching_processes", return_value=[process]
+        ), mock.patch(
+            "app_control._visible_window_handles", return_value=[(100, process.pid)]
+        ), mock.patch("app_control._post_wm_close", return_value=1):
+            outcome = close_app(
+                self.app,
+                graceful_timeout=0,
+                close_tray_apps=False,
+            )
+
+        self.assertTrue(outcome.awaiting_user)
+        self.assertFalse(outcome.forced_closed)
+        process.terminate.assert_not_called()
+
+    def test_apply_actions_passes_close_tray_option(self) -> None:
+        with mock.patch(
+            "app_control.close_app",
+            return_value=CloseOutcome(matched=1, forced_closed=True),
+        ) as close:
+            apply_actions(
+                [],
+                [self.app],
+                running=self.snapshot,
+                close_tray_apps=False,
+            )
+
+        self.assertFalse(close.call_args.kwargs["close_tray_apps"])
+
     def test_force_after_timeout_kills_window(self) -> None:
         process = self.make_process()
 

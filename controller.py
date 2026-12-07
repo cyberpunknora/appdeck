@@ -241,6 +241,9 @@ class AppController:
             "force_after_timeout": bool(
                 self.settings.get("force_close_after_timeout", False)
             ),
+            "close_tray_apps": bool(
+                self.settings.get("close_tray_apps", True)
+            ),
         }
 
     # -------------------------------------------------------------- настройки

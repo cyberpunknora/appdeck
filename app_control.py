@@ -136,6 +136,7 @@ class OperationResult:
 
 
 DEFAULT_GRACEFUL_TIMEOUT = 5.0
+TRAY_SETTLE_TIMEOUT = 0.5
 WM_CLOSE = 0x0010
 
 
@@ -475,6 +476,29 @@ def _wait_until_gone(processes: list[psutil.Process], timeout: float) -> None:
         time.sleep(0.1)
 
 
+def _wait_until_closed(
+    processes: list[psutil.Process],
+    pids: set[int],
+    timeout: float,
+) -> None:
+    """Ждать закрытия окон или процессов после WM_CLOSE.
+
+    Если окно исчезло, а процесс жив, приложение, скорее всего, спряталось
+    в трей. Даём ему короткий шанс завершиться самостоятельно, чтобы не
+    убивать процесс в момент штатного выхода.
+    """
+
+    deadline = time.monotonic() + max(0.0, timeout)
+    while time.monotonic() < deadline:
+        if not any(_process_alive(process) for process in processes):
+            return
+        if not _visible_window_handles(pids):
+            remaining = max(0.0, deadline - time.monotonic())
+            _wait_until_gone(processes, min(TRAY_SETTLE_TIMEOUT, remaining))
+            return
+        time.sleep(0.1)
+
+
 def _force_terminate(
     processes: list[psutil.Process],
     app: AppInfo,
@@ -529,12 +553,15 @@ def close_app(
     graceful: bool = True,
     graceful_timeout: float = DEFAULT_GRACEFUL_TIMEOUT,
     force_after_timeout: bool = False,
+    close_tray_apps: bool = True,
 ) -> CloseOutcome:
     """Закрыть все процессы приложения, включая дочерние.
 
     Сначала видимым окнам отправляется WM_CLOSE — приложение успевает
     сохранить состояние. Если окно осталось, это, скорее всего, диалог
     сохранения: по умолчанию процесс не убиваем, а помечаем awaiting_user.
+    Если окно исчезло, а процесс жив (приложение ушло в трей), процесс
+    принудительно завершается при ``close_tray_apps=True``.
     Процессы без окон и оставшиеся хвосты завершаются принудительно.
     Процессы, на которые не хватило прав, добавляются в ``denied`` — их
     потом одним заходом закроет повышенный помощник.
@@ -590,15 +617,21 @@ def close_app(
     if windows:
         windowed_pids = {pid for _handle, pid in windows}
         windowed = [process for process in ordered if process.pid in windowed_pids]
-        _wait_until_gone(windowed, graceful_timeout)
+        _wait_until_closed(windowed, windowed_pids, graceful_timeout)
         alive_windowed = [process for process in windowed if _process_alive(process)]
 
-        if alive_windowed and not force_after_timeout:
-            outcome.awaiting_user = True
-            return outcome
-
         if alive_windowed:
-            outcome.forced_closed = True
+            hidden_to_tray = close_tray_apps and not _visible_window_handles(
+                {process.pid for process in alive_windowed}
+            )
+            if hidden_to_tray:
+                # Окно спряталось в трей — приложение надо закрыть.
+                outcome.forced_closed = True
+            elif not force_after_timeout:
+                outcome.awaiting_user = True
+                return outcome
+            else:
+                outcome.forced_closed = True
         else:
             outcome.graceful_closed = True
     else:
@@ -706,6 +739,7 @@ def apply_actions(
     graceful: bool = True,
     graceful_timeout: float = DEFAULT_GRACEFUL_TIMEOUT,
     force_after_timeout: bool = False,
+    close_tray_apps: bool = True,
 ) -> OperationResult:
     """Закрыть невыбранные приложения и запустить выбранные.
 
@@ -739,6 +773,7 @@ def apply_actions(
                 graceful=graceful,
                 graceful_timeout=graceful_timeout,
                 force_after_timeout=force_after_timeout,
+                close_tray_apps=close_tray_apps,
             )
         except Exception as error:  # одна ошибка не должна срывать весь прогон
             result.errors.append(f"{app.name}: {error}")

@@ -264,6 +264,7 @@ class RunTest(ControllerTestBase):
                     "graceful": True,
                     "graceful_timeout": 5.0,
                     "force_after_timeout": False,
+                    "close_tray_apps": True,
                 },
             ),
         )
@@ -296,6 +297,7 @@ class CloseOptionsTest(ControllerTestBase):
                 "graceful": True,
                 "graceful_timeout": 5.0,
                 "force_after_timeout": False,
+                "close_tray_apps": True,
             },
         )
 
@@ -306,6 +308,7 @@ class CloseOptionsTest(ControllerTestBase):
                 "graceful_close": False,
                 "graceful_timeout_seconds": 7.5,
                 "force_close_after_timeout": True,
+                "close_tray_apps": False,
             },
         )
         controller = self.make_controller()
@@ -316,6 +319,7 @@ class CloseOptionsTest(ControllerTestBase):
                 "graceful": False,
                 "graceful_timeout": 7.5,
                 "force_after_timeout": True,
+                "close_tray_apps": False,
             },
         )
 
