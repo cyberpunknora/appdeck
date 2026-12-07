@@ -180,12 +180,12 @@ Close elevated apps through a single UAC helper
 
 ### Тесты
 
-- [ ] процесс с окном получает `WM_CLOSE` и завершается — `graceful_closed`;
-- [ ] процесс с окном не реагирует — `awaiting_user`, процесс жив;
-- [ ] `force_after_timeout=True` — `forced_closed`;
-- [ ] процесс без окон — принудительное завершение;
-- [ ] `AccessDenied` попадает в `denied`, а не в общий текст;
-- [ ] dry-run не отправляет `WM_CLOSE`.
+- [x] процесс с окном получает `WM_CLOSE` и завершается — `graceful_closed`;
+- [x] процесс с окном не реагирует — `awaiting_user`, процесс жив;
+- [x] `force_after_timeout=True` — `forced_closed`;
+- [x] процесс без окон — принудительное завершение;
+- [x] `AccessDenied` попадает в `denied`, а не в общий текст;
+- [x] dry-run не отправляет `WM_CLOSE`.
 
 ### Живая проверка
 
@@ -258,17 +258,23 @@ Discover applications from desktop shortcuts
   - имя/путь под `exclude_*` → пропустить;
   - деинсталлятор → пропустить.
 - `source`: `registry_app_paths`, `registry_uninstall`.
-- `CACHE_VERSION` увеличить до 6.
+- Дополнительно в реализации `cca31c1`:
+  - чтение `HKLM`/`HKCU` и `Wow6432Node`;
+  - пропуск `%SystemRoot%`, `WindowsApps`, `Windows\Installer`,
+    `Package Cache`, Internet Explorer, Windows Mail и `TabTip`;
+  - дедупликация по цели, имени процесса и отображаемому имени, чтобы
+    версионные пути (Edge) и записи `Uninstall` (Rockstar) не создавали дубль;
+  - `CACHE_VERSION` увеличить до 6.
 
 ### Тесты
 
-- [ ] `DisplayIcon` с `,0` и кавычками очищается;
-- [ ] `DisplayIcon` на `.dll` пропускается;
-- [ ] запись с `SystemComponent=1` пропускается;
-- [ ] деинсталлятор пропускается;
-- [ ] `App Paths` с существующим exe добавляется;
-- [ ] дубликат с меню Пуск не создаёт вторую строку;
-- [ ] при конфликте приоритет у меню Пуск.
+- [x] `DisplayIcon` с `,0` и кавычками очищается;
+- [x] `DisplayIcon` на `.dll` пропускается;
+- [x] запись с `SystemComponent=1` пропускается;
+- [x] деинсталлятор пропускается;
+- [x] `App Paths` с существующим exe добавляется;
+- [x] дубликат с меню Пуск не создаёт вторую строку;
+- [x] при конфликте приоритет у меню Пуск.
 
 ### Коммит
 
