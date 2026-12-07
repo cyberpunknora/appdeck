@@ -203,6 +203,64 @@ Close applications gracefully before forcing them
 
 ---
 
+## Этап 2c. Приложения, уходящие в трей
+
+### Цель
+
+Закрывать приложения, которые на `WM_CLOSE` не завершаются, а прячут окно
+в трей (Discord, Telegram, Steam, qBittorrent и подобные). При этом нельзя
+убивать приложение, которое показывает диалог «Сохранить изменения?».
+
+### Изменения `app_control.py`
+
+- `TRAY_SETTLE_TIMEOUT = 0.5` — короткая пауза после исчезновения окна.
+- `_wait_until_closed(processes, pids, timeout)`:
+  - ждёт завершения процессов **или** исчезновения видимых окон;
+  - если окна исчезли, а процесс жив, ждёт ещё немного.
+- `close_app(..., close_tray_apps=True)`:
+  - окно осталось видимым → `awaiting_user` (диалог сохранения);
+  - окно исчезло, процесс жив → `forced_closed` (трей);
+  - `force_after_timeout` продолжает управлять случаем с видимым окном.
+- `apply_actions(..., close_tray_apps=True)` передаёт флаг в `close_app`.
+- `controller.close_options()` читает `close_tray_apps` из `settings.json`.
+
+### Настройка
+
+```json
+{
+  "close_tray_apps": true
+}
+```
+
+`false` возвращает старое поведение: приложение в трее остаётся
+`awaiting_user` и не убивается.
+
+### Тесты
+
+- [x] скрытое в трей окно + живой процесс → `forced_closed`;
+- [x] видимое окно (диалог) → `awaiting_user`, процесс жив;
+- [x] обычное закрытие → `graceful_closed`;
+- [x] `close_tray_apps=False` → `awaiting_user`;
+- [x] `apply_actions` передаёт флаг;
+- [x] настройка читается контроллером.
+
+### Живая проверка
+
+Синтетический WinForms-процесс `TrayTest.exe` в temp:
+
+- обычный режим → `graceful_closed`, процесс завершился;
+- режим `tray` (скрывает окно) → `forced_closed`, процесс завершился;
+- режим `dialog` (показывает «Сохранить изменения?») → `awaiting_user`,
+  процесс остался жив и был удалён только тестовым cleanup.
+
+### Коммит
+
+```text
+Close applications that hide to the tray
+```
+
+---
+
 ## Этап 3. Ярлыки рабочего стола
 
 ### Цель
@@ -418,6 +476,7 @@ Document new discovery and elevation flows
 | 1 | Controller + storage | средний | `Extract controller and storage from GUI` |
 | 2 | UAC-помощник | высокий | `Close elevated apps through a single UAC helper` |
 | 2b | Мягкое закрытие (`WM_CLOSE`) | средний | `Close applications gracefully before forcing them` |
+| 2c | Приложения в трее | средний | `Close applications that hide to the tray` |
 | 3a | UWP/Store из меню Пуск | средний | `Discover packaged apps from the Start Menu` |
 | 3 | Рабочий стол | низкий | `Discover applications from desktop shortcuts` |
 | 4 | Реестр | средний | `Discover applications from App Paths and Uninstall registry` |
