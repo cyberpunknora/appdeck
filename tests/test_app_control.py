@@ -10,10 +10,15 @@ import psutil
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app_control import (
+    ALREADY_RUNNING,
     AppInfo,
     CloseOutcome,
     ProcessSnapshot,
+    _blocking_window_handles,
+    _is_launcher_preset,
     _norm_dir,
+    _running_dependent,
+    _visible_window_handles,
     app_family_prefix,
     app_group_key,
     apply_actions,
@@ -273,6 +278,129 @@ class LauncherGroupTest(unittest.TestCase):
         self.assertEqual(result.planned_launch, ["League of Legends"])
 
 
+class LauncherPresetTest(unittest.TestCase):
+    def test_running_launcher_receives_preset(self) -> None:
+        with mock.patch(
+            "app_control.launch_app", return_value=(True, "")
+        ) as launch:
+            result = apply_actions(
+                [LEAGUE.id], RIOT_GROUP, running=RIOT_RUNNING
+            )
+
+        self.assertEqual(result.launched, ["League of Legends"])
+        self.assertEqual(result.errors, [])
+        self.assertTrue(launch.call_args.kwargs["allow_running"])
+
+    def test_plain_app_is_not_launched_twice(self) -> None:
+        app = make_app(
+            "Блокнот",
+            r"C:\Windows\System32\notepad.exe",
+            processes=("notepad.exe",),
+        )
+
+        with mock.patch(
+            "app_control.launch_app", return_value=(True, "")
+        ) as launch:
+            apply_actions([app.id], [app], running=set())
+
+        self.assertFalse(launch.call_args.kwargs["allow_running"])
+
+    def test_already_running_is_quiet(self) -> None:
+        app = make_app(
+            "Блокнот",
+            r"C:\Windows\System32\notepad.exe",
+            processes=("notepad.exe",),
+        )
+
+        with mock.patch(
+            "app_control.launch_app", return_value=(False, ALREADY_RUNNING)
+        ):
+            result = apply_actions([app.id], [app], running=set())
+
+        self.assertEqual(result.skipped, ["Блокнот"])
+        self.assertEqual(result.errors, [])
+
+    def test_launcher_preset_detection(self) -> None:
+        self.assertTrue(_is_launcher_preset(LEAGUE, RIOT_GROUP))
+        self.assertFalse(_is_launcher_preset(RIOT, RIOT_GROUP))
+
+
+class LauncherDependencyTest(unittest.TestCase):
+    def test_running_child_blocks_parent_close(self) -> None:
+        steam = make_app(
+            "Steam",
+            r"C:\Program Files (x86)\Steam\steam.exe",
+            processes=("steam.exe",),
+        )
+        game = make_app(
+            "Игра",
+            r"C:\Games\Game\game.exe",
+            processes=("game.exe",),
+        )
+        parent = mock.Mock()
+        parent.pid = 10
+        child = mock.Mock()
+        child.pid = 11
+        parent.children.return_value = [child]
+        child.parents.return_value = [parent]
+
+        def matching(app: AppInfo) -> list[mock.Mock]:
+            return [parent] if app is steam else [child]
+
+        with mock.patch("app_control._matching_processes", side_effect=matching):
+            self.assertIs(_running_dependent(steam, [game]), game)
+
+    def test_unrelated_app_is_not_a_dependency(self) -> None:
+        steam = make_app(
+            "Steam",
+            r"C:\Program Files (x86)\Steam\steam.exe",
+            processes=("steam.exe",),
+        )
+        game = make_app(
+            "Игра",
+            r"C:\Games\Game\game.exe",
+            processes=("game.exe",),
+        )
+        parent = mock.Mock()
+        parent.pid = 10
+        parent.children.return_value = []
+        child = mock.Mock()
+        child.pid = 11
+        child.parents.return_value = []
+
+        def matching(app: AppInfo) -> list[mock.Mock]:
+            return [parent] if app is steam else [child]
+
+        with mock.patch("app_control._matching_processes", side_effect=matching):
+            self.assertIsNone(_running_dependent(steam, [game]))
+
+    def test_dependent_launcher_is_left_open_with_note(self) -> None:
+        steam = make_app(
+            "Steam",
+            r"C:\Program Files (x86)\Steam\steam.exe",
+            processes=("steam.exe",),
+        )
+        game = make_app(
+            "Игра",
+            r"C:\Games\Game\game.exe",
+            processes=("game.exe",),
+        )
+        snapshot = ProcessSnapshot(names={"steam.exe", "game.exe"})
+
+        with mock.patch(
+            "app_control._running_dependent", return_value=game
+        ), mock.patch("app_control.close_app") as close:
+            result = apply_actions([game.id], [steam, game], running=snapshot)
+
+        close.assert_not_called()
+        self.assertEqual(result.planned_close, [])
+        self.assertEqual(result.closed, [])
+        self.assertTrue(
+            any("Steam" in note and "Игра" in note for note in result.notes)
+        )
+        self.assertEqual(result.errors, [])
+
+
 class ErrorIsolationTest(unittest.TestCase):
     def test_one_failing_app_does_not_abort_the_run(self) -> None:
         first = make_app("Первый", r"C:\A\a.exe")
@@ -472,6 +600,8 @@ class GracefulCloseTest(unittest.TestCase):
 
         with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
             "app_control._visible_window_handles", return_value=[(100, process.pid)]
+        ), mock.patch(
+            "app_control._blocking_window_handles", return_value=[(100, process.pid)]
         ), mock.patch("app_control._post_wm_close", return_value=1):
             outcome = close_app(self.app, graceful_timeout=0)
 
@@ -483,17 +613,13 @@ class GracefulCloseTest(unittest.TestCase):
 
     def test_window_hidden_to_tray_is_force_terminated(self) -> None:
         process = self.make_process()
-        calls = 0
-
-        def windows(_pids: set[int]) -> list[tuple[int, int]]:
-            nonlocal calls
-            calls += 1
-            return [(100, process.pid)] if calls == 1 else []
 
         with mock.patch(
             "app_control._matching_processes", return_value=[process]
         ), mock.patch(
-            "app_control._visible_window_handles", side_effect=windows
+            "app_control._visible_window_handles", return_value=[(100, process.pid)]
+        ), mock.patch(
+            "app_control._blocking_window_handles", return_value=[]
         ), mock.patch(
             "app_control._post_wm_close", return_value=1
         ), mock.patch(
@@ -514,6 +640,8 @@ class GracefulCloseTest(unittest.TestCase):
             "app_control._matching_processes", return_value=[process]
         ), mock.patch(
             "app_control._visible_window_handles", return_value=[(100, process.pid)]
+        ), mock.patch(
+            "app_control._blocking_window_handles", return_value=[(100, process.pid)]
         ), mock.patch("app_control._post_wm_close", return_value=1):
             outcome = close_app(
                 self.app,
@@ -544,6 +672,8 @@ class GracefulCloseTest(unittest.TestCase):
 
         with mock.patch("app_control._matching_processes", return_value=[process]), mock.patch(
             "app_control._visible_window_handles", return_value=[(100, process.pid)]
+        ), mock.patch(
+            "app_control._blocking_window_handles", return_value=[(100, process.pid)]
         ), mock.patch("app_control._post_wm_close", return_value=1), mock.patch(
             "app_control.psutil.wait_procs", return_value=([], [process])
         ):
@@ -648,6 +778,40 @@ class GracefulCloseTest(unittest.TestCase):
         close.assert_not_called()
         post.assert_not_called()
         self.assertEqual(result.planned_close, [self.app.name])
+
+
+class WindowDetectionTest(unittest.TestCase):
+    def make_user32(self, *, iconic: bool, visible: bool = True) -> mock.Mock:
+        user32 = mock.Mock()
+
+        def get_pid(_hwnd: int, ref: object) -> None:
+            ref._obj.value = 500  # type: ignore[attr-defined]
+
+        user32.GetWindowThreadProcessId.side_effect = get_pid
+        user32.IsWindowVisible.return_value = 1 if visible else 0
+        user32.IsIconic.return_value = 1 if iconic else 0
+        user32.GetWindowTextLengthW.return_value = 7
+        user32.EnumWindows.side_effect = lambda callback, _lparam: callback(100, 0)
+        return user32
+
+    def test_iconic_window_is_visible_but_not_blocking(self) -> None:
+        user32 = self.make_user32(iconic=True)
+
+        with mock.patch("app_control.ctypes.WinDLL", return_value=user32):
+            self.assertEqual(_visible_window_handles({500}), [(100, 500)])
+            self.assertEqual(_blocking_window_handles({500}), [])
+
+    def test_normal_window_is_blocking(self) -> None:
+        user32 = self.make_user32(iconic=False)
+
+        with mock.patch("app_control.ctypes.WinDLL", return_value=user32):
+            self.assertEqual(_blocking_window_handles({500}), [(100, 500)])
+
+    def test_invisible_window_is_skipped(self) -> None:
+        user32 = self.make_user32(iconic=False, visible=False)
+
+        with mock.patch("app_control.ctypes.WinDLL", return_value=user32):
+            self.assertEqual(_visible_window_handles({500}), [])
 
 
 class ShellLaunchTest(unittest.TestCase):

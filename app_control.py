@@ -137,6 +137,7 @@ class OperationResult:
 
 DEFAULT_GRACEFUL_TIMEOUT = 5.0
 TRAY_SETTLE_TIMEOUT = 0.5
+ALREADY_RUNNING = "уже запущено"
 WM_CLOSE = 0x0010
 
 
@@ -326,8 +327,13 @@ def _wait_until_running(app: AppInfo, timeout: float = 2.0) -> bool:
     return is_running(app)
 
 
-def launch_app(app: AppInfo) -> tuple[bool, str]:
+def launch_app(app: AppInfo, allow_running: bool = False) -> tuple[bool, str]:
     """Запустить приложение, если оно ещё не запущено.
+
+    ``allow_running`` нужен режимам лаунчера: Riot Client или Steam уже
+    работают, но выбранный режим (конкретная игра) надо передать им
+    аргументами. Повторный запуск того же exe без аргументов по-прежнему
+    запрещён, чтобы не открывать вторую копию.
 
     Возвращает (успех, сообщение). Во втором элементе — ошибка при неудаче
     или пояснение при успехе (например, запрос UAC).
@@ -336,8 +342,8 @@ def launch_app(app: AppInfo) -> tuple[bool, str]:
     if app.process_names & PROTECTED_PROCESSES:
         return False, "процесс входит в защищённый список"
 
-    if is_running(app):
-        return False, "уже запущено"
+    if is_running(app) and not allow_running:
+        return False, ALREADY_RUNNING
 
     target_text = str(app.target)
     if target_text.casefold().startswith("shell:"):
@@ -395,11 +401,18 @@ def _process_alive(process: psutil.Process) -> bool:
         return False
 
 
-def _visible_window_handles(pids: set[int]) -> list[tuple[int, int]]:
+def _window_handles(
+    pids: set[int],
+    *,
+    non_iconic_only: bool = False,
+) -> list[tuple[int, int]]:
     """(hwnd, pid) для видимых окон с заголовком, принадлежащих pids.
 
     Окна без заголовка — служебные: WM_CLOSE им ничего не даст, а трогать
     чужие окна нельзя вообще.
+
+    ``non_iconic_only`` отбрасывает свёрнутые окна: приложение, свернувшееся
+    в трей, для пользователя уже не показывает диалог.
     """
 
     try:
@@ -414,6 +427,8 @@ def _visible_window_handles(pids: set[int]) -> list[tuple[int, int]]:
     user32.GetWindowThreadProcessId.restype = wintypes.DWORD
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
     user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
     user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
     user32.GetWindowTextLengthW.restype = ctypes.c_int
 
@@ -428,6 +443,8 @@ def _visible_window_handles(pids: set[int]) -> list[tuple[int, int]]:
                 return True
             if not user32.IsWindowVisible(hwnd):
                 return True
+            if non_iconic_only and user32.IsIconic(hwnd):
+                return True
             if user32.GetWindowTextLengthW(hwnd) <= 0:
                 return True
             found.append((int(hwnd), int(pid.value)))
@@ -440,6 +457,22 @@ def _visible_window_handles(pids: set[int]) -> list[tuple[int, int]]:
     except OSError:
         return []
     return found
+
+
+def _visible_window_handles(pids: set[int]) -> list[tuple[int, int]]:
+    """Все видимые окна с заголовком: им можно отправить WM_CLOSE."""
+
+    return _window_handles(pids)
+
+
+def _blocking_window_handles(pids: set[int]) -> list[tuple[int, int]]:
+    """Видимые окна, которые ещё требуют внимания пользователя.
+
+    Свёрнутое окно (IsIconic) не считается: приложение могло свернуться
+    в трей. Диалог сохранения обычно не свёрнут, поэтому он остаётся.
+    """
+
+    return _window_handles(pids, non_iconic_only=True)
 
 
 def _post_wm_close(handles: Iterable[int]) -> int:
@@ -483,16 +516,16 @@ def _wait_until_closed(
 ) -> None:
     """Ждать закрытия окон или процессов после WM_CLOSE.
 
-    Если окно исчезло, а процесс жив, приложение, скорее всего, спряталось
-    в трей. Даём ему короткий шанс завершиться самостоятельно, чтобы не
-    убивать процесс в момент штатного выхода.
+    Свёрнутые окна не считаются открытыми: приложение могло уйти в трей.
+    Если окон не осталось, а процесс жив, даём короткий шанс на штатный
+    выход, чтобы не убивать его в момент сохранения.
     """
 
     deadline = time.monotonic() + max(0.0, timeout)
     while time.monotonic() < deadline:
         if not any(_process_alive(process) for process in processes):
             return
-        if not _visible_window_handles(pids):
+        if not _blocking_window_handles(pids):
             remaining = max(0.0, deadline - time.monotonic())
             _wait_until_gone(processes, min(TRAY_SETTLE_TIMEOUT, remaining))
             return
@@ -560,7 +593,7 @@ def close_app(
     Сначала видимым окнам отправляется WM_CLOSE — приложение успевает
     сохранить состояние. Если окно осталось, это, скорее всего, диалог
     сохранения: по умолчанию процесс не убиваем, а помечаем awaiting_user.
-    Если окно исчезло, а процесс жив (приложение ушло в трей), процесс
+    Если окно исчезло или свернулось (приложение ушло в трей), процесс
     принудительно завершается при ``close_tray_apps=True``.
     Процессы без окон и оставшиеся хвосты завершаются принудительно.
     Процессы, на которые не хватило прав, добавляются в ``denied`` — их
@@ -621,11 +654,11 @@ def close_app(
         alive_windowed = [process for process in windowed if _process_alive(process)]
 
         if alive_windowed:
-            hidden_to_tray = close_tray_apps and not _visible_window_handles(
+            hidden_to_tray = close_tray_apps and not _blocking_window_handles(
                 {process.pid for process in alive_windowed}
             )
             if hidden_to_tray:
-                # Окно спряталось в трей — приложение надо закрыть.
+                # Окно спряталось или свернулось в трей — приложение надо закрыть.
                 outcome.forced_closed = True
             elif not force_after_timeout:
                 outcome.awaiting_user = True
@@ -642,6 +675,59 @@ def close_app(
         _force_terminate(remaining, app, denied, record_denied, outcome.errors)
 
     return outcome
+
+
+def _process_tree_pids(app: AppInfo) -> set[int]:
+    """PID всех процессов приложения и его потомков."""
+
+    pids: set[int] = set()
+    for process in _matching_processes(app):
+        try:
+            pids.add(process.pid)
+            pids.update(child.pid for child in process.children(recursive=True))
+        except psutil.Error:
+            continue
+    return pids
+
+
+def _running_dependent(
+    close_target: AppInfo,
+    running: Iterable[AppInfo],
+) -> AppInfo | None:
+    """Приложение из ``running``, которое работает внутри ``close_target``.
+
+    Так ловим зависимости лаунчеров: нельзя закрывать Steam, если через него
+    запущена выбранная игра; нельзя закрывать Riot Client, если от него
+    зависит работающая League of Legends. Правило не привязано к конкретным
+    программам — проверяется только родство процессов.
+    """
+
+    tree = _process_tree_pids(close_target)
+    if not tree:
+        return None
+
+    for app in running:
+        for process in _matching_processes(app):
+            try:
+                if any(parent.pid in tree for parent in process.parents()):
+                    return app
+            except psutil.Error:
+                continue
+    return None
+
+
+def _is_launcher_preset(app: AppInfo, apps: Iterable[AppInfo]) -> bool:
+    """True, если exe запускается в нескольких режимах (наборы аргументов).
+
+    Это признак лаунчера: Riot Client/League/TFT — один exe с разными
+    аргументами. Такой режим можно передать уже работающему лаунчеру.
+    """
+
+    if not app.args:
+        return False
+    key = app_group_key(app)
+    variants = {other.args for other in apps if app_group_key(other) == key}
+    return len(variants) > 1
 
 
 def plan_actions(
@@ -760,6 +846,17 @@ def apply_actions(
         dry_run=dry_run,
     )
 
+    # Не закрываем лаунчер, внутри которого работает выбранное приложение:
+    # иначе игра закроется вместе с ним. Это не ошибка, а объяснимая ситуация.
+    for app in list(to_close):
+        dependent = _running_dependent(app, skipped)
+        if dependent is not None:
+            to_close.remove(app)
+            result.notes.append(
+                f"{app.name} не закрыт: от него зависит {dependent.name}"
+            )
+    result.planned_close = [app.name for app in to_close]
+
     if dry_run:
         return result
 
@@ -795,7 +892,10 @@ def apply_actions(
 
     for app in to_launch:
         try:
-            ok, detail = launch_app(app)
+            ok, detail = launch_app(
+                app,
+                allow_running=_is_launcher_preset(app, apps_list),
+            )
         except Exception as error:
             result.errors.append(f"{app.name}: {error}")
             continue
@@ -803,6 +903,10 @@ def apply_actions(
             result.launched.append(app.name)
             if detail:
                 result.notes.append(f"{app.name}: {detail}")
+        elif detail == ALREADY_RUNNING:
+            # Гонка: приложение стартовало между планированием и запуском.
+            # Это не ошибка и не повод показывать предупреждение.
+            result.skipped.append(app.name)
         else:
             result.errors.append(f"{app.name}: {detail}")
 

@@ -342,8 +342,9 @@ class App:
         if result.awaiting_user:
             messagebox.showwarning(
                 "Ожидают подтверждения",
-                "Эти приложения не закрыты: они показывают диалог или остались "
-                "в трее.\n\n" + "\n".join(result.awaiting_user),
+                "Эти приложения не закрыты: они показывают диалог сохранения "
+                "или закрытие приложений в трее отключено в настройках "
+                "(close_tray_apps).\n\n" + "\n".join(result.awaiting_user),
                 parent=self.root,
             )
         if not any(
