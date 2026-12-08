@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import queue
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Iterable
@@ -14,9 +15,11 @@ if str(ROOT) not in sys.path:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLineEdit  # noqa: E402
 
-from app_control import AppInfo, ProcessSnapshot  # noqa: E402
+from app_control import AppInfo, OperationResult, ProcessSnapshot  # noqa: E402
+from controller import AppController  # noqa: E402
 from gui_qt import (  # noqa: E402
     COLUMN_CHECK,
     COLUMN_PATH,
@@ -155,6 +158,101 @@ class GuiQtTest(unittest.TestCase):
             Qt.CheckState.Checked,
         )
         self.assertEqual(self.controller.selected_count(), 1)
+
+    def test_mouse_click_on_checkbox_toggles_without_editor(self) -> None:
+        self.window._apply_filter()
+        self.window.show()
+        self.application.processEvents()
+
+        index = self.window.model.index(0, COLUMN_CHECK)
+        rect = self.window.table.visualRect(index)
+        self.assertFalse(rect.isEmpty())
+
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            rect.center(),
+        )
+        self.application.processEvents()
+        self.assertIn("one", self.controller.selected_ids)
+
+        editors = [
+            widget
+            for widget in self.window.table.viewport().findChildren(QLineEdit)
+            if widget.isVisible()
+        ]
+        self.assertEqual(editors, [])
+
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            rect.center(),
+        )
+        self.application.processEvents()
+        self.assertNotIn("one", self.controller.selected_ids)
+
+    def test_check_column_is_not_editable(self) -> None:
+        self.window.model.set_apps(APPS)
+        index = self.window.model.index(0, COLUMN_CHECK)
+        flags = self.window.model.flags(index)
+
+        self.assertTrue(bool(flags & Qt.ItemFlag.ItemIsUserCheckable))
+        self.assertFalse(bool(flags & Qt.ItemFlag.ItemIsEditable))
+        self.assertEqual(
+            self.window.table.editTriggers(),
+            self.window.table.EditTrigger.NoEditTriggers,
+        )
+
+    def test_start_receives_clicked_selection(self) -> None:
+        calls: list[tuple[set[str], set[str]]] = []
+
+        def apply(
+            selected: set[str],
+            apps: list[AppInfo],
+            **_options: Any,
+        ) -> OperationResult:
+            calls.append((set(selected), {app.id for app in apps}))
+            return OperationResult()
+
+        with tempfile.TemporaryDirectory() as directory:
+            controller = AppController(
+                settings_path=Path(directory) / "settings.json",
+                apps_path=Path(directory) / "apps.json",
+                discover=lambda _force: list(APPS),
+                apply=apply,
+                snapshot=lambda: ProcessSnapshot(),
+                spawn=lambda worker: worker(),
+            )
+            controller.settings["warning_shown"] = True
+
+            window = App(controller)
+            window.show()
+            window._poll_events()
+            self.application.processEvents()
+
+            index = window.model.index(0, COLUMN_CHECK)
+            rect = window.table.visualRect(index)
+            QTest.mouseClick(
+                window.table.viewport(),
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                rect.center(),
+            )
+            self.application.processEvents()
+
+            QTest.mouseClick(
+                window.start_button,
+                Qt.MouseButton.LeftButton,
+            )
+            window._poll_events()
+            self.application.processEvents()
+            window.close()
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], {"one"})
+        self.assertEqual(calls[0][1], {"one", "two"})
 
     def test_running_and_protected_status_text(self) -> None:
         model: AppTableModel = self.window.model

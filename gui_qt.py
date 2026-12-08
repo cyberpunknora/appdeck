@@ -13,11 +13,13 @@ import logging
 import queue
 import sys
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QColor
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QGroupBox,
     QHBoxLayout,
@@ -47,6 +49,7 @@ COLUMN_NAME = 2
 COLUMN_PATH = 3
 
 HEADERS = ("✓", "Статусы", "Приложение", "Путь")
+ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
 
 
 def app_status_text(app: AppInfo, is_running: bool) -> str:
@@ -167,7 +170,7 @@ class AppTableModel(QAbstractTableModel):
             return Qt.ItemFlag.NoItemFlags
         flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
         if index.column() == COLUMN_CHECK and not self.controller.busy:
-            flags |= Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEditable
+            flags |= Qt.ItemFlag.ItemIsUserCheckable
         return flags
 
     def setData(
@@ -229,6 +232,7 @@ class App(QMainWindow):
 
     def _build_ui(self) -> None:
         central = QWidget(self)
+        central.setObjectName("central")
         layout = QVBoxLayout(central)
         layout.setContentsMargins(12, 12, 12, 8)
         layout.setSpacing(8)
@@ -292,10 +296,13 @@ class App(QMainWindow):
         self.table = QTableView()
         self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
-        self.table.setAlternatingRowColors(True)
+        self.table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.table.setAlternatingRowColors(False)
         self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(26)
+        self.table.verticalHeader().setDefaultSectionSize(28)
 
         self.model = AppTableModel(self.controller, self)
         self.table.setModel(self.model)
@@ -337,21 +344,22 @@ class App(QMainWindow):
         if app is None:
             return
         app.setStyle("Fusion")
-        app.setStyleSheet(
-            """
+        check_icon = (ASSETS_DIR / "check.svg").as_posix()
+        stylesheet = """
             QWidget {
                 font-family: "Segoe UI";
                 font-size: 10pt;
-                color: #1f2328;
+                color: #24292f;
             }
-            QMainWindow, QWidget {
+            QMainWindow, QWidget#central, QStatusBar {
                 background: #f6f8fa;
             }
             QLineEdit {
                 background: #ffffff;
-                border: 1px solid #d0d7de;
-                border-radius: 6px;
-                padding: 5px 8px;
+                border: 1px solid #d8dee4;
+                border-radius: 5px;
+                padding: 4px 8px;
+                min-height: 20px;
             }
             QLineEdit:focus {
                 border-color: #0969da;
@@ -359,20 +367,27 @@ class App(QMainWindow):
             QPushButton, QToolButton {
                 background: #ffffff;
                 border: 1px solid #d0d7de;
-                border-radius: 6px;
-                padding: 5px 12px;
+                border-radius: 5px;
+                padding: 4px 12px;
+                min-height: 20px;
             }
             QPushButton:hover, QToolButton:hover {
                 background: #f3f4f6;
+                border-color: #afb8c1;
+            }
+            QPushButton:pressed, QToolButton:pressed {
+                background: #ebecf0;
             }
             QPushButton:disabled, QToolButton:disabled {
                 color: #8c959f;
                 background: #f6f8fa;
+                border-color: #e1e4e8;
             }
             QPushButton#primary {
                 background: #1f883d;
                 border-color: #1a7f37;
                 color: #ffffff;
+                padding: 4px 20px;
                 font-weight: 600;
             }
             QPushButton#primary:hover {
@@ -381,47 +396,74 @@ class App(QMainWindow):
             QPushButton#primary:disabled {
                 background: #94d3a2;
                 border-color: #94d3a2;
-                color: #ffffff;
             }
             QTableView {
                 background: #ffffff;
-                alternate-background-color: #f6f8fa;
-                border: 1px solid #d0d7de;
-                border-radius: 6px;
-                selection-background-color: #ddf4ff;
-                selection-color: #1f2328;
+                border: 1px solid #d8dee4;
+                border-radius: 4px;
+                selection-background-color: #eaf4ff;
+                selection-color: #24292f;
+                outline: none;
+            }
+            QTableView::item {
+                border: none;
+                padding: 0 6px;
+            }
+            QTableView::item:selected {
+                background: #eaf4ff;
+                color: #24292f;
+            }
+            QTableView::indicator, QCheckBox::indicator {
+                width: 15px;
+                height: 15px;
+                border: 1px solid #8c959f;
+                border-radius: 3px;
+                background: #ffffff;
+            }
+            QTableView::indicator:hover, QCheckBox::indicator:hover {
+                border-color: #0969da;
+            }
+            QTableView::indicator:checked, QCheckBox::indicator:checked {
+                background: #1f883d;
+                border-color: #1a7f37;
+                image: url("__CHECK_ICON__");
             }
             QHeaderView::section {
                 background: #f6f8fa;
                 border: none;
-                border-bottom: 1px solid #d0d7de;
+                border-bottom: 1px solid #d8dee4;
                 padding: 4px 6px;
+                color: #57606a;
                 font-weight: 600;
             }
             QGroupBox {
-                border: 1px solid #d0d7de;
-                border-radius: 6px;
-                margin-top: 8px;
-                padding-top: 6px;
+                border: none;
+                margin-top: 2px;
+                padding-top: 2px;
+                color: #57606a;
                 font-weight: 600;
             }
             QGroupBox::title {
                 subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 4px;
+                left: 2px;
+                padding: 0 2px;
             }
             QPlainTextEdit {
                 background: #ffffff;
-                border: 1px solid #d0d7de;
+                border: 1px solid #e1e4e8;
                 border-radius: 4px;
                 font-family: "Cascadia Mono", "Consolas", monospace;
                 font-size: 9pt;
+                selection-background-color: #ddf4ff;
             }
             QStatusBar {
                 color: #57606a;
             }
-            """
-        )
+            QStatusBar::item {
+                border: none;
+            }
+        """
+        app.setStyleSheet(stylesheet.replace("__CHECK_ICON__", check_icon))
 
     # ---------------------------------------------------- события контроллера
 
