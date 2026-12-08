@@ -5,6 +5,7 @@ import queue
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -64,6 +65,7 @@ class ControllerTestBase(unittest.TestCase):
         spawn=run_inline,
         list_running=None,
         list_windows=None,
+        cache_time=None,
     ) -> AppController:
         found = list(apps or [])
 
@@ -79,6 +81,7 @@ class ControllerTestBase(unittest.TestCase):
             spawn=spawn,
             list_running=list_running or (lambda: []),
             list_windows=list_windows or (lambda: []),
+            cache_time=cache_time or (lambda: None),
         )
 
 
@@ -167,6 +170,56 @@ class LoadAppsTest(ControllerTestBase):
         self.assertFalse(controller.clear_all([NOTEPAD.id]))
         self.assertFalse(controller.run())
         self.assertIsNone(controller.plan())
+
+
+class LastRefreshTest(ControllerTestBase):
+    MOMENT = datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)
+
+    def test_initial_value_comes_from_cache(self) -> None:
+        controller = self.make_controller(cache_time=lambda: self.MOMENT)
+        self.assertEqual(controller.last_refresh_at, self.MOMENT)
+
+    def test_cache_load_keeps_cached_timestamp(self) -> None:
+        controller = self.make_controller(
+            [NOTEPAD], cache_time=lambda: self.MOMENT
+        )
+        controller.start()
+        self.assertEqual(controller.last_refresh_at, self.MOMENT)
+
+    def test_force_scan_sets_current_time(self) -> None:
+        controller = self.make_controller(
+            [NOTEPAD],
+            cache_time=lambda: datetime(2020, 1, 1, tzinfo=timezone.utc),
+        )
+        before = datetime.now(timezone.utc)
+
+        controller.load_apps(force=True)
+
+        self.assertIsNotNone(controller.last_refresh_at)
+        self.assertGreaterEqual(controller.last_refresh_at, before)
+        self.assertLessEqual(
+            controller.last_refresh_at - before, timedelta(seconds=5)
+        )
+
+    def test_load_without_cache_stamps_now(self) -> None:
+        controller = self.make_controller([NOTEPAD], cache_time=lambda: None)
+        before = datetime.now(timezone.utc)
+
+        controller.start()
+
+        self.assertIsNotNone(controller.last_refresh_at)
+        self.assertGreaterEqual(controller.last_refresh_at, before)
+
+    def test_failed_load_keeps_previous_timestamp(self) -> None:
+        def discover(_force: bool) -> list[AppInfo]:
+            raise RuntimeError("нет доступа")
+
+        controller = self.make_controller(
+            discover=discover, cache_time=lambda: self.MOMENT
+        )
+        with self.assertLogs("controller", level="ERROR"):
+            controller.start()
+        self.assertEqual(controller.last_refresh_at, self.MOMENT)
 
 
 class SelectionTest(ControllerTestBase):

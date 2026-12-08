@@ -12,12 +12,18 @@ from __future__ import annotations
 import logging
 import queue
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QColor, QKeySequence, QShortcut
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSize, Qt, QTimer
+from PySide6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QIcon,
+    QKeySequence,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -59,6 +65,65 @@ COLUMN_PATH = 3
 
 HEADERS = ("✓", "Статусы", "Приложение", "Путь")
 ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
+REFRESH_STATUS_INTERVAL_MS = 30_000
+
+
+def _plural(count: int, one: str, few: str, many: str) -> str:
+    """Русская форма слова для числа: 1 минуту, 2 минуты, 5 минут."""
+
+    if count % 10 == 1 and count % 100 != 11:
+        return one
+    if 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14:
+        return few
+    return many
+
+
+def refresh_age_text(
+    moment: datetime | None, now: datetime | None = None
+) -> str:
+    """Подпись у кнопки обновления: «обновлено только что / N минут назад»."""
+
+    if moment is None:
+        return "ещё не обновлялось"
+    if now is None:
+        now = datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=now.tzinfo or timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=moment.tzinfo)
+
+    seconds = max(0, int((now - moment).total_seconds()))
+    if seconds < 60:
+        return "обновлено только что"
+
+    minutes = seconds // 60
+    if minutes < 60:
+        return (
+            f"обновлено {minutes} "
+            f"{_plural(minutes, 'минуту', 'минуты', 'минут')} назад"
+        )
+
+    hours = seconds // 3600
+    if hours < 24:
+        return (
+            f"обновлено {hours} "
+            f"{_plural(hours, 'час', 'часа', 'часов')} назад"
+        )
+
+    days = seconds // 86400
+    return (
+        f"обновлено {days} "
+        f"{_plural(days, 'день', 'дня', 'дней')} назад"
+    )
+
+
+def refresh_tooltip(moment: datetime | None) -> str:
+    """Точное локальное время обновления для tooltip."""
+
+    if moment is None:
+        return "Точное время обновления неизвестно."
+    local = moment.astimezone() if moment.tzinfo else moment
+    return f"Обновлено: {local:%d.%m.%Y %H:%M:%S}"
 
 
 def app_status_text(app: AppInfo, is_running: bool) -> str:
@@ -420,6 +485,12 @@ class App(QMainWindow):
         self.snapshot_timer.timeout.connect(self._refresh_statuses)
         self.snapshot_timer.start()
 
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.setInterval(REFRESH_STATUS_INTERVAL_MS)
+        self.refresh_timer.timeout.connect(self._update_refresh_label)
+        self.refresh_timer.start()
+        self._update_refresh_label()
+
     # ------------------------------------------------------------ построение
 
     def _build_ui(self) -> None:
@@ -438,9 +509,18 @@ class App(QMainWindow):
         self.search_edit.textChanged.connect(self._on_search)
         top.addWidget(self.search_edit, 1)
 
-        self.refresh_button = QPushButton("Обновить список")
+        self.refresh_button = QToolButton()
+        self.refresh_button.setObjectName("iconButton")
+        self.refresh_button.setIcon(QIcon(str(ASSETS_DIR / "refresh.svg")))
+        self.refresh_button.setIconSize(QSize(16, 16))
+        self.refresh_button.setFixedSize(30, 30)
+        self.refresh_button.setToolTip("Обновить список")
         self.refresh_button.clicked.connect(self._on_refresh)
         top.addWidget(self.refresh_button)
+
+        self.refresh_label = QLabel()
+        self.refresh_label.setObjectName("refreshStatus")
+        top.addWidget(self.refresh_label)
 
         self.add_button = QToolButton()
         self.add_button.setText("Добавить приложение")
@@ -568,6 +648,12 @@ class App(QMainWindow):
             QPushButton:pressed, QToolButton:pressed {
                 background: #ebecf0;
             }
+            QToolButton#iconButton {
+                padding: 0;
+            }
+            QLabel#refreshStatus {
+                color: #57606a;
+            }
             QPushButton:disabled, QToolButton:disabled {
                 color: #8c959f;
                 background: #f6f8fa;
@@ -668,6 +754,7 @@ class App(QMainWindow):
     def _handle_event(self, event: ControllerEvent) -> None:
         if event.kind == "apps":
             self._apply_filter(take_snapshot=True)
+            self._update_refresh_label()
         elif event.kind == "result":
             self._on_result(event.payload)
         elif event.kind == "error":
@@ -784,6 +871,11 @@ class App(QMainWindow):
     def _on_refresh(self) -> None:
         if self.controller.load_apps(force=True):
             self.status_label.setText("Обновление списка приложений...")
+
+    def _update_refresh_label(self) -> None:
+        moment = getattr(self.controller, "last_refresh_at", None)
+        self.refresh_label.setText(refresh_age_text(moment))
+        self.refresh_label.setToolTip(refresh_tooltip(moment))
 
     def _on_start(self) -> None:
         if self.controller.busy:

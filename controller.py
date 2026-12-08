@@ -17,6 +17,7 @@ import os
 import queue
 import threading
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -38,6 +39,7 @@ from app_control import (
     same_installation,
 )
 from discovery import (
+    cache_refreshed_at,
     is_system_protected,
     load_or_discover,
     make_id,
@@ -52,6 +54,7 @@ SnapshotFunc = Callable[[], ProcessSnapshot]
 SpawnFunc = Callable[[Callable[[], None]], None]
 ListRunningFunc = Callable[[], list[RunningApplication]]
 ListWindowsFunc = Callable[[], list[RunningApplication]]
+CacheTimeFunc = Callable[[], datetime | None]
 
 
 class ManualAppError(ValueError):
@@ -87,6 +90,7 @@ class AppController:
         spawn: SpawnFunc = _spawn_thread,
         list_running: ListRunningFunc = list_running_applications,
         list_windows: ListWindowsFunc = list_window_applications,
+        cache_time: CacheTimeFunc = cache_refreshed_at,
     ) -> None:
         self.settings_path = Path(settings_path)
         self.apps_path = Path(apps_path)
@@ -96,6 +100,7 @@ class AppController:
         self.selected_ids: set[str] = self._load_selection()
         self.apps: list[AppInfo] = []
         self.busy = False
+        self.last_refresh_at: datetime | None = cache_time()
 
         self._discover = discover
         self._apply = apply
@@ -103,6 +108,7 @@ class AppController:
         self._spawn = spawn
         self._list_running = list_running
         self._list_windows = list_windows
+        self._cache_time = cache_time
         self._lock = threading.RLock()
 
     # ---------------------------------------------------------------- загрузка
@@ -130,10 +136,16 @@ class AppController:
                 self._set_idle()
                 return
 
+            refreshed_at = (
+                datetime.now(timezone.utc)
+                if force
+                else self._cache_time() or datetime.now(timezone.utc)
+            )
             with self._lock:
                 self.apps = list(apps)
                 valid_ids = {app.id for app in self.apps}
                 self.selected_ids &= valid_ids
+                self.last_refresh_at = refreshed_at
 
             self.save_settings()
             self._emit("log", f"Загружено приложений: {len(self.apps)}")

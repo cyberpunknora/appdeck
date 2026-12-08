@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import discovery as discovery_module
 from app_control import AppInfo
 from discovery import (
     _collapse_same_names,
@@ -740,6 +743,78 @@ class RegistryDiscoveryTest(unittest.TestCase):
         merged = _merge_apps([from_registry, from_start], [])
         self.assertEqual(len(merged), 1)
         self.assertEqual(merged[0].source, "start_menu")
+
+
+class CacheTimestampTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.cache_path = Path(temp.name) / "apps_cache.json"
+
+    def read_with(self, payload: dict) -> datetime | None:
+        self.cache_path.write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+        with mock.patch.object(
+            discovery_module, "CACHE_PATH", self.cache_path
+        ):
+            return discovery_module.cache_refreshed_at()
+
+    def test_roundtrip_after_save_cache(self) -> None:
+        with mock.patch.object(
+            discovery_module, "CACHE_PATH", self.cache_path
+        ):
+            discovery_module.save_cache([])
+            moment = discovery_module.cache_refreshed_at()
+
+        self.assertIsNotNone(moment)
+        self.assertLess(
+            abs((datetime.now(timezone.utc) - moment).total_seconds()), 5
+        )
+
+    def test_missing_or_broken_file_returns_none(self) -> None:
+        with mock.patch.object(
+            discovery_module, "CACHE_PATH", self.cache_path
+        ):
+            self.assertIsNone(discovery_module.cache_refreshed_at())
+
+        self.cache_path.write_text("не json", encoding="utf-8")
+        with mock.patch.object(
+            discovery_module, "CACHE_PATH", self.cache_path
+        ):
+            self.assertIsNone(discovery_module.cache_refreshed_at())
+
+    def test_wrong_version_or_field_returns_none(self) -> None:
+        self.assertIsNone(
+            self.read_with(
+                {
+                    "version": discovery_module.CACHE_VERSION - 1,
+                    "discovered_at": "2026-12-09T10:00:00+00:00",
+                }
+            )
+        )
+        self.assertIsNone(
+            self.read_with(
+                {
+                    "version": discovery_module.CACHE_VERSION,
+                    "discovered_at": "вчера",
+                }
+            )
+        )
+        self.assertIsNone(
+            self.read_with({"version": discovery_module.CACHE_VERSION})
+        )
+
+    def test_naive_timestamp_is_treated_as_utc(self) -> None:
+        moment = self.read_with(
+            {
+                "version": discovery_module.CACHE_VERSION,
+                "discovered_at": "2026-12-09T10:00:00",
+            }
+        )
+        self.assertEqual(
+            moment, datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
+        )
 
 
 if __name__ == "__main__":

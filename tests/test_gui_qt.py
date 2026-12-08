@@ -5,6 +5,7 @@ import queue
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 from unittest.mock import patch
@@ -34,6 +35,8 @@ from gui_qt import (  # noqa: E402
     App,
     AppTableModel,
     RunningAppsDialog,
+    refresh_age_text,
+    refresh_tooltip,
 )
 
 
@@ -49,6 +52,7 @@ class FakeController:
         self.saved = 0
         self.manual_adds: list[tuple[str, str]] = []
         self.running: list[RunningApplication] = []
+        self.last_refresh_at: datetime | None = None
 
     def start(self) -> bool:
         return False
@@ -377,6 +381,78 @@ class GuiQtTest(unittest.TestCase):
             self.window._on_add_running()
         information.assert_called_once()
         self.assertIn("не найдено", information.call_args.args[2])
+
+    def test_refresh_button_is_icon_only_with_30s_label_timer(self) -> None:
+        self.assertEqual(self.window.refresh_button.text(), "")
+        self.assertFalse(self.window.refresh_button.icon().isNull())
+        self.assertEqual(self.window.refresh_label.text(), "ещё не обновлялось")
+        self.assertEqual(self.window.refresh_timer.interval(), 30_000)
+
+    def test_refresh_label_uses_controller_timestamp(self) -> None:
+        self.controller.last_refresh_at = datetime.now(timezone.utc)
+        self.window._update_refresh_label()
+
+        self.assertEqual(
+            self.window.refresh_label.text(), "обновлено только что"
+        )
+        self.assertIn("Обновлено:", self.window.refresh_label.toolTip())
+
+
+class RefreshAgeTextTest(unittest.TestCase):
+    NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+
+    def test_unknown_time(self) -> None:
+        self.assertEqual(refresh_age_text(None, self.NOW), "ещё не обновлялось")
+
+    def test_just_now(self) -> None:
+        for seconds in (0, 59):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(
+                    refresh_age_text(
+                        self.NOW - timedelta(seconds=seconds), self.NOW
+                    ),
+                    "обновлено только что",
+                )
+
+    def test_minutes_use_russian_plural(self) -> None:
+        cases = {
+            1: "обновлено 1 минуту назад",
+            2: "обновлено 2 минуты назад",
+            5: "обновлено 5 минут назад",
+            11: "обновлено 11 минут назад",
+            21: "обновлено 21 минуту назад",
+        }
+        for minutes, expected in cases.items():
+            with self.subTest(minutes=minutes):
+                self.assertEqual(
+                    refresh_age_text(
+                        self.NOW - timedelta(minutes=minutes), self.NOW
+                    ),
+                    expected,
+                )
+
+    def test_hours_and_days(self) -> None:
+        self.assertEqual(
+            refresh_age_text(self.NOW - timedelta(hours=2), self.NOW),
+            "обновлено 2 часа назад",
+        )
+        self.assertEqual(
+            refresh_age_text(self.NOW - timedelta(hours=5), self.NOW),
+            "обновлено 5 часов назад",
+        )
+        self.assertEqual(
+            refresh_age_text(self.NOW - timedelta(days=3), self.NOW),
+            "обновлено 3 дня назад",
+        )
+
+    def test_tooltip_shows_exact_time(self) -> None:
+        moment = datetime(2026, 12, 9, 9, 5, 7, tzinfo=timezone.utc)
+        tooltip = refresh_tooltip(moment)
+        self.assertIn("Обновлено:", tooltip)
+        self.assertRegex(tooltip, r"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}")
+        self.assertEqual(
+            refresh_tooltip(None), "Точное время обновления неизвестно."
+        )
 
 
 RUNNING = [

@@ -995,6 +995,34 @@ def load_cache() -> list[AppInfo] | None:
     return result
 
 
+def cache_refreshed_at() -> datetime | None:
+    """Время последнего скана из apps_cache.json (UTC) или None.
+
+    Подпись «обновлено N назад» должна показывать возраст именно кэша:
+    при старте приложения скан не выполняется, и `now` был бы ложью.
+    """
+
+    try:
+        data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        LOG.warning("Не удалось прочитать кэш %s: %s", CACHE_PATH, error)
+        return None
+
+    if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
+        return None
+
+    raw = data.get("discovered_at")
+    if not isinstance(raw, str):
+        return None
+    try:
+        value = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value
+
+
 def load_or_discover(force: bool = False) -> list[AppInfo]:
     """Загрузить кэш или выполнить скан. Ручные записи применяются всегда."""
 
