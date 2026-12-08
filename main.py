@@ -58,13 +58,13 @@ def report_callback_exception(
 
 
 def parse_ui_argument(arguments: list[str]) -> str:
-    """Выбрать интерфейс: `--ui qt` или `--ui tk` (по умолчанию Tk).
+    """Выбрать интерфейс: `--ui qt` или `--ui tk` (по умолчанию Qt).
 
     Флаг можно писать и как `--ui=qt`. Неизвестное значение — ошибка
     запуска, чтобы опечатка не переключала интерфейс молча.
     """
 
-    ui = "tk"
+    ui = "qt"
     index = 0
     while index < len(arguments):
         argument = arguments[index]

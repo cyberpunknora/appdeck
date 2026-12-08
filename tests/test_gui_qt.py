@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Iterable
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -15,17 +16,24 @@ if str(ROOT) not in sys.path:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtGui import QKeySequence  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLineEdit  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit  # noqa: E402
 
-from app_control import AppInfo, OperationResult, ProcessSnapshot  # noqa: E402
-from controller import AppController  # noqa: E402
+from app_control import (  # noqa: E402
+    AppInfo,
+    OperationResult,
+    ProcessSnapshot,
+    RunningApplication,
+)
+from controller import AppController, ManualAppError  # noqa: E402
 from gui_qt import (  # noqa: E402
     COLUMN_CHECK,
     COLUMN_PATH,
     COLUMN_STATUS,
     App,
     AppTableModel,
+    RunningAppsDialog,
 )
 
 
@@ -39,6 +47,8 @@ class FakeController:
         self.events: queue.Queue[Any] = queue.Queue()
         self.settings: dict[str, Any] = {"warning_shown": True}
         self.saved = 0
+        self.manual_adds: list[tuple[str, str]] = []
+        self.running: list[RunningApplication] = []
 
     def start(self) -> bool:
         return False
@@ -76,6 +86,42 @@ class FakeController:
 
     def load_apps(self, force: bool = False) -> bool:
         return False
+
+    def find_by_target(self, target: str) -> AppInfo | None:
+        normalized = os.path.normcase(os.path.normpath(target))
+        return next(
+            (
+                app
+                for app in self.apps
+                if os.path.normcase(os.path.normpath(app.target)) == normalized
+            ),
+            None,
+        )
+
+    def add_manual_app(self, name: str, target: str) -> bool:
+        if self.busy:
+            raise ManualAppError("Дождитесь завершения текущей операции.")
+        self.manual_adds.append((name, target))
+        return True
+
+    def running_applications(self) -> list[RunningApplication]:
+        return list(self.running)
+
+    def is_listed(self, target: str, args: Iterable[str] = ()) -> bool:
+        normalized = os.path.normcase(os.path.normpath(target))
+        return any(
+            os.path.normcase(os.path.normpath(app.target)) == normalized
+            for app in self.apps
+        )
+
+    def add_running_apps(
+        self, applications: Iterable[RunningApplication]
+    ) -> tuple[list[str], list[str]]:
+        added = []
+        for application in applications:
+            self.manual_adds.append((application.name, application.exe))
+            added.append(application.name)
+        return added, []
 
     def refresh_snapshot(self) -> ProcessSnapshot:
         return ProcessSnapshot()
@@ -280,6 +326,204 @@ class GuiQtTest(unittest.TestCase):
                 Qt.ItemDataRole.CheckStateRole,
             )
         )
+
+    def test_add_menu_actions_are_wired(self) -> None:
+        self.assertTrue(self.window.add_button.isEnabled())
+        self.assertTrue(self.window.add_manual_action.isEnabled())
+        self.assertTrue(self.window.add_running_action.isEnabled())
+
+    def test_manual_add_cancel_does_nothing(self) -> None:
+        with patch(
+            "gui_qt.QFileDialog.getOpenFileName", return_value=("", "")
+        ):
+            self.window._on_add_app()
+        self.assertEqual(self.controller.manual_adds, [])
+
+    def test_manual_add_sends_file_to_controller(self) -> None:
+        target = r"C:\Tools\New.exe"
+        with patch(
+            "gui_qt.QFileDialog.getOpenFileName", return_value=(target, "")
+        ):
+            self.window._on_add_app()
+        self.assertEqual(self.controller.manual_adds, [("New", target)])
+
+    def test_manual_add_reports_existing_app(self) -> None:
+        target = APPS[0].target
+        with patch(
+            "gui_qt.QFileDialog.getOpenFileName", return_value=(target, "")
+        ), patch("gui_qt.QMessageBox.information") as information:
+            self.window._on_add_app()
+
+        self.assertEqual(self.controller.manual_adds, [])
+        information.assert_called_once()
+        self.assertIn("уже есть", information.call_args.args[2])
+
+    def test_manual_add_shows_controller_error(self) -> None:
+        target = r"C:\Tools\Broken.exe"
+        with patch(
+            "gui_qt.QFileDialog.getOpenFileName", return_value=(target, "")
+        ), patch.object(
+            self.controller,
+            "add_manual_app",
+            side_effect=ManualAppError("Файл не найден"),
+        ), patch("gui_qt.QMessageBox.critical") as critical:
+            self.window._on_add_app()
+
+        critical.assert_called_once()
+        self.assertIn("Файл не найден", critical.call_args.args[2])
+
+    def test_add_running_with_empty_list_shows_info(self) -> None:
+        with patch("gui_qt.QMessageBox.information") as information:
+            self.window._on_add_running()
+        information.assert_called_once()
+        self.assertIn("не найдено", information.call_args.args[2])
+
+
+RUNNING = [
+    RunningApplication(
+        name="Блокнот",
+        exe=r"C:\Windows\notepad.exe",
+        pid=101,
+        app_name="notepad.exe",
+    ),
+    RunningApplication(
+        name="Chrome",
+        exe=r"C:\Program Files\Chrome\chrome.exe",
+        pid=202,
+        app_name="chrome.exe",
+        window_title="Новая вкладка",
+    ),
+]
+
+
+class RunningAppsDialogTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def make_dialog(
+        self,
+        listed: set[str] | None = None,
+        added: list[RunningApplication] | None = None,
+        running: list[RunningApplication] | None = None,
+    ) -> RunningAppsDialog:
+        items = RUNNING if running is None else running
+        listed_paths = {
+            os.path.normcase(os.path.normpath(path))
+            for path in (listed or set())
+        }
+        added_items = added if added is not None else []
+
+        return RunningAppsDialog(
+            None,
+            lambda: list(items),
+            lambda path, _args: os.path.normcase(os.path.normpath(path))
+            in listed_paths,
+            lambda applications: added_items.extend(applications),
+        )
+
+    def test_reload_marks_listed_rows_and_counts(self) -> None:
+        dialog = self.make_dialog(listed={RUNNING[0].exe})
+        try:
+            self.assertEqual(dialog.table.rowCount(), 2)
+            self.assertEqual(dialog.listed_rows, {0})
+            self.assertIn("Уже в списке: 1", dialog.count_label.text())
+            self.assertEqual(
+                dialog.table.item(0, 3).text(), "уже в списке"
+            )
+        finally:
+            dialog.deleteLater()
+
+    def test_reload_picks_up_new_applications(self) -> None:
+        running = [RUNNING[0]]
+        dialog = self.make_dialog(running=running)
+        try:
+            self.assertEqual(dialog.table.rowCount(), 1)
+            running.append(RUNNING[1])
+            self.assertTrue(dialog.reload())
+            self.assertEqual(dialog.table.rowCount(), 2)
+        finally:
+            dialog.deleteLater()
+
+    def test_add_selected_accepts_dialog(self) -> None:
+        added: list[RunningApplication] = []
+        dialog = self.make_dialog(added=added)
+        try:
+            dialog.table.selectRow(1)
+            dialog._add_selected()
+            self.assertEqual([app.name for app in added], ["Chrome"])
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+
+    def test_add_without_selection_shows_info(self) -> None:
+        added: list[RunningApplication] = []
+        dialog = self.make_dialog(added=added)
+        try:
+            with patch("gui_qt.QMessageBox.information") as information:
+                dialog._add_selected()
+            information.assert_called_once()
+            self.assertEqual(added, [])
+            self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+
+    def test_add_only_listed_applications_shows_info(self) -> None:
+        added: list[RunningApplication] = []
+        dialog = self.make_dialog(
+            listed={RUNNING[0].exe}, added=added
+        )
+        try:
+            dialog.table.selectRow(0)
+            with patch("gui_qt.QMessageBox.information") as information:
+                dialog._add_selected()
+            information.assert_called_once()
+            self.assertIn("уже есть", information.call_args.args[2])
+            self.assertEqual(added, [])
+        finally:
+            dialog.deleteLater()
+
+    def test_double_click_listed_app_shows_info(self) -> None:
+        added: list[RunningApplication] = []
+        dialog = self.make_dialog(
+            listed={RUNNING[0].exe}, added=added
+        )
+        try:
+            with patch("gui_qt.QMessageBox.information") as information:
+                dialog._on_double_click(0, 0)
+            information.assert_called_once()
+            self.assertEqual(added, [])
+
+            dialog._on_double_click(1, 0)
+            self.assertEqual([app.name for app in added], ["Chrome"])
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+
+    def test_submit_keeps_dialog_open_on_errors(self) -> None:
+        dialog = RunningAppsDialog(
+            None,
+            lambda: list(RUNNING),
+            lambda _path, _args: False,
+            lambda _applications: ["Chrome: уже есть в списке."],
+        )
+        try:
+            dialog.table.selectRow(1)
+            with patch("gui_qt.QMessageBox.warning") as warning:
+                dialog._add_selected()
+            warning.assert_called_once()
+            self.assertIn("Chrome", warning.call_args.args[2])
+            self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+
+    def test_f5_shortcut_reloads(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            self.assertEqual(dialog.reload_shortcut.key(), QKeySequence("F5"))
+            self.assertTrue(dialog.reload_shortcut.isEnabled())
+        finally:
+            dialog.deleteLater()
 
 
 if __name__ == "__main__":

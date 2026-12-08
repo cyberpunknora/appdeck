@@ -14,13 +14,15 @@ import queue
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QColor
+from PySide6.QtGui import QCloseEvent, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QDialog,
+    QFileDialog,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -33,13 +35,20 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QTableView,
+    QTableWidget,
+    QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from app_control import AppInfo, OperationResult
-from controller import AppController, ControllerEvent
+from app_control import (
+    AppInfo,
+    OperationResult,
+    RunningApplication,
+    display_name,
+)
+from controller import AppController, ControllerEvent, ManualAppError
 
 LOG = logging.getLogger(__name__)
 
@@ -58,6 +67,189 @@ def app_status_text(app: AppInfo, is_running: bool) -> str:
     if app.protected:
         return "запущено 🔒" if is_running else "🔒 защищено"
     return "запущено" if is_running else "—"
+
+
+class RunningAppsDialog(QDialog):
+    """Модальное окно выбора приложений из запущенных процессов и окон.
+
+    Ничего не решает: показывает список, отдаёт выбранные записи callback
+    и закрывается. Список перечитывается кнопкой «Обновить список» или F5:
+    новые окна появляются, не закрывая диалог. Добавлением в apps.json
+    занимается контроллер.
+    """
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        load: Callable[[], list[RunningApplication]],
+        is_listed: Callable[[str, tuple[str, ...]], bool],
+        on_add: Callable[[list[RunningApplication]], list[str]],
+    ) -> None:
+        super().__init__(parent)
+        self.load = load
+        self.is_listed = is_listed
+        self.on_add = on_add
+        self.items: dict[int, RunningApplication] = {}
+        self.listed_rows: set[int] = set()
+
+        self.setWindowTitle("Добавить из запущенных и окон")
+        self.resize(1000, 520)
+        self.setMinimumSize(760, 380)
+
+        main = QVBoxLayout(self)
+        main.setContentsMargins(12, 12, 12, 12)
+        main.setSpacing(8)
+
+        hint = QLabel(
+            "Процессы и приложения с открытыми окнами. "
+            "Выберите одно или несколько (Ctrl или Shift). "
+            "Записи, которые уже есть в списке, отмечены."
+        )
+        hint.setWordWrap(True)
+        main.addWidget(hint)
+
+        self.table = QTableWidget(0, 4, self)
+        self.table.setHorizontalHeaderLabels(("Имя", "Путь", "Окно", "Статус"))
+        self.table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.table.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection
+        )
+        self.table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(False)
+        self.table.setShowGrid(False)
+
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(0, 220)
+        self.table.setColumnWidth(2, 240)
+        self.table.setColumnWidth(3, 130)
+
+        self.table.cellDoubleClicked.connect(self._on_double_click)
+        main.addWidget(self.table, 1)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        self.count_label = QLabel()
+        footer.addWidget(self.count_label, 1)
+
+        self.refresh_button = QPushButton("Обновить список")
+        self.refresh_button.clicked.connect(self.reload)
+        footer.addWidget(self.refresh_button)
+
+        self.add_button = QPushButton("Добавить")
+        self.add_button.setObjectName("primary")
+        self.add_button.clicked.connect(self._add_selected)
+        footer.addWidget(self.add_button)
+
+        self.cancel_button = QPushButton("Отмена")
+        self.cancel_button.clicked.connect(self.reject)
+        footer.addWidget(self.cancel_button)
+
+        main.addLayout(footer)
+
+        self.reload_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
+        self.reload_shortcut.activated.connect(self.reload)
+
+        self.reload()
+
+    def reload(self) -> bool:
+        """Перечитать список процессов и окон, не закрывая диалог."""
+
+        try:
+            running = self.load()
+        except Exception as error:
+            LOG.exception("Ошибка чтения запущенных приложений и окон")
+            QMessageBox.critical(self, "Из запущенных и окон", str(error))
+            return False
+
+        self.table.setRowCount(0)
+        self.items.clear()
+        self.listed_rows.clear()
+        self.table.setRowCount(len(running))
+
+        for row, application in enumerate(running):
+            self.items[row] = application
+            listed = self.is_listed(application.exe, application.args)
+            if listed:
+                self.listed_rows.add(row)
+            values = (
+                application.name,
+                application.exe,
+                application.window_title,
+                "уже в списке" if listed else "",
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if listed:
+                    item.setForeground(QColor("#6c757d"))
+                self.table.setItem(row, column, item)
+
+        self.count_label.setText(
+            f"Запущено и открыто: {len(running)} | "
+            f"Уже в списке: {len(self.listed_rows)}"
+        )
+        return True
+
+    def _selected_rows(self) -> list[int]:
+        selection = self.table.selectionModel()
+        if selection is None:
+            return []
+        return sorted(
+            {index.row() for index in selection.selectedRows()}
+        )
+
+    def _add_selected(self) -> None:
+        rows = self._selected_rows()
+        if not rows:
+            QMessageBox.information(
+                self, "Из запущенных и окон", "Выберите приложение."
+            )
+            return
+
+        chosen = [
+            self.items[row] for row in rows if row not in self.listed_rows
+        ]
+        if not chosen:
+            QMessageBox.information(
+                self,
+                "Из запущенных и окон",
+                "Все выбранные приложения уже есть в списке.",
+            )
+            return
+
+        if self._submit(chosen):
+            self.accept()
+
+    def _on_double_click(self, row: int, _column: int) -> None:
+        application = self.items.get(row)
+        if application is None:
+            return
+        if row in self.listed_rows:
+            QMessageBox.information(
+                self,
+                "Из запущенных и окон",
+                "Это приложение уже есть в списке.",
+            )
+            return
+        if self._submit([application]):
+            self.accept()
+
+    def _submit(self, applications: list[RunningApplication]) -> bool:
+        errors = self.on_add(applications)
+        if errors:
+            QMessageBox.warning(
+                self, "Из запущенных и окон", "\n".join(errors)
+            )
+            return False
+        return True
 
 
 class AppTableModel(QAbstractTableModel):
@@ -255,12 +447,10 @@ class App(QMainWindow):
         self.add_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.add_menu = QMenu(self.add_button)
         self.add_manual_action = self.add_menu.addAction("Вручную…")
+        self.add_manual_action.triggered.connect(self._on_add_app)
         self.add_running_action = self.add_menu.addAction("Из запущенных…")
-        self.add_manual_action.setEnabled(False)
-        self.add_running_action.setEnabled(False)
+        self.add_running_action.triggered.connect(self._on_add_running)
         self.add_button.setMenu(self.add_menu)
-        self.add_button.setEnabled(False)
-        self.add_button.setToolTip("Диалоги добавления появятся на шаге 8")
         top.addWidget(self.add_button)
 
         self.settings_button = QToolButton()
@@ -525,6 +715,72 @@ class App(QMainWindow):
 
     # --------------------------------------------------------------- действия
 
+    def _on_add_app(self) -> None:
+        if self.controller.busy:
+            return
+
+        target, _selected_filter = QFileDialog.getOpenFileName(
+            self,
+            "Добавить приложение",
+            "",
+            "Программы (*.exe)",
+        )
+        if not target:
+            return
+
+        existing = self.controller.find_by_target(target)
+        if existing is not None:
+            QMessageBox.information(
+                self,
+                "Добавить приложение",
+                f"«{existing.name}» уже есть в списке.",
+            )
+            return
+
+        title = display_name(target)
+        try:
+            self.controller.add_manual_app(title, target)
+        except ManualAppError as error:
+            QMessageBox.critical(self, "Добавить приложение", str(error))
+            return
+
+        self._log("Добавлено: " + title)
+
+    def _on_add_running(self) -> None:
+        if self.controller.busy:
+            return
+
+        try:
+            running = self.controller.running_applications()
+        except Exception as error:
+            LOG.exception("Ошибка чтения запущенных приложений и окон")
+            QMessageBox.critical(self, "Из запущенных и окон", str(error))
+            return
+
+        if not running:
+            QMessageBox.information(
+                self,
+                "Из запущенных и окон",
+                "Подходящих запущенных приложений и окон не найдено.",
+            )
+            return
+
+        def add(applications: list[RunningApplication]) -> list[str]:
+            added, errors = self.controller.add_running_apps(applications)
+            if added:
+                self._log(
+                    "Добавлено из запущенных и окон: " + ", ".join(added)
+                )
+            return errors
+
+        dialog = RunningAppsDialog(
+            self,
+            self.controller.running_applications,
+            self.controller.is_listed,
+            add,
+        )
+        dialog.exec()
+
     def _on_refresh(self) -> None:
         if self.controller.load_apps(force=True):
             self.status_label.setText("Обновление списка приложений...")
@@ -588,8 +844,8 @@ class App(QMainWindow):
                 self,
                 "Ожидают подтверждения",
                 "Эти приложения не закрыты: они показывают диалог сохранения "
-                "или закрытие приложений в трее отключено в настройках.\n\n"
-                + "\n".join(result.awaiting_user),
+                "или закрытие приложений в трее отключено в настройках "
+                "(close_tray_apps).\n\n" + "\n".join(result.awaiting_user),
             )
         if not any(
             (
@@ -639,6 +895,7 @@ class App(QMainWindow):
             self.refresh_button,
             self.select_all_button,
             self.clear_all_button,
+            self.add_button,
         ):
             button.setEnabled(not busy)
 

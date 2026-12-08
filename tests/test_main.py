@@ -12,8 +12,8 @@ from main import parse_ui_argument  # noqa: E402
 
 
 class UiArgumentTest(unittest.TestCase):
-    def test_default_is_tk(self) -> None:
-        self.assertEqual(parse_ui_argument([]), "tk")
+    def test_default_is_qt(self) -> None:
+        self.assertEqual(parse_ui_argument([]), "qt")
 
     def test_qt_flag(self) -> None:
         self.assertEqual(parse_ui_argument(["--ui", "qt"]), "qt")
@@ -33,7 +33,7 @@ class UiArgumentTest(unittest.TestCase):
             parse_ui_argument(["--ui"])
 
     def test_unrelated_arguments_are_ignored(self) -> None:
-        self.assertEqual(parse_ui_argument(["--verbose", "main.py"]), "tk")
+        self.assertEqual(parse_ui_argument(["--verbose", "main.py"]), "qt")
 
 
 if __name__ == "__main__":
