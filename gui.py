@@ -10,12 +10,13 @@ from __future__ import annotations
 import logging
 import queue
 from datetime import datetime
+from pathlib import Path
 
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from app_control import AppInfo, OperationResult
-from controller import AppController, ControllerEvent
+from controller import AppController, ControllerEvent, ManualAppError
 
 LOG = logging.getLogger(__name__)
 
@@ -94,6 +95,11 @@ class App:
             actions, text="Снять все", command=self._clear_all_visible
         )
         self.clear_all_button.pack(side="left", padx=(8, 0))
+
+        self.add_button = ttk.Button(
+            actions, text="Добавить…", command=self._on_add_app
+        )
+        self.add_button.pack(side="left", padx=(24, 0))
 
         tree_frame = ttk.Frame(main)
         tree_frame.pack(fill="both", expand=True)
@@ -243,6 +249,37 @@ class App:
             self._populate_tree()
 
     # --------------------------------------------------------------- действия
+
+    def _on_add_app(self) -> None:
+        if self.controller.busy:
+            return
+
+        target = filedialog.askopenfilename(
+            parent=self.root,
+            title="Добавить приложение",
+            filetypes=[("Программы", "*.exe")],
+        )
+        if not target:
+            return
+
+        default_name = Path(target).stem
+        name = simpledialog.askstring(
+            "Добавить приложение",
+            "Название в списке:",
+            initialvalue=default_name,
+            parent=self.root,
+        )
+        if name is None:
+            return
+
+        title = name.strip() or default_name
+        try:
+            added = self.controller.add_manual_app(title, target)
+        except ManualAppError as error:
+            messagebox.showerror("Добавить приложение", str(error), parent=self.root)
+            return
+
+        self._log(("Добавлено: " if added else "Обновлено: ") + title)
 
     def _on_refresh(self) -> None:
         if self.controller.load_apps(force=True):
@@ -396,6 +433,7 @@ class App:
             self.refresh_button,
             self.select_all_button,
             self.clear_all_button,
+            self.add_button,
         ):
             button.configure(state=state)
 

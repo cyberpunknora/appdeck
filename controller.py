@@ -13,6 +13,7 @@ Tkinter можно трогать только из главного поток�
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import threading
 from dataclasses import dataclass
@@ -22,13 +23,15 @@ from typing import Any, Callable, Iterable
 import storage
 from app_control import (
     DEFAULT_GRACEFUL_TIMEOUT,
+    NEVER_CLOSE_PROCESSES,
+    PROTECTED_PROCESSES,
     AppInfo,
     OperationResult,
     ProcessSnapshot,
     apply_actions,
     running_process_snapshot,
 )
-from discovery import load_or_discover
+from discovery import load_or_discover, make_id, normalize_target
 
 LOG = logging.getLogger(__name__)
 
@@ -36,6 +39,10 @@ DiscoverFunc = Callable[[bool], list[AppInfo]]
 ApplyFunc = Callable[..., OperationResult]
 SnapshotFunc = Callable[[], ProcessSnapshot]
 SpawnFunc = Callable[[Callable[[], None]], None]
+
+
+class ManualAppError(ValueError):
+    """Ручную запись нельзя добавить или сохранить; текст — для пользователя."""
 
 
 @dataclass(frozen=True)
@@ -60,12 +67,14 @@ class AppController:
         self,
         *,
         settings_path: Path = storage.SETTINGS_PATH,
+        apps_path: Path = storage.APPS_CONFIG_PATH,
         discover: DiscoverFunc = load_or_discover,
         apply: ApplyFunc = apply_actions,
         snapshot: SnapshotFunc = running_process_snapshot,
         spawn: SpawnFunc = _spawn_thread,
     ) -> None:
         self.settings_path = Path(settings_path)
+        self.apps_path = Path(apps_path)
         self.events: queue.Queue[ControllerEvent] = queue.Queue()
 
         self.settings = storage.load_settings(self.settings_path)
@@ -177,6 +186,91 @@ class AppController:
         if not normalized:
             return apps
         return [app for app in apps if normalized in app.name.casefold()]
+
+    # -------------------------------------------------------- ручные приложения
+
+    def add_manual_app(
+        self,
+        name: str,
+        target: str,
+        args: Iterable[str] = (),
+        working_directory: str = "",
+    ) -> bool:
+        """Добавить приложение вручную.
+
+        True — новая запись, False — обновили существующую с тем же
+        (target, args). Ошибки ввода и записи приходят как ManualAppError
+        с текстом, который можно показать пользователю.
+        """
+
+        title = str(name).strip()
+        if not title:
+            raise ManualAppError("Укажите название приложения.")
+
+        path = Path(os.path.abspath(os.path.expandvars(str(target).strip())))
+        if path.suffix.casefold() != ".exe":
+            raise ManualAppError(f"{path} — не исполняемый файл .exe.")
+        if not path.is_file():
+            raise ManualAppError(f"Файл не найден: {path}")
+        if path.name.casefold() in PROTECTED_PROCESSES:
+            raise ManualAppError(
+                f"{path.name} — защищённый процесс, добавлять его нельзя."
+            )
+
+        arguments = tuple(str(argument) for argument in args)
+        directory = str(working_directory).strip() or str(path.parent)
+        entry = {
+            "name": title,
+            "target": str(path),
+            "args": list(arguments),
+            "processes": [path.name],
+            "working_directory": directory,
+        }
+
+        with self._lock:
+            if self.busy:
+                raise ManualAppError("Дождитесь завершения текущей операции.")
+
+        try:
+            added = storage.add_manual_app(self.apps_path, entry)
+            never_close = self._never_close_names()
+        except storage.StorageError as error:
+            raise ManualAppError(str(error)) from error
+
+        app = AppInfo(
+            id=make_id(path, arguments),
+            name=title,
+            target=str(path),
+            args=arguments,
+            processes=(path.name,),
+            working_directory=directory,
+            source="manual",
+            protected=path.name.casefold() in never_close,
+        )
+
+        key = (normalize_target(app.target), app.args)
+        with self._lock:
+            self.apps = [
+                current
+                for current in self.apps
+                if (normalize_target(current.target), current.args) != key
+            ]
+            self.apps.append(app)
+            self.apps.sort(key=lambda item: item.name.casefold())
+
+        self._emit("apps", list(self.apps))
+        return added
+
+    def _never_close_names(self) -> set[str]:
+        """Процессы из apps.json, которые показываем, но не закрываем."""
+
+        config = storage.load_apps_config(self.apps_path)
+        names = {
+            str(value).strip().casefold()
+            for value in config.get("never_close_processes", [])
+            if str(value).strip()
+        }
+        return NEVER_CLOSE_PROCESSES | names
 
     # ------------------------------------------------------------- прогон ПУСК
 

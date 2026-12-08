@@ -12,8 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import controller as controller_module
 from app_control import AppInfo, OperationResult, ProcessSnapshot, apply_actions
-from controller import AppController, ControllerEvent
-from storage import load_settings, save_settings
+from controller import AppController, ControllerEvent, ManualAppError
+from storage import load_apps_config, load_settings, save_apps_config, save_settings
 
 NOTEPAD = AppInfo(
     id="notepad",
@@ -50,7 +50,9 @@ class ControllerTestBase(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.settings_path = Path(temp.name) / "settings.json"
+        self.temp_dir = Path(temp.name)
+        self.settings_path = self.temp_dir / "settings.json"
+        self.apps_path = self.temp_dir / "apps.json"
 
     def make_controller(
         self,
@@ -68,6 +70,7 @@ class ControllerTestBase(unittest.TestCase):
 
         return AppController(
             settings_path=self.settings_path,
+            apps_path=self.apps_path,
             discover=discover or default_discover,
             apply=apply or apply_actions,
             snapshot=snapshot or (lambda: ProcessSnapshot()),
@@ -201,6 +204,143 @@ class SelectionTest(ControllerTestBase):
         self.assertEqual([app.id for app in controller.visible_apps("блок")], [NOTEPAD.id])
         self.assertEqual([app.id for app in controller.visible_apps("  ")], [NOTEPAD.id, CALC.id])
         self.assertEqual(controller.visible_apps("нет такого"), [])
+
+
+class ManualAppTest(ControllerTestBase):
+    def make_exe(self, name: str = "tool.exe", folder: str = "Tools") -> Path:
+        directory = self.temp_dir / folder
+        directory.mkdir(parents=True, exist_ok=True)
+        exe = directory / name
+        exe.write_bytes(b"MZ")
+        return exe
+
+    def test_add_writes_config_and_shows_app(self) -> None:
+        exe = self.make_exe()
+        controller = self.make_controller()
+
+        self.assertTrue(controller.add_manual_app("Мой инструмент", str(exe)))
+
+        config = load_apps_config(self.apps_path)
+        self.assertEqual(len(config["manual_apps"]), 1)
+        entry = config["manual_apps"][0]
+        self.assertEqual(entry["name"], "Мой инструмент")
+        self.assertEqual(entry["target"], str(exe))
+        self.assertEqual(entry["args"], [])
+        self.assertEqual(entry["processes"], ["tool.exe"])
+        self.assertEqual(entry["working_directory"], str(exe.parent))
+
+        self.assertEqual([app.name for app in controller.apps], ["Мой инструмент"])
+        app = controller.apps[0]
+        self.assertEqual(app.source, "manual")
+        self.assertEqual(app.processes, ("tool.exe",))
+        self.assertFalse(app.protected)
+
+        events = drain(controller)
+        self.assertIn("apps", [event.kind for event in events])
+
+    def test_second_add_updates_instead_of_duplicating(self) -> None:
+        exe = self.make_exe()
+        controller = self.make_controller()
+        controller.add_manual_app("Старое имя", str(exe))
+
+        self.assertFalse(controller.add_manual_app("Новое имя", str(exe)))
+
+        config = load_apps_config(self.apps_path)
+        self.assertEqual(len(config["manual_apps"]), 1)
+        self.assertEqual(config["manual_apps"][0]["name"], "Новое имя")
+        self.assertEqual([app.name for app in controller.apps], ["Новое имя"])
+
+    def test_same_exe_with_other_args_is_another_app(self) -> None:
+        exe = self.make_exe("RiotClientServices.exe")
+        controller = self.make_controller()
+
+        self.assertTrue(controller.add_manual_app("Riot", str(exe)))
+        self.assertTrue(
+            controller.add_manual_app("League", str(exe), args=("--launch",))
+        )
+
+        self.assertEqual(len(controller.apps), 2)
+        self.assertEqual(len(load_apps_config(self.apps_path)["manual_apps"]), 2)
+
+    def test_working_directory_can_be_overridden(self) -> None:
+        exe = self.make_exe()
+        controller = self.make_controller()
+
+        controller.add_manual_app(
+            "Инструмент", str(exe), working_directory=str(self.temp_dir)
+        )
+
+        self.assertEqual(controller.apps[0].working_directory, str(self.temp_dir))
+        self.assertEqual(
+            load_apps_config(self.apps_path)["manual_apps"][0]["working_directory"],
+            str(self.temp_dir),
+        )
+
+    def test_missing_file_is_rejected(self) -> None:
+        controller = self.make_controller()
+        missing = self.temp_dir / "gone.exe"
+
+        with self.assertRaises(ManualAppError):
+            controller.add_manual_app("Нет файла", str(missing))
+
+        self.assertEqual(controller.apps, [])
+        self.assertEqual(load_apps_config(self.apps_path)["manual_apps"], [])
+
+    def test_non_exe_is_rejected(self) -> None:
+        document = self.temp_dir / "notes.txt"
+        document.write_text("x", encoding="utf-8")
+        controller = self.make_controller()
+
+        with self.assertRaises(ManualAppError):
+            controller.add_manual_app("Заметки", str(document))
+
+        self.assertEqual(controller.apps, [])
+
+    def test_protected_process_is_rejected(self) -> None:
+        exe = self.make_exe("python.exe")
+        controller = self.make_controller()
+
+        with self.assertRaises(ManualAppError):
+            controller.add_manual_app("Python", str(exe))
+
+        self.assertEqual(load_apps_config(self.apps_path)["manual_apps"], [])
+
+    def test_empty_name_is_rejected(self) -> None:
+        exe = self.make_exe()
+        controller = self.make_controller()
+
+        with self.assertRaises(ManualAppError):
+            controller.add_manual_app("   ", str(exe))
+
+        self.assertEqual(controller.apps, [])
+
+    def test_never_close_app_is_added_as_protected(self) -> None:
+        exe = self.make_exe("opencode.exe")
+        controller = self.make_controller()
+
+        self.assertTrue(controller.add_manual_app("OpenCode", str(exe)))
+
+        self.assertTrue(controller.apps[0].protected)
+
+    def test_configured_never_close_app_is_protected(self) -> None:
+        save_apps_config(self.apps_path, {"never_close_processes": ["tool.exe"]})
+        exe = self.make_exe()
+        controller = self.make_controller()
+
+        controller.add_manual_app("Инструмент", str(exe))
+
+        self.assertTrue(controller.apps[0].protected)
+
+    def test_add_is_refused_while_busy(self) -> None:
+        exe = self.make_exe()
+        workers: list = []
+        controller = self.make_controller(spawn=workers.append)
+        controller.load_apps()
+
+        with self.assertRaises(ManualAppError):
+            controller.add_manual_app("Инструмент", str(exe))
+
+        self.assertEqual(load_apps_config(self.apps_path)["manual_apps"], [])
 
 
 class PlanTest(ControllerTestBase):
