@@ -63,6 +63,7 @@ class ControllerTestBase(unittest.TestCase):
         snapshot=None,
         spawn=run_inline,
         list_running=None,
+        list_windows=None,
     ) -> AppController:
         found = list(apps or [])
 
@@ -77,6 +78,7 @@ class ControllerTestBase(unittest.TestCase):
             snapshot=snapshot or (lambda: ProcessSnapshot()),
             spawn=spawn,
             list_running=list_running or (lambda: []),
+            list_windows=list_windows or (lambda: []),
         )
 
 
@@ -240,17 +242,29 @@ class ManualAppTest(ControllerTestBase):
         events = drain(controller)
         self.assertIn("apps", [event.kind for event in events])
 
-    def test_second_add_updates_instead_of_duplicating(self) -> None:
+    def test_second_add_is_refused_as_duplicate(self) -> None:
         exe = self.make_exe()
         controller = self.make_controller()
         controller.add_manual_app("Старое имя", str(exe))
 
-        self.assertFalse(controller.add_manual_app("Новое имя", str(exe)))
+        with self.assertRaises(ManualAppError):
+            controller.add_manual_app("Новое имя", str(exe))
 
         config = load_apps_config(self.apps_path)
         self.assertEqual(len(config["manual_apps"]), 1)
-        self.assertEqual(config["manual_apps"][0]["name"], "Новое имя")
-        self.assertEqual([app.name for app in controller.apps], ["Новое имя"])
+        self.assertEqual(config["manual_apps"][0]["name"], "Старое имя")
+        self.assertEqual([app.name for app in controller.apps], ["Старое имя"])
+
+    def test_find_by_target_ignores_args(self) -> None:
+        exe = self.make_exe()
+        controller = self.make_controller()
+        controller.add_manual_app("Riot", str(exe), args=("--launch",))
+
+        found = controller.find_by_target(str(exe))
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(found.name, "Riot")
+        self.assertIsNone(controller.find_by_target(str(self.make_exe("other.exe"))))
 
     def test_same_exe_with_other_args_is_another_app(self) -> None:
         exe = self.make_exe("RiotClientServices.exe")
@@ -324,6 +338,14 @@ class ManualAppTest(ControllerTestBase):
 
         self.assertTrue(controller.apps[0].protected)
 
+    def test_system_executable_is_added_as_protected(self) -> None:
+        exe = self.make_exe("cmd.exe")
+        controller = self.make_controller()
+
+        self.assertTrue(controller.add_manual_app("Командная строка", str(exe)))
+
+        self.assertTrue(controller.apps[0].protected)
+
     def test_configured_never_close_app_is_protected(self) -> None:
         save_apps_config(self.apps_path, {"never_close_processes": ["tool.exe"]})
         exe = self.make_exe()
@@ -370,6 +392,99 @@ class RunningAppsTest(ControllerTestBase):
         self.assertTrue(controller.is_listed(r"c:\windows\system32\NOTEPAD.exe"))
         self.assertFalse(controller.is_listed(r"C:\Tools\notepad.exe"))
 
+    def test_is_listed_matches_nested_app_version_folder(self) -> None:
+        folder = self.temp_dir / "Discord"
+        folder.mkdir()
+        launcher = folder / "Discord.exe"
+        launcher.write_bytes(b"MZ")
+        versioned = folder / "app-1.0.9271" / "Discord.exe"
+        versioned.parent.mkdir()
+        versioned.write_bytes(b"MZ")
+
+        controller = self.make_controller(
+            apps=[
+                AppInfo(
+                    id="discord",
+                    name="Discord",
+                    target=str(launcher),
+                    processes=("Discord.exe",),
+                )
+            ]
+        )
+        controller.load_apps()
+
+        self.assertTrue(controller.is_listed(str(versioned)))
+        self.assertIsNotNone(controller.find_by_target(str(versioned)))
+
+        with self.assertRaises(ManualAppError):
+            controller.add_manual_app("Discord", str(versioned))
+
+        self.assertEqual(load_apps_config(self.apps_path)["manual_apps"], [])
+
+    def test_same_exe_with_other_args_is_not_listed(self) -> None:
+        exe = self.make_exe("RiotClientServices.exe")
+        controller = self.make_controller()
+        controller.add_manual_app("Riot", str(exe), args=("--launch",))
+
+        self.assertTrue(controller.is_listed(str(exe), ("--launch",)))
+        self.assertTrue(controller.is_listed(str(exe)))
+
+        added, errors = controller.add_running_apps(
+            [
+                RunningApplication(
+                    "League",
+                    str(exe),
+                    100,
+                    "RiotClientServices.exe",
+                    args=("--game",),
+                )
+            ]
+        )
+
+        self.assertEqual(added, ["League"])
+        self.assertEqual(errors, [])
+        self.assertEqual(len(controller.apps), 2)
+
+    def test_window_without_args_matches_shortcut_with_args(self) -> None:
+        exe = self.make_exe("chrome.exe")
+        controller = self.make_controller(
+            apps=[
+                AppInfo(
+                    id="chrome",
+                    name="Google Chrome",
+                    target=str(exe),
+                    args=("--source-shortcut-location=taskbar",),
+                    processes=("chrome.exe",),
+                )
+            ]
+        )
+        controller.load_apps()
+
+        self.assertTrue(controller.is_listed(str(exe)))
+        self.assertTrue(controller.is_listed(str(exe), ()))
+
+    def test_helper_of_listed_app_is_not_offered(self) -> None:
+        folder = self.temp_dir / "Riot Client"
+        folder.mkdir()
+        services = folder / "RiotClientServices.exe"
+        services.write_bytes(b"MZ")
+        helper = folder / "RiotClientCrashHandler.exe"
+        helper.write_bytes(b"MZ")
+
+        controller = self.make_controller(
+            apps=[
+                AppInfo(
+                    id="riot",
+                    name="Riot Client",
+                    target=str(services),
+                    processes=("RiotClientServices.exe",),
+                )
+            ]
+        )
+        controller.load_apps()
+
+        self.assertTrue(controller.is_listed(str(helper)))
+
     def test_add_running_apps_writes_config(self) -> None:
         exe = self.make_exe()
         controller = self.make_controller()
@@ -402,6 +517,115 @@ class RunningAppsTest(ControllerTestBase):
         self.assertEqual(len(errors), 1)
         self.assertIn("Нет файла", errors[0])
         self.assertEqual([app.name for app in controller.apps], ["Есть файл"])
+
+    def test_add_running_apps_keeps_command_line_args(self) -> None:
+        exe = self.make_exe("winws2.exe")
+        controller = self.make_controller()
+
+        added, errors = controller.add_running_apps(
+            [
+                RunningApplication(
+                    "zapret: general (ALT11)",
+                    str(exe),
+                    100,
+                    "winws2.exe",
+                    args=("--wf-tcp-out=80,443", "--new"),
+                    window_title="zapret: general (ALT11)",
+                )
+            ]
+        )
+
+        self.assertEqual(added, ["zapret: general (ALT11)"])
+        self.assertEqual(errors, [])
+        self.assertEqual(controller.apps[0].args, ("--wf-tcp-out=80,443", "--new"))
+        self.assertTrue(
+            controller.is_listed(
+                str(exe), ("--wf-tcp-out=80,443", "--new")
+            )
+        )
+        self.assertTrue(controller.is_listed(str(exe)))
+
+        added, errors = controller.add_running_apps(
+            [
+                RunningApplication(
+                    "zapret: general",
+                    str(exe),
+                    101,
+                    "winws2.exe",
+                    args=("--wf-tcp-out=80",),
+                )
+            ]
+        )
+
+        self.assertEqual(added, ["zapret: general"])
+        self.assertEqual(errors, [])
+        self.assertEqual(len(controller.apps), 2)
+
+    def test_importing_same_preset_twice_is_refused(self) -> None:
+        exe = self.make_exe("winws2.exe")
+        controller = self.make_controller()
+        entry = RunningApplication(
+            "zapret: general (ALT11)",
+            str(exe),
+            100,
+            "winws2.exe",
+            args=("--wf-tcp-out=80,443",),
+        )
+
+        controller.add_running_apps([entry])
+        added, errors = controller.add_running_apps([entry])
+
+        self.assertEqual(added, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("уже есть в списке", errors[0])
+        self.assertEqual(len(controller.apps), 1)
+
+    def test_running_applications_merges_processes_and_windows(self) -> None:
+        exe = self.make_exe()
+        process_entry = RunningApplication(
+            "Инструмент", str(exe), 100, "tool.exe"
+        )
+        other = self.make_exe("other.exe")
+        window_entry = RunningApplication(
+            "other window",
+            str(other),
+            101,
+            "other.exe",
+            args=("--preset",),
+            window_title="other window",
+        )
+        controller = self.make_controller(
+            list_running=lambda: [process_entry],
+            list_windows=lambda: [window_entry],
+        )
+
+        result = controller.running_applications()
+
+        self.assertEqual([app.name for app in result], ["other window", "Инструмент"])
+        self.assertEqual(result[0].args, ("--preset",))
+        self.assertEqual(result[0].window_title, "other window")
+
+    def test_running_applications_adds_window_title_to_process_entry(self) -> None:
+        exe = self.make_exe()
+        controller = self.make_controller(
+            list_running=lambda: [
+                RunningApplication("Инструмент", str(exe), 100, "tool.exe")
+            ],
+            list_windows=lambda: [
+                RunningApplication(
+                    "Инструмент",
+                    str(exe),
+                    100,
+                    "tool.exe",
+                    window_title="Инструмент — окно",
+                )
+            ],
+        )
+
+        result = controller.running_applications()
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].window_title, "Инструмент — окно")
 
 
 class PlanTest(ControllerTestBase):

@@ -10,13 +10,12 @@ from __future__ import annotations
 import logging
 import queue
 from datetime import datetime
-from pathlib import Path
 from typing import Callable
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
-from app_control import AppInfo, OperationResult, RunningApplication
+from app_control import AppInfo, OperationResult, RunningApplication, display_name
 from controller import AppController, ControllerEvent, ManualAppError
 
 LOG = logging.getLogger(__name__)
@@ -31,27 +30,31 @@ def app_status_text(app: AppInfo, is_running: bool) -> str:
 
 
 class RunningAppsDialog:
-    """Модальное окно выбора приложений из запущенных процессов.
+    """Модальное окно выбора приложений из запущенных процессов и окон.
 
     Ничего не решает: показывает список, отдаёт выбранные записи callback
-    и закрывается. Добавлением в apps.json занимается контроллер.
+    и закрывается. Список перечитывается кнопкой «Обновить список»: новые
+    окна появляются, не закрывая диалог. Добавлением в apps.json занимается
+    контроллер.
     """
 
     def __init__(
         self,
         parent: tk.Misc,
-        running: list[RunningApplication],
-        is_listed: Callable[[str], bool],
+        load: Callable[[], list[RunningApplication]],
+        is_listed: Callable[[str, tuple[str, ...]], bool],
         on_add: Callable[[list[RunningApplication]], list[str]],
     ) -> None:
+        self.load = load
+        self.is_listed = is_listed
         self.on_add = on_add
         self.items: dict[str, RunningApplication] = {}
         self.listed_ids: set[str] = set()
 
         self.window = tk.Toplevel(parent)
-        self.window.title("Добавить из запущенных")
-        self.window.geometry("820x440")
-        self.window.minsize(640, 320)
+        self.window.title("Добавить из запущенных и окон")
+        self.window.geometry("1000x480")
+        self.window.minsize(760, 340)
         self.window.transient(parent)
         self.window.protocol("WM_DELETE_WINDOW", self.window.destroy)
 
@@ -60,7 +63,8 @@ class RunningAppsDialog:
 
         ttk.Label(
             main,
-            text="Выберите одно или несколько приложений (Ctrl или Shift). "
+            text="Процессы и приложения с открытыми окнами. "
+            "Выберите одно или несколько (Ctrl или Shift). "
             "Записи, которые уже есть в списке, отмечены.",
         ).pack(anchor="w", pady=(0, 8))
 
@@ -69,15 +73,17 @@ class RunningAppsDialog:
 
         self.tree = ttk.Treeview(
             tree_frame,
-            columns=("name", "path", "status"),
+            columns=("name", "path", "window", "status"),
             show="headings",
             selectmode="extended",
         )
         self.tree.heading("name", text="Имя")
         self.tree.heading("path", text="Путь")
+        self.tree.heading("window", text="Окно")
         self.tree.heading("status", text="Статус")
-        self.tree.column("name", width=220, anchor="w")
-        self.tree.column("path", width=430, anchor="w")
+        self.tree.column("name", width=200, anchor="w")
+        self.tree.column("path", width=380, anchor="w")
+        self.tree.column("window", width=250, anchor="w")
         self.tree.column("status", width=140, anchor="center", stretch=False)
         self.tree.tag_configure("listed", foreground="#6c757d")
 
@@ -88,10 +94,57 @@ class RunningAppsDialog:
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
+        self.tree.bind("<Double-1>", self._on_double_click)
+        self.tree.bind("<Return>", self._on_return)
+        self.window.bind("<Escape>", lambda _event: self.window.destroy())
+        self.window.bind("<F5>", lambda _event: self.reload())
+        self.tree.focus_set()
+
+        footer = ttk.Frame(main)
+        footer.pack(fill="x", pady=(8, 0))
+
+        self.count_var = tk.StringVar()
+        ttk.Label(footer, textvariable=self.count_var).pack(side="left")
+
+        ttk.Button(footer, text="Отмена", command=self.window.destroy).pack(
+            side="right"
+        )
+        self.add_button = ttk.Button(
+            footer, text="Добавить", command=self._add_selected
+        )
+        self.add_button.pack(side="right", padx=(0, 8))
+        self.refresh_button = ttk.Button(
+            footer, text="Обновить список", command=self.reload
+        )
+        self.refresh_button.pack(side="right", padx=(0, 8))
+
+        self.reload()
+
+        try:
+            self.window.grab_set()
+        except tk.TclError:
+            pass
+
+    def reload(self) -> bool:
+        """Перечитать список процессов и окон, не закрывая диалог."""
+
+        try:
+            running = self.load()
+        except Exception as error:
+            LOG.exception("Ошибка чтения запущенных приложений и окон")
+            messagebox.showerror(
+                "Из запущенных и окон", str(error), parent=self.window
+            )
+            return False
+
+        self.tree.delete(*self.tree.get_children())
+        self.items.clear()
+        self.listed_ids.clear()
+
         for index, application in enumerate(running):
             iid = str(index)
             self.items[iid] = application
-            listed = is_listed(application.exe)
+            listed = self.is_listed(application.exe, application.args)
             if listed:
                 self.listed_ids.add(iid)
             self.tree.insert(
@@ -101,42 +154,23 @@ class RunningAppsDialog:
                 values=(
                     application.name,
                     application.exe,
+                    application.window_title,
                     "уже в списке" if listed else "",
                 ),
                 tags=("listed",) if listed else (),
             )
 
-        self.tree.bind("<Double-1>", self._on_double_click)
-        self.tree.bind("<Return>", self._on_return)
-        self.window.bind("<Escape>", lambda _event: self.window.destroy())
-        self.tree.focus_set()
-
-        footer = ttk.Frame(main)
-        footer.pack(fill="x", pady=(8, 0))
-
-        ttk.Label(
-            footer,
-            text=f"Запущено: {len(running)} | Уже в списке: {len(self.listed_ids)}",
-        ).pack(side="left")
-
-        ttk.Button(footer, text="Отмена", command=self.window.destroy).pack(
-            side="right"
+        self.count_var.set(
+            f"Запущено и открыто: {len(running)} | "
+            f"Уже в списке: {len(self.listed_ids)}"
         )
-        self.add_button = ttk.Button(
-            footer, text="Добавить", command=self._add_selected
-        )
-        self.add_button.pack(side="right", padx=(0, 8))
-
-        try:
-            self.window.grab_set()
-        except tk.TclError:
-            pass
+        return True
 
     def _add_selected(self) -> None:
         selection = self.tree.selection()
         if not selection:
             messagebox.showinfo(
-                "Из запущенных",
+                "Из запущенных и окон",
                 "Выберите приложение.",
                 parent=self.window,
             )
@@ -147,7 +181,7 @@ class RunningAppsDialog:
         ]
         if not chosen:
             messagebox.showinfo(
-                "Из запущенных",
+                "Из запущенных и окон",
                 "Все выбранные приложения уже есть в списке.",
                 parent=self.window,
             )
@@ -162,7 +196,7 @@ class RunningAppsDialog:
             return
         if iid in self.listed_ids:
             messagebox.showinfo(
-                "Из запущенных",
+                "Из запущенных и окон",
                 "Это приложение уже есть в списке.",
                 parent=self.window,
             )
@@ -178,7 +212,7 @@ class RunningAppsDialog:
         errors = self.on_add(applications)
         if errors:
             messagebox.showwarning(
-                "Из запущенных",
+                "Из запущенных и окон",
                 "\n".join(errors),
                 parent=self.window,
             )
@@ -253,15 +287,16 @@ class App:
         )
         self.clear_all_button.pack(side="left", padx=(8, 0))
 
-        self.add_button = ttk.Button(
-            actions, text="Добавить…", command=self._on_add_app
+        self.add_button = ttk.Menubutton(
+            actions, text="Добавить приложение"
         )
+        self.add_menu = tk.Menu(self.add_button, tearoff=False)
+        self.add_menu.add_command(label="Вручную…", command=self._on_add_app)
+        self.add_menu.add_command(
+            label="Из запущенных…", command=self._on_add_running
+        )
+        self.add_button.configure(menu=self.add_menu)
         self.add_button.pack(side="left", padx=(24, 0))
-
-        self.running_button = ttk.Button(
-            actions, text="Из запущенных…", command=self._on_add_running
-        )
-        self.running_button.pack(side="left", padx=(8, 0))
 
         tree_frame = ttk.Frame(main)
         tree_frame.pack(fill="both", expand=True)
@@ -424,24 +459,23 @@ class App:
         if not target:
             return
 
-        default_name = Path(target).stem
-        name = simpledialog.askstring(
-            "Добавить приложение",
-            "Название в списке:",
-            initialvalue=default_name,
-            parent=self.root,
-        )
-        if name is None:
+        existing = self.controller.find_by_target(target)
+        if existing is not None:
+            messagebox.showinfo(
+                "Добавить приложение",
+                f"«{existing.name}» уже есть в списке.",
+                parent=self.root,
+            )
             return
 
-        title = name.strip() or default_name
+        title = display_name(target)
         try:
-            added = self.controller.add_manual_app(title, target)
+            self.controller.add_manual_app(title, target)
         except ManualAppError as error:
             messagebox.showerror("Добавить приложение", str(error), parent=self.root)
             return
 
-        self._log(("Добавлено: " if added else "Обновлено: ") + title)
+        self._log("Добавлено: " + title)
 
     def _on_add_running(self) -> None:
         if self.controller.busy:
@@ -450,14 +484,14 @@ class App:
         try:
             running = self.controller.running_applications()
         except Exception as error:
-            LOG.exception("Ошибка чтения запущенных приложений")
-            messagebox.showerror("Из запущенных", str(error), parent=self.root)
+            LOG.exception("Ошибка чтения запущенных приложений и окон")
+            messagebox.showerror("Из запущенных и окон", str(error), parent=self.root)
             return
 
         if not running:
             messagebox.showinfo(
-                "Из запущенных",
-                "Подходящих запущенных приложений не найдено.",
+                "Из запущенных и окон",
+                "Подходящих запущенных приложений и окон не найдено.",
                 parent=self.root,
             )
             return
@@ -465,10 +499,15 @@ class App:
         def add(applications: list[RunningApplication]) -> list[str]:
             added, errors = self.controller.add_running_apps(applications)
             if added:
-                self._log("Добавлено из запущенных: " + ", ".join(added))
+                self._log("Добавлено из запущенных и окон: " + ", ".join(added))
             return errors
 
-        RunningAppsDialog(self.root, running, self.controller.is_listed, add)
+        RunningAppsDialog(
+            self.root,
+            self.controller.running_applications,
+            self.controller.is_listed,
+            add,
+        )
 
     def _on_refresh(self) -> None:
         if self.controller.load_apps(force=True):
@@ -623,7 +662,6 @@ class App:
             self.select_all_button,
             self.clear_all_button,
             self.add_button,
-            self.running_button,
         ):
             button.configure(state=state)
 

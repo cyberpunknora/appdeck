@@ -25,9 +25,13 @@ from app_control import (
     app_group_key,
     apply_actions,
     close_app,
+    has_listed_ancestor,
     is_running,
     launch_app,
     list_running_applications,
+    list_window_applications,
+    same_app_family,
+    same_installation,
 )
 from elevation import ElevationResult, FailedProcess, ProcessIdentity
 
@@ -344,6 +348,23 @@ class RunningApplicationsTest(unittest.TestCase):
 
         self.assertEqual([app.app_name for app in result], ["tool.exe"])
 
+    def test_system_console_from_windows_is_listed(self) -> None:
+        windows = os.environ.get("SystemRoot", r"C:\Windows")
+        cmd = str(Path(windows) / "System32" / "cmd.exe")
+        process = self.make_process(52, "cmd.exe", cmd)
+        process.cmdline.return_value = [cmd, "/k", "dir"]
+        processes = [process]
+
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", return_value="Windows Command Processor"
+        ), mock.patch("app_control._is_console_executable", return_value=True):
+            result = list_running_applications(processes)
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].app_name, "cmd.exe")
+        self.assertEqual(result[0].name, "Windows Command Processor")
+        self.assertEqual(result[0].args, ("/k", "dir"))
+
     def test_windows_apps_package_is_skipped(self) -> None:
         processes = [
             self.make_process(
@@ -421,6 +442,294 @@ class RunningApplicationsTest(unittest.TestCase):
             self.assertEqual(
                 _display_name(r"C:\Unique\fancy-tool.exe"), "Fancy Application"
             )
+
+
+class ListedAncestorTest(unittest.TestCase):
+    @staticmethod
+    def make_parent(exe: str | None) -> mock.Mock:
+        parent = mock.Mock()
+        parent.exe.return_value = exe
+        return parent
+
+    def test_child_of_listed_app_is_detected(self) -> None:
+        parents = [self.make_parent(r"D:\v2rayN-windows-64\v2rayN.exe")]
+        with mock.patch("app_control.psutil.Process") as process:
+            process.return_value.parents.return_value = parents
+            self.assertTrue(
+                has_listed_ancestor(
+                    100,
+                    {r"d:\v2rayn-windows-64\v2rayn.exe"},
+                    r"D:\v2rayN-windows-64\bin\sing_box\sing-box.exe",
+                )
+            )
+
+    def test_ancestor_with_same_exe_is_ignored(self) -> None:
+        parents = [self.make_parent(r"C:\Program Files\Google\Chrome\chrome.exe")]
+        with mock.patch("app_control.psutil.Process") as process:
+            process.return_value.parents.return_value = parents
+            self.assertFalse(
+                has_listed_ancestor(
+                    100,
+                    {r"c:\program files\google\chrome\chrome.exe"},
+                    r"C:\Program Files\Google\Chrome\chrome.exe",
+                )
+            )
+
+    def test_unrelated_parent_is_not_listed(self) -> None:
+        parents = [self.make_parent(r"C:\Windows\explorer.exe")]
+        with mock.patch("app_control.psutil.Process") as process:
+            process.return_value.parents.return_value = parents
+            self.assertFalse(
+                has_listed_ancestor(100, {r"c:\tools\app.exe"}, r"C:\Tools\tool.exe")
+            )
+
+    def test_missing_process_is_not_an_error(self) -> None:
+        with mock.patch("app_control.psutil.Process", side_effect=psutil.NoSuchProcess(1)):
+            self.assertFalse(has_listed_ancestor(1, {r"c:\tools\app.exe"}))
+
+
+class SameInstallationTest(unittest.TestCase):
+    def test_nested_app_directory_is_the_same_app(self) -> None:
+        self.assertTrue(
+            same_installation(
+                r"C:\Users\U\AppData\Local\Discord\Discord.exe",
+                r"C:\Users\U\AppData\Local\Discord\app-1.0.9271\Discord.exe",
+            )
+        )
+
+    def test_same_directory_is_the_same_app(self) -> None:
+        self.assertTrue(
+            same_installation(r"C:\Apps\Tool\tool.exe", r"c:\apps\TOOL\TOOL.exe")
+        )
+
+    def test_different_executable_name_is_another_app(self) -> None:
+        self.assertFalse(
+            same_installation(r"C:\Program Files\Git\git-bash.exe", r"C:\Program Files\Git\cmd\git.exe")
+        )
+
+    def test_neighbour_in_common_folder_is_another_app(self) -> None:
+        self.assertFalse(
+            same_installation(r"C:\Apps\A\tool.exe", r"C:\Apps\B\tool.exe")
+        )
+
+    def test_shell_targets_compare_exactly(self) -> None:
+        aumid = r"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"
+        self.assertTrue(same_installation(aumid, aumid))
+        self.assertFalse(same_installation(aumid, r"C:\Tools\tool.exe"))
+
+    def test_helper_process_is_the_same_app_family(self) -> None:
+        self.assertTrue(
+            same_app_family(
+                r"C:\Riot Games\Riot Client\RiotClientServices.exe",
+                r"C:\Riot Games\Riot Client\RiotClientCrashHandler.exe",
+            )
+        )
+
+    def test_process_from_other_folder_is_not_same_family(self) -> None:
+        self.assertFalse(
+            same_app_family(
+                r"C:\Riot Games\Riot Client\RiotClientServices.exe",
+                r"D:\Other\RiotClientHelper.exe",
+            )
+        )
+
+    def test_different_prefix_in_same_folder_is_not_same_family(self) -> None:
+        self.assertFalse(
+            same_app_family(
+                r"C:\Program Files\Git\git-bash.exe",
+                r"C:\Program Files\Git\git-cmd.exe",
+            )
+        )
+
+
+class WindowApplicationsTest(unittest.TestCase):
+    @staticmethod
+    def make_process(
+        pid: int,
+        name: str,
+        exe: str | None,
+        *,
+        cmdline: tuple[str, ...] = (),
+        parent: mock.Mock | None = None,
+        parents: tuple[mock.Mock, ...] = (),
+    ) -> mock.Mock:
+        process = mock.Mock()
+        process.pid = pid
+        process.name.return_value = name
+        process.exe.return_value = exe
+        process.cmdline.return_value = list(cmdline)
+        process.parent.return_value = parent
+        process.parents.return_value = list(parents)
+        return process
+
+    def patch_running(self):
+        return mock.patch("app_control._protected_pids", return_value=set())
+
+    def test_console_window_uses_parent_process_and_command_line(self) -> None:
+        app = self.make_process(
+            500,
+            "winws2.exe",
+            r"C:\Tools\zapret-demo\bin\winws2.exe",
+            cmdline=(
+                r"C:\Tools\zapret-demo\bin\winws2.exe",
+                "--wf-tcp-out=80,443",
+                "--new",
+            ),
+        )
+        host = self.make_process(
+            501,
+            "conhost.exe",
+            r"C:\Windows\System32\conhost.exe",
+            parent=app,
+        )
+        factory = lambda pid: {501: host}[pid]
+
+        with self.patch_running():
+            result = list_window_applications(
+                [(501, "zapret: general (ALT11)")],
+                process_factory=factory,
+            )
+
+        self.assertEqual(len(result), 1)
+        application = result[0]
+        self.assertEqual(application.name, "zapret: general (ALT11)")
+        self.assertEqual(application.app_name, "winws2.exe")
+        self.assertEqual(application.pid, 500)
+        self.assertEqual(
+            application.exe,
+            os.path.normpath(r"C:\Tools\zapret-demo\bin\winws2.exe"),
+        )
+        self.assertEqual(
+            application.args, ("--wf-tcp-out=80,443", "--new")
+        )
+        self.assertEqual(application.window_title, "zapret: general (ALT11)")
+
+    def test_console_window_owned_by_app_uses_command_line(self) -> None:
+        app = self.make_process(
+            502,
+            "cmd.exe",
+            r"C:\Windows\System32\cmd.exe",
+            cmdline=(r"C:\Windows\System32\cmd.exe", "/k", "title Demo"),
+        )
+        factory = lambda pid: {502: app}[pid]
+
+        with self.patch_running():
+            result = list_window_applications(
+                [(502, "Demo", "ConsoleWindowClass")],
+                process_factory=factory,
+            )
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].name, "Demo")
+        self.assertEqual(result[0].args, ("/k", "title Demo"))
+
+    def test_windows_folder_noise_is_skipped(self) -> None:
+        settings = self.make_process(
+            510,
+            "ApplicationFrameHost.exe",
+            r"C:\Windows\System32\ApplicationFrameHost.exe",
+        )
+        terminal = self.make_process(
+            511,
+            "WindowsTerminal.exe",
+            r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\WindowsTerminal.exe",
+        )
+        factory = lambda pid: {510: settings, 511: terminal}[pid]
+
+        with self.patch_running():
+            result = list_window_applications(
+                [(510, "Settings"), (511, "PowerShell")],
+                process_factory=factory,
+            )
+
+        self.assertEqual(result, [])
+
+    def test_system_console_is_listed(self) -> None:
+        cmd = self.make_process(
+            520,
+            "cmd.exe",
+            r"C:\Windows\System32\cmd.exe",
+            cmdline=("cmd.exe", "/k", "test.bat"),
+        )
+        host = self.make_process(
+            521,
+            "conhost.exe",
+            r"C:\Windows\System32\conhost.exe",
+            parent=cmd,
+        )
+        factory = lambda pid: {521: host}[pid]
+
+        with self.patch_running():
+            result = list_window_applications(
+                [(521, "Command Prompt")],
+                process_factory=factory,
+            )
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].app_name, "cmd.exe")
+        self.assertEqual(result[0].args, ("/k", "test.bat"))
+
+    def test_service_window_is_skipped(self) -> None:
+        service_parent = mock.Mock()
+        service_parent.name.return_value = "services.exe"
+        app = self.make_process(
+            530,
+            "tool.exe",
+            r"C:\Tools\tool.exe",
+            parents=(service_parent,),
+        )
+        factory = lambda pid: {530: app}[pid]
+
+        with self.patch_running():
+            result = list_window_applications(
+                [(530, "Service window")],
+                process_factory=factory,
+            )
+
+        self.assertEqual(result, [])
+
+    def test_window_of_protected_process_is_skipped(self) -> None:
+        app = self.make_process(
+            540, "python.exe", r"C:\Tools\python.exe"
+        )
+        factory = lambda pid: {540: app}[pid]
+
+        with self.patch_running():
+            result = list_window_applications(
+                [(540, "Python")], process_factory=factory
+            )
+
+        self.assertEqual(result, [])
+
+    def test_same_exe_and_args_is_one_row(self) -> None:
+        app = self.make_process(
+            550,
+            "winws2.exe",
+            r"D:\zapret\bin\winws2.exe",
+            cmdline=("winws2.exe", "--preset"),
+        )
+        host_one = self.make_process(
+            551,
+            "conhost.exe",
+            r"C:\Windows\System32\conhost.exe",
+            parent=app,
+        )
+        host_two = self.make_process(
+            552,
+            "conhost.exe",
+            r"C:\Windows\System32\conhost.exe",
+            parent=app,
+        )
+        factory = lambda pid: {551: host_one, 552: host_two}[pid]
+
+        with self.patch_running():
+            result = list_window_applications(
+                [(551, "zapret: preset"), (552, "zapret: preset")],
+                process_factory=factory,
+            )
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].args, ("--preset",))
 
 
 class LauncherGroupTest(unittest.TestCase):

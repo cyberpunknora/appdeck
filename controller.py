@@ -30,10 +30,19 @@ from app_control import (
     ProcessSnapshot,
     RunningApplication,
     apply_actions,
+    has_listed_ancestor,
     list_running_applications,
+    list_window_applications,
     running_process_snapshot,
+    same_app_family,
+    same_installation,
 )
-from discovery import load_or_discover, make_id, normalize_target
+from discovery import (
+    is_system_protected,
+    load_or_discover,
+    make_id,
+    normalize_target,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -42,6 +51,7 @@ ApplyFunc = Callable[..., OperationResult]
 SnapshotFunc = Callable[[], ProcessSnapshot]
 SpawnFunc = Callable[[Callable[[], None]], None]
 ListRunningFunc = Callable[[], list[RunningApplication]]
+ListWindowsFunc = Callable[[], list[RunningApplication]]
 
 
 class ManualAppError(ValueError):
@@ -76,6 +86,7 @@ class AppController:
         snapshot: SnapshotFunc = running_process_snapshot,
         spawn: SpawnFunc = _spawn_thread,
         list_running: ListRunningFunc = list_running_applications,
+        list_windows: ListWindowsFunc = list_window_applications,
     ) -> None:
         self.settings_path = Path(settings_path)
         self.apps_path = Path(apps_path)
@@ -91,6 +102,7 @@ class AppController:
         self._snapshot = snapshot
         self._spawn = spawn
         self._list_running = list_running
+        self._list_windows = list_windows
         self._lock = threading.RLock()
 
     # ---------------------------------------------------------------- загрузка
@@ -235,6 +247,9 @@ class AppController:
         with self._lock:
             if self.busy:
                 raise ManualAppError("Дождитесь завершения текущей операции.")
+            duplicate = self._find_entry(path, arguments)
+            if duplicate is not None:
+                raise ManualAppError(f"«{duplicate.name}» уже есть в списке.")
 
         try:
             added = storage.add_manual_app(self.apps_path, entry)
@@ -250,15 +265,18 @@ class AppController:
             processes=(path.name,),
             working_directory=directory,
             source="manual",
-            protected=path.name.casefold() in never_close,
+            protected=(
+                path.name.casefold() in never_close
+                or is_system_protected(title, path, (path.name,))
+            ),
         )
 
-        key = (normalize_target(app.target), app.args)
         with self._lock:
             self.apps = [
                 current
                 for current in self.apps
-                if (normalize_target(current.target), current.args) != key
+                if (normalize_target(current.target), current.args)
+                != (normalize_target(path), arguments)
             ]
             self.apps.append(app)
             self.apps.sort(key=lambda item: item.name.casefold())
@@ -267,16 +285,106 @@ class AppController:
         return added
 
     def running_applications(self) -> list[RunningApplication]:
-        """Запущенные приложения для диалога «Из запущенных…»."""
+        """Запущенные приложения и приложения с открытыми окнами.
 
-        return list(self._list_running())
+        Один exe с одной командной строкой — одна строка. Запись из окна
+        добавляет заголовок и аргументы, поэтому разные пресеты одного
+        консольного exe остаются отдельными вариантами.
+        """
 
-    def is_listed(self, target: str) -> bool:
-        """Есть ли в списке приложение с таким же путём запуска."""
+        applications = list(self._list_running())
+        try:
+            applications.extend(self._list_windows())
+        except Exception:  # ошибка перечисления окон не должна ломать импорт
+            LOG.exception("Ошибка чтения открытых окон")
 
-        key = normalize_target(target)
+        merged: dict[tuple[str, tuple[str, ...]], RunningApplication] = {}
+        for application in applications:
+            key = (
+                os.path.normcase(os.path.abspath(application.exe)),
+                tuple(application.args),
+            )
+            current = merged.get(key)
+            if current is None:
+                merged[key] = application
+            elif not current.window_title and application.window_title:
+                merged[key] = application
+
         with self._lock:
-            return any(normalize_target(app.target) == key for app in self.apps)
+            listed_exes = {
+                os.path.normcase(os.path.normpath(app.target))
+                for app in self.apps
+                if not str(app.target).casefold().startswith("shell:")
+            }
+
+        return sorted(
+            (
+                application
+                for application in merged.values()
+                if not has_listed_ancestor(
+                    application.pid, listed_exes, application.exe
+                )
+            ),
+            key=lambda application: (
+                application.name.casefold(),
+                application.exe.casefold(),
+            ),
+        )
+
+    def find_by_target(self, target: str) -> AppInfo | None:
+        """Приложение, которое запускается этим же exe (аргументы не важны)."""
+
+        with self._lock:
+            exact = self._find_entry(target, ())
+            if exact is not None:
+                return exact
+            return next(
+                (
+                    app
+                    for app in self.apps
+                    if same_installation(app.target, target)
+                ),
+                None,
+            )
+
+    def is_listed(self, target: str, args: Iterable[str] = ()) -> bool:
+        """Есть ли в списке это приложение с такими же аргументами."""
+
+        with self._lock:
+            return self._find_entry(target, tuple(args)) is not None
+
+    def _find_entry(
+        self, target: str | os.PathLike[str], args: tuple[str, ...]
+    ) -> AppInfo | None:
+        """Найти запись по пути и аргументам с учётом вложенных папок.
+
+        Точное совпадение пути — приоритет; иначе тот же exe в подпапке
+        (Discord: ярлык ``...\\Discord\\Discord.exe``, процесс
+        ``...\\Discord\\app-1.0.9271\\Discord.exe``).
+
+        Если у запущенной записи аргументов нет, они не сравниваются: ярлык
+        Chrome на панели задач несёт ``--source-shortcut-location=taskbar``,
+        но это тот же Chrome. Аргументы консольного пресета важны: у одного
+        ``winws2.exe`` их десятки, и пресеты — разные приложения.
+        Вызывается под `_lock`.
+        """
+
+        key = (normalize_target(target), tuple(args))
+        for app in self.apps:
+            if (normalize_target(app.target), app.args) == key:
+                return app
+        for app in self.apps:
+            if not same_installation(app.target, target):
+                continue
+            if args and app.args != tuple(args):
+                continue
+            return app
+        for app in self.apps:
+            if same_installation(app.target, target):
+                continue
+            if same_app_family(app.target, target):
+                return app
+        return None
 
     def add_running_apps(
         self, applications: Iterable[RunningApplication]
@@ -284,14 +392,19 @@ class AppController:
         """Добавить выбранные запущенные приложения.
 
         Возвращает (добавленные имена, ошибки). Одна ошибка не мешает
-        добавить остальные записи.
+        добавить остальные записи. Аргументы сохраняются: консольный
+        пресет должен запускаться с теми же параметрами.
         """
 
         added: list[str] = []
         errors: list[str] = []
         for application in applications:
             try:
-                self.add_manual_app(application.name, application.exe)
+                self.add_manual_app(
+                    application.name,
+                    application.exe,
+                    args=application.args,
+                )
             except ManualAppError as error:
                 errors.append(f"{application.name}: {error}")
                 continue

@@ -13,6 +13,7 @@ from app_control import AppInfo
 from discovery import (
     _collapse_same_names,
     _discover_app_paths,
+    _discover_shortcuts,
     _discover_uninstall,
     _discover_uwp_apps,
     _exe_from_display_icon,
@@ -372,11 +373,21 @@ class ShortcutSourcesTest(unittest.TestCase):
         )
         self.public_desktop = self.root / "Public" / "Desktop"
         self.user_desktop = self.root / "User" / "Desktop"
+        self.taskbar = (
+            self.root
+            / "AppData"
+            / "Microsoft"
+            / "Internet Explorer"
+            / "Quick Launch"
+            / "User Pinned"
+            / "TaskBar"
+        )
         for directory in (
             self.programs_public,
             self.programs_user,
             self.public_desktop,
             self.user_desktop,
+            self.taskbar,
         ):
             directory.mkdir(parents=True)
 
@@ -396,6 +407,7 @@ class ShortcutSourcesTest(unittest.TestCase):
 
         start_menu = [path for path, source in directories if source == "start_menu"]
         desktop = [path for path, source in directories if source == "desktop"]
+        taskbar = [path for path, source in directories if source == "taskbar"]
 
         self.assertEqual(
             [path.resolve() for path in start_menu],
@@ -405,6 +417,39 @@ class ShortcutSourcesTest(unittest.TestCase):
             [path.resolve() for path in desktop],
             [self.public_desktop.resolve(), self.user_desktop.resolve()],
         )
+        self.assertEqual([path.resolve() for path in taskbar], [self.taskbar.resolve()])
+
+    def test_pinned_taskbar_app_is_picked_up(self) -> None:
+        target = self.root / "Apps" / "v2rayN.exe"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"MZ")
+        item = mock.Mock()
+        item.TargetPath = str(target)
+        item.Arguments = ""
+        item.WorkingDirectory = str(target.parent)
+        shell = mock.Mock()
+        shell.CreateShortcut.return_value = item
+
+        with mock.patch.dict(os.environ, self.env), mock.patch(
+            "discovery.win32com"
+        ) as win32com, mock.patch("discovery.pythoncom"), mock.patch(
+            "discovery._collapse_same_names", side_effect=lambda apps: apps
+        ):
+            win32com.client.Dispatch.return_value = shell
+            (self.taskbar / "v2rayN.lnk").write_bytes(b"")
+
+            found = _discover_shortcuts({}, set())
+
+        self.assertEqual([app.name for app in found], ["v2rayN"])
+        self.assertEqual(found[0].source, "taskbar")
+
+    def test_taskbar_wins_over_start_menu_for_same_target(self) -> None:
+        target = r"C:\Program Files\App\app.exe"
+        from_taskbar = make_app("App", target, source="taskbar")
+        from_start = make_app("App (start)", target, source="start_menu")
+
+        self.assertTrue(_prefer(from_taskbar, from_start))
+        self.assertFalse(_prefer(from_start, from_taskbar))
 
     def test_onedrive_desktop_is_deduplicated(self) -> None:
         env = dict(self.env, OneDrive=str(self.root / "User"))

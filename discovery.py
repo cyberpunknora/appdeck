@@ -20,7 +20,12 @@ try:
 except ImportError:  # не Windows — реестр просто пропускается
     winreg = None
 
-from app_control import NEVER_CLOSE_PROCESSES, AppInfo, PROTECTED_PROCESSES
+from app_control import (
+    NEVER_CLOSE_PROCESSES,
+    PROTECTED_PROCESSES,
+    SYSTEM_PROTECTED_EXECUTABLES,
+    AppInfo,
+)
 
 try:
     import pythoncom
@@ -33,40 +38,14 @@ except ImportError:  # pywin32 ещё не установлен
 BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
-CACHE_VERSION = 6
+CACHE_VERSION = 7
 
 LOG = logging.getLogger(__name__)
 
 
-# Системные компоненты и административные утилиты. Их видно в списке и можно
-# запускать, но закрывать нельзя: это не рабочие приложения пользователя.
-# Это отдельный список — PROTECTED_PROCESSES вообще не показываются.
-SYSTEM_PROTECTED_EXECUTABLES = {
-    "cmd.exe",
-    "powershell.exe",
-    "powershell_ise.exe",
-    "pwsh.exe",
-    "regedit.exe",
-    "taskmgr.exe",
-    "mmc.exe",
-    "control.exe",
-    "msconfig.exe",
-    "msinfo32.exe",
-    "dfrgui.exe",
-    "cleanmgr.exe",
-    "mdsched.exe",
-    "recoverydrive.exe",
-    "odbcad32.exe",
-    "iscsicpl.exe",
-    "eventvwr.exe",
-    "perfmon.exe",
-    "resmon.exe",
-    "dcomcnfg.exe",
-    "quickassist.exe",
-    "msra.exe",
-    "msdt.exe",
-}
-
+# Системные пакеты и названия, которые показываем, но не закрываем.
+# Набор exe-файлов живёт в app_control.SYSTEM_PROTECTED_EXECUTABLES:
+# он нужен и перечислению окон, а не только автопоиску.
 SYSTEM_PROTECTED_AUMIDS = (
     "windows.immersivecontrolpanel_",  # Параметры
     "microsoft.sechealthui_",          # Безопасность Windows
@@ -213,7 +192,7 @@ def _never_close_names(config: dict[str, Any]) -> set[str]:
     return NEVER_CLOSE_PROCESSES | names
 
 
-def _is_system_protected(
+def is_system_protected(
     name: str, target: str | os.PathLike[str], processes: tuple[str, ...] = ()
 ) -> bool:
     """Системный компонент: показываем и запускаем, но не закрываем."""
@@ -225,6 +204,9 @@ def _is_system_protected(
         return True
     target_folded = str(target).casefold()
     return any(prefix in target_folded for prefix in SYSTEM_PROTECTED_AUMIDS)
+
+
+_is_system_protected = is_system_protected
 
 
 def _is_excluded(
@@ -249,7 +231,7 @@ def _is_excluded(
 
 
 def _shortcut_directories() -> list[tuple[Path, str]]:
-    """Папки с ярлыками и источник: меню Пуск или рабочий стол."""
+    """Папки с ярлыками и источник: Пуск, панель задач или рабочий стол."""
 
     program_data = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
     app_data = Path(os.environ.get("APPDATA", ""))
@@ -264,6 +246,15 @@ def _shortcut_directories() -> list[tuple[Path, str]]:
         (
             app_data / "Microsoft" / "Windows" / "Start Menu" / "Programs",
             "start_menu",
+        ),
+        (
+            app_data
+            / "Microsoft"
+            / "Internet Explorer"
+            / "Quick Launch"
+            / "User Pinned"
+            / "TaskBar",
+            "taskbar",
         ),
         (public / "Desktop", "desktop"),
         (user_profile / "Desktop", "desktop"),
@@ -291,10 +282,11 @@ def _shortcut_directories() -> list[tuple[Path, str]]:
 
 SOURCE_PRIORITY = {
     "manual": 0,
-    "start_menu": 1,
-    "desktop": 2,
-    "registry_app_paths": 3,
-    "registry_uninstall": 4,
+    "taskbar": 1,
+    "start_menu": 2,
+    "desktop": 3,
+    "registry_app_paths": 4,
+    "registry_uninstall": 5,
 }
 
 

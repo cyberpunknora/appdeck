@@ -38,6 +38,35 @@ PROTECTED_PROCESSES = {
 # но закрывать их запрещено. Закрытие OpenCode убило бы текущую сессию агента.
 NEVER_CLOSE_PROCESSES = {"opencode.exe"}
 
+# Системные компоненты и административные утилиты. Их видно в списке и можно
+# запускать, но закрывать нельзя: это не рабочие приложения пользователя.
+# Это отдельный список — PROTECTED_PROCESSES вообще не показываются.
+SYSTEM_PROTECTED_EXECUTABLES = {
+    "cmd.exe",
+    "powershell.exe",
+    "powershell_ise.exe",
+    "pwsh.exe",
+    "regedit.exe",
+    "taskmgr.exe",
+    "mmc.exe",
+    "control.exe",
+    "msconfig.exe",
+    "msinfo32.exe",
+    "dfrgui.exe",
+    "cleanmgr.exe",
+    "mdsched.exe",
+    "recoverydrive.exe",
+    "odbcad32.exe",
+    "iscsicpl.exe",
+    "eventvwr.exe",
+    "perfmon.exe",
+    "resmon.exe",
+    "dcomcnfg.exe",
+    "quickassist.exe",
+    "msra.exe",
+    "msdt.exe",
+}
+
 
 @dataclass(frozen=True)
 class AppInfo:
@@ -84,6 +113,69 @@ def app_group_key(app: AppInfo) -> str:
     if str(app.target).casefold().startswith("shell:"):
         return str(app.target).casefold()
     return os.path.normcase(os.path.abspath(app.target))
+
+
+def _directories_related(
+    first: str | os.PathLike[str], second: str | os.PathLike[str]
+) -> bool:
+    """Одна папка или одна вложена в другую."""
+
+    first_dir = os.path.normcase(os.path.abspath(str(first)))
+    second_dir = os.path.normcase(os.path.abspath(str(second)))
+    if first_dir == second_dir:
+        return True
+    first_prefix = first_dir.rstrip(os.sep) + os.sep
+    second_prefix = second_dir.rstrip(os.sep) + os.sep
+    return first_prefix.startswith(second_prefix) or second_prefix.startswith(
+        first_prefix
+    )
+
+
+def same_installation(
+    target: str | os.PathLike[str], exe: str | os.PathLike[str]
+) -> bool:
+    """Один и тот же установленный exe, даже если пути не совпадают.
+
+    Discord из ярлыка живёт в ``...\\Discord\\Discord.exe``, а рабочий
+    процесс — в ``...\\Discord\\app-1.0.9271\\Discord.exe``. Имя файла
+    совпадает, папки вложены — значит, это одно приложение, а не два.
+    Соседние программы в общем каталоге (Git Bash и Git CMD) отсеиваются
+    проверкой имени файла.
+    """
+
+    first = str(target)
+    second = str(exe)
+    if first.casefold().startswith("shell:") or second.casefold().startswith("shell:"):
+        return first.casefold() == second.casefold()
+
+    first_path = Path(first)
+    second_path = Path(second)
+    if first_path.name.casefold() != second_path.name.casefold():
+        return False
+
+    return _directories_related(first_path.parent, second_path.parent)
+
+
+def same_app_family(
+    target: str | os.PathLike[str], exe: str | os.PathLike[str]
+) -> bool:
+    """Родственный процесс приложения: та же папка и общий префикс имени.
+
+    ``RiotClientCrashHandler.exe`` рядом с ``RiotClientServices.exe`` —
+    часть Riot Client, а не отдельное приложение. Правило совпадает с тем,
+    по которому утилита ищет процессы при закрытии.
+    """
+
+    if str(target).casefold().startswith("shell:"):
+        return False
+
+    target_path = Path(str(target))
+    exe_path = Path(str(exe))
+    if not _directories_related(target_path.parent, exe_path.parent):
+        return False
+
+    prefix = target_path.stem.casefold()[:FAMILY_PREFIX_LENGTH]
+    return bool(prefix) and exe_path.stem.casefold().startswith(prefix)
 
 
 def _norm_dir(path: str | Path) -> str:
@@ -248,16 +340,21 @@ def running_process_names() -> set[str]:
 
 @dataclass(frozen=True)
 class RunningApplication:
-    """Запущенный процесс, который можно добавить в список приложений.
+    """Запущенный процесс или открытое окно для импорта в список.
 
-    name — человекочитаемое имя (описание файла или имя без расширения);
-    app_name — имя exe так, как его показывает psutil.
+    name — человекочитаемое имя (описание файла, имя без расширения или
+    заголовок окна); app_name — имя exe так, как его показывает psutil.
+    args — аргументы командной строки: нужны консольным программам, которые
+    запускаются скриптом с длинным набором параметров.
+    window_title — заголовок окна, если запись найдена через окно.
     """
 
     name: str
     exe: str
     pid: int
     app_name: str
+    args: tuple[str, ...] = ()
+    window_title: str = ""
 
 
 _FILE_DESCRIPTIONS: dict[str, str] = {}
@@ -302,6 +399,12 @@ def _display_name(path: str) -> str:
     name = _file_description(path) or Path(path).stem
     _FILE_DESCRIPTIONS[key] = name
     return name
+
+
+def display_name(path: str | os.PathLike[str]) -> str:
+    """Публичная версия: FileDescription из ресурсов версии или имя файла."""
+
+    return _display_name(str(path))
 
 
 def _windows_root_dirs() -> tuple[str, ...]:
@@ -350,8 +453,10 @@ def list_running_applications(
     """Приложения из запущенных процессов для диалога импорта.
 
     Пропускает защищённые процессы, самого агента и его родителей,
-    процессы без пути exe и всё, что лежит в папке Windows. Один exe —
-    одна строка: несколько процессов Chrome не дают несколько записей.
+    процессы без пути exe и всё, что лежит в папке Windows, кроме
+    консольных утилит из ``SYSTEM_PROTECTED_EXECUTABLES`` (их можно
+    запускать, но не закрывать). Один exe — одна строка: несколько
+    процессов Chrome не дают несколько записей.
     ``processes`` нужен тестам; по умолчанию снимается система.
     """
 
@@ -378,9 +483,12 @@ def list_running_applications(
             continue
         if Path(exe).suffix.casefold() != ".exe":
             continue
-        if _inside_windows(exe):
-            continue
         if _inside_windows_apps(exe):
+            continue
+        if (
+            _inside_windows(exe)
+            and app_name.casefold() not in SYSTEM_PROTECTED_EXECUTABLES
+        ):
             continue
         if _is_service_process(process):
             continue
@@ -389,11 +497,288 @@ def list_running_applications(
         key = os.path.normcase(path)
         if key in found:
             continue
+
+        arguments: tuple[str, ...] = ()
+        if _is_console_executable(path):
+            try:
+                command_line = process.cmdline()
+            except (psutil.Error, OSError):
+                command_line = []
+            if command_line:
+                arguments = tuple(str(argument) for argument in command_line[1:])
+
         found[key] = RunningApplication(
             name=_display_name(path),
             exe=path,
             pid=pid,
             app_name=app_name,
+            args=arguments,
+        )
+
+    return sorted(
+        found.values(),
+        key=lambda application: (application.name.casefold(), application.exe.casefold()),
+    )
+
+
+CONSOLE_HOSTS = {"conhost.exe", "openconsole.exe"}
+CONSOLE_WINDOW_CLASSES = {"consolewindowclass"}
+IMAGE_SUBSYSTEM_WINDOWS_CUI = 3
+_CONSOLE_EXECUTABLES: dict[str, bool] = {}
+
+
+def _is_console_executable(path: str | os.PathLike[str]) -> bool:
+    """Консольная программа? Читается Subsystem из PE-заголовка.
+
+    Нужно потому, что Windows Terminal хостит консоли: окно принадлежит
+    ``WindowsTerminal.exe``, и аргументы командной строки иначе теряются.
+    """
+
+    key = os.path.normcase(str(path))
+    cached = _CONSOLE_EXECUTABLES.get(key)
+    if cached is not None:
+        return cached
+
+    result = False
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(4096)
+        if len(header) >= 0x40 and header[:2] == b"MZ":
+            pe_offset = int.from_bytes(header[0x3C:0x40], "little")
+            optional_offset = pe_offset + 24
+            subsystem_offset = optional_offset + 68
+            if optional_offset + 70 <= len(header):
+                result = (
+                    int.from_bytes(
+                        header[subsystem_offset : subsystem_offset + 2], "little"
+                    )
+                    == IMAGE_SUBSYSTEM_WINDOWS_CUI
+                )
+    except OSError:
+        result = False
+
+    _CONSOLE_EXECUTABLES[key] = result
+    return result
+
+
+def _visible_windows() -> list[tuple[int, str, str]]:
+    """Видимые top-level окна: (PID владельца, заголовок, класс окна).
+
+    Свёрнутые окна тоже нужны: консольный пресет может быть запущен
+    свёрнутым, но приложение при этом работает.
+    """
+
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+    except (AttributeError, OSError):
+        return []
+
+    user32.GetWindowThreadProcessId.argtypes = [
+        wintypes.HWND,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [
+        wintypes.HWND,
+        wintypes.LPWSTR,
+        ctypes.c_int,
+    ]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.GetClassNameW.argtypes = [
+        wintypes.HWND,
+        wintypes.LPWSTR,
+        ctypes.c_int,
+    ]
+    user32.GetClassNameW.restype = ctypes.c_int
+
+    found: list[tuple[int, str, str]] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def callback(hwnd: int, _lparam: int) -> bool:
+        try:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+
+            buffer = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buffer, length + 1)
+            title = buffer.value.strip()
+            if not title:
+                return True
+
+            class_buffer = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(hwnd, class_buffer, 256)
+            window_class = class_buffer.value.strip()
+
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            found.append((int(pid.value), title, window_class))
+        except Exception:
+            return True
+        return True
+
+    try:
+        user32.EnumWindows(callback, 0)
+    except OSError:
+        return []
+    return found
+
+
+def has_listed_ancestor(
+    pid: int, exe_paths: set[str], own_exe: str = ""
+) -> bool:
+    """Процесс — потомок приложения из списка.
+
+    ``sing-box.exe`` запускает ``v2rayN.exe``, а ``browse.exe`` — OpenCode.
+    Это части уже управляемых приложений, добавлять их отдельными строками
+    незачем: при закрытии утилита и так обходит дерево процессов.
+
+    Собственный exe пропускается: у Chrome десятки процессов с одним именем,
+    и родитель-``chrome.exe`` не делает дочерний процесс «частью другого
+    приложения».
+    """
+
+    if not exe_paths:
+        return False
+
+    own = os.path.normcase(os.path.normpath(own_exe)) if own_exe else ""
+
+    try:
+        parents = psutil.Process(pid).parents()
+    except (psutil.Error, OSError, ValueError):
+        return False
+
+    for parent in parents:
+        try:
+            exe = parent.exe()
+        except (psutil.Error, OSError):
+            continue
+        if not exe:
+            continue
+        normalized = os.path.normcase(os.path.normpath(exe))
+        if own and normalized == own:
+            continue
+        if normalized in exe_paths:
+            return True
+    return False
+
+
+def _window_owner(
+    pid: int,
+    process_factory: Callable[[int], psutil.Process],
+) -> tuple[psutil.Process | None, bool]:
+    """Процесс, которому принадлежит окно, и признак консольного окна.
+
+    У классической консоли окно принадлежит ``conhost.exe``, а само
+    приложение — его родитель. Возвращаем именно приложение.
+    """
+
+    try:
+        process = process_factory(pid)
+    except (psutil.Error, OSError):
+        return None, False
+
+    try:
+        name = str(process.name()).casefold()
+    except (psutil.Error, OSError):
+        name = ""
+
+    if name in CONSOLE_HOSTS:
+        try:
+            parent = process.parent()
+        except (psutil.Error, OSError, AttributeError):
+            parent = None
+        if parent is not None:
+            return parent, True
+
+    return process, False
+
+
+def list_window_applications(
+    windows: Iterable[tuple[int, str] | tuple[int, str, str]] | None = None,
+    *,
+    process_factory: Callable[[int], psutil.Process] = psutil.Process,
+) -> list[RunningApplication]:
+    """Приложения, у которых есть видимое окно, включая консольные.
+
+    ``windows`` и ``process_factory`` нужны тестам. У консоли берётся
+    родительский процесс (см. ``_window_owner``), а его командная строка
+    сохраняется в ``args``: так пресет вроде ``general (ALT11).bat``
+    добавляется с нужными параметрами, а не как пустой ``winws2.exe``.
+    """
+
+    protected = _protected_pids()
+    found: dict[tuple[str, tuple[str, ...]], RunningApplication] = {}
+    source = _visible_windows() if windows is None else windows
+
+    for entry in source:
+        if len(entry) >= 3:
+            owner_pid, title, window_class = entry[0], entry[1], entry[2]
+        else:
+            owner_pid, title = entry[0], entry[1]
+            window_class = ""
+        process, from_console = _window_owner(owner_pid, process_factory)
+        if process is None:
+            continue
+
+        if str(window_class).casefold() in CONSOLE_WINDOW_CLASSES:
+            from_console = True
+
+        try:
+            pid = int(process.pid)
+            app_name = str(process.name() or "").strip()
+            exe = str(process.exe() or "").strip()
+        except (psutil.Error, OSError, TypeError, ValueError):
+            continue
+
+        if pid in protected or not app_name:
+            continue
+        if app_name.casefold() in PROTECTED_PROCESSES:
+            continue
+        if not exe or not os.path.isabs(exe):
+            continue
+        if Path(exe).suffix.casefold() != ".exe":
+            continue
+        if _inside_windows_apps(exe):
+            continue
+        if (
+            _inside_windows(exe)
+            and app_name.casefold() not in SYSTEM_PROTECTED_EXECUTABLES
+        ):
+            continue
+        if _is_service_process(process):
+            continue
+
+        path = os.path.normpath(os.path.abspath(exe))
+
+        arguments: tuple[str, ...] = ()
+        if from_console or _is_console_executable(path):
+            try:
+                command_line = process.cmdline()
+            except (psutil.Error, OSError):
+                command_line = []
+            if command_line:
+                arguments = tuple(str(argument) for argument in command_line[1:])
+
+        key = (os.path.normcase(path), arguments)
+        if key in found:
+            continue
+
+        title = str(title).strip()
+        name = title if from_console and title else _display_name(path)
+        found[key] = RunningApplication(
+            name=name,
+            exe=path,
+            pid=pid,
+            app_name=app_name,
+            args=arguments,
+            window_title=title,
         )
 
     return sorted(
