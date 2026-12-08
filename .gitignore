@@ -8,3 +8,5 @@ apps_cache.json
 settings.json
 *.log
 Thumbs.db
+.opencode/memory/handoff.md
+.opencode/memory/plan.md
