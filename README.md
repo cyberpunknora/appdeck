@@ -22,8 +22,8 @@
 
 - Windows 10/11.
 - Python 3.14 (подойдёт и 3.13).
-- Tkinter — входит в Python.
-- Пакеты: `psutil`, `pywin32`.
+- Tkinter — входит в Python, нужен для запасного интерфейса.
+- Пакеты: `psutil`, `pywin32`, `PySide6-Essentials`.
 
 ## Установка
 
@@ -44,10 +44,17 @@ py -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
+По умолчанию открывается Tkinter-интерфейс. Новый Qt-каркас включается
+флагом (пока до паритета, шаг 8):
+
+```powershell
+.\.venv\Scripts\python.exe main.py --ui qt
+```
+
 Без консольного окна:
 
 ```powershell
-Start-Process .\.venv\Scripts\pythonw.exe -ArgumentList "main.py" -WorkingDirectory C:\Dev\apps-opener
+Start-Process .\.venv\Scripts\pythonw.exe -ArgumentList "main.py","--ui","qt" -WorkingDirectory C:\Dev\apps-opener
 ```
 
 ## Как это работает
@@ -196,10 +203,11 @@ Riot Client, League of Legends и Teamfight Tactics — это один и то�
 
 ## Планы
 
-Следующий крупный этап — Qt-оболочка на `PySide6-Essentials` и новые
-возможности. Порядок работ:
+Идёт переход на Qt-оболочку (`PySide6-Essentials`) и новые возможности.
+Порядок работ:
 
-1. Qt-каркас: окно, таблица, поиск, галочки, ПУСК, журнал.
+1. Qt-каркас: окно, таблица, поиск, галочки, ПУСК, журнал — сделано,
+   включается через `--ui qt`.
 2. Qt-паритет: добавление приложений, результаты, ошибки; Qt по умолчанию.
 3. Обновление списка: иконка и «обновлено N минут назад».
 4. Настройки: первый пункт — показывать/убрать журнал событий.

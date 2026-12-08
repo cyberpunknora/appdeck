@@ -1,0 +1,626 @@
+"""Qt-представление App Opener.
+
+Здесь только виджеты, модель таблицы и реакция на события контроллера.
+Бизнес-логика (что запускать и что закрывать) живёт в controller.py.
+Фоновые операции контроллера приходят через queue.Queue, а QTimer
+опрашивает её из главного потока: виджеты никогда не трогаются из
+фонового потока.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import sys
+from datetime import datetime
+from typing import Any
+
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QColor
+from PySide6.QtWidgets import (
+    QApplication,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QTableView,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app_control import AppInfo, OperationResult
+from controller import AppController, ControllerEvent
+
+LOG = logging.getLogger(__name__)
+
+COLUMN_CHECK = 0
+COLUMN_STATUS = 1
+COLUMN_NAME = 2
+COLUMN_PATH = 3
+
+HEADERS = ("✓", "Статусы", "Приложение", "Путь")
+
+
+def app_status_text(app: AppInfo, is_running: bool) -> str:
+    """Текст колонки «Статусы» (до шага 13 — текстовый)."""
+
+    if app.protected:
+        return "запущено 🔒" if is_running else "🔒 защищено"
+    return "запущено" if is_running else "—"
+
+
+class AppTableModel(QAbstractTableModel):
+    """Плоская модель таблицы приложений.
+
+    Строки хранятся списком AppInfo, галочка читается из controller и
+    меняется через setData. Статус «запущено» приходит из снимка процессов
+    и не является частью AppInfo.
+    """
+
+    def __init__(
+        self,
+        controller: AppController,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.controller = controller
+        self.apps: list[AppInfo] = []
+        self.running_ids: set[str] = set()
+
+    def set_apps(self, apps: list[AppInfo]) -> None:
+        self.beginResetModel()
+        self.apps = list(apps)
+        self.endResetModel()
+
+    def set_running(self, running_ids: set[str]) -> None:
+        if running_ids == self.running_ids:
+            return
+        self.running_ids = set(running_ids)
+        if not self.apps:
+            return
+        self.dataChanged.emit(
+            self.index(0, 0),
+            self.index(len(self.apps) - 1, len(HEADERS) - 1),
+            [
+                Qt.ItemDataRole.DisplayRole,
+                Qt.ItemDataRole.ForegroundRole,
+                Qt.ItemDataRole.ToolTipRole,
+            ],
+        )
+
+    # ------------------------------------------------------------ модель
+
+    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self.apps)
+
+    def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(HEADERS)
+
+    def headerData(
+        self,
+        section: int,
+        orientation: Qt.Orientation,
+        role: int = Qt.ItemDataRole.DisplayRole,
+    ) -> Any:
+        if (
+            orientation == Qt.Orientation.Horizontal
+            and role == Qt.ItemDataRole.DisplayRole
+            and 0 <= section < len(HEADERS)
+        ):
+            return HEADERS[section]
+        return None
+
+    def data(
+        self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole
+    ) -> Any:
+        if not index.isValid() or not (0 <= index.row() < len(self.apps)):
+            return None
+
+        app = self.apps[index.row()]
+        column = index.column()
+
+        if column == COLUMN_CHECK:
+            if role == Qt.ItemDataRole.CheckStateRole:
+                return (
+                    Qt.CheckState.Checked
+                    if self.controller.is_selected(app.id)
+                    else Qt.CheckState.Unchecked
+                )
+            if role == Qt.ItemDataRole.TextAlignmentRole:
+                return int(Qt.AlignmentFlag.AlignCenter)
+            return None
+
+        if column == COLUMN_STATUS:
+            if role == Qt.ItemDataRole.DisplayRole:
+                return app_status_text(app, app.id in self.running_ids)
+            if role == Qt.ItemDataRole.TextAlignmentRole:
+                return int(Qt.AlignmentFlag.AlignCenter)
+        elif column == COLUMN_NAME:
+            if role == Qt.ItemDataRole.DisplayRole:
+                return app.name
+        elif column == COLUMN_PATH:
+            if role == Qt.ItemDataRole.DisplayRole:
+                return app.target
+            if role == Qt.ItemDataRole.ToolTipRole:
+                return app.target
+
+        if role == Qt.ItemDataRole.ForegroundRole:
+            if app.protected:
+                return QColor("#8a5a00")
+            if app.id in self.running_ids:
+                return QColor("#1a7f37")
+        if role == Qt.ItemDataRole.ToolTipRole and column == COLUMN_NAME:
+            source = f"Источник: {app.source}"
+            return f"{app.target}\n{source}"
+        return None
+
+    def flags(self, index: QModelIndex) -> Qt.ItemFlag:
+        if not index.isValid():
+            return Qt.ItemFlag.NoItemFlags
+        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        if index.column() == COLUMN_CHECK and not self.controller.busy:
+            flags |= Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEditable
+        return flags
+
+    def setData(
+        self,
+        index: QModelIndex,
+        value: Any,
+        role: int = Qt.ItemDataRole.EditRole,
+    ) -> bool:
+        if (
+            not index.isValid()
+            or index.column() != COLUMN_CHECK
+            or role != Qt.ItemDataRole.CheckStateRole
+        ):
+            return False
+
+        app = self.apps[index.row()]
+        state = Qt.CheckState(value)
+        should_select = state == Qt.CheckState.Checked
+        if should_select == self.controller.is_selected(app.id):
+            return True
+        if not self.controller.toggle(app.id):
+            return False
+        self.dataChanged.emit(
+            index, index, [Qt.ItemDataRole.CheckStateRole]
+        )
+        return True
+
+
+class App(QMainWindow):
+    """Основное окно Qt: поиск, таблица, ПУСК и журнал."""
+
+    def __init__(self, controller: AppController) -> None:
+        super().__init__()
+        self.controller = controller
+        self.visible_ids: list[str] = []
+
+        self.setWindowTitle("App Opener")
+        self.resize(880, 700)
+        self.setMinimumSize(680, 520)
+
+        self._build_ui()
+        self._apply_theme()
+
+        if self.controller.start():
+            self.status_label.setText("Загрузка списка приложений...")
+        self._set_busy(self.controller.busy)
+
+        self.event_timer = QTimer(self)
+        self.event_timer.setInterval(100)
+        self.event_timer.timeout.connect(self._poll_events)
+        self.event_timer.start()
+
+        self.snapshot_timer = QTimer(self)
+        self.snapshot_timer.setInterval(3000)
+        self.snapshot_timer.timeout.connect(self._refresh_statuses)
+        self.snapshot_timer.start()
+
+    # ------------------------------------------------------------ построение
+
+    def _build_ui(self) -> None:
+        central = QWidget(self)
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(12, 12, 12, 8)
+        layout.setSpacing(8)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("Поиск по названию")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self._on_search)
+        top.addWidget(self.search_edit, 1)
+
+        self.refresh_button = QPushButton("Обновить список")
+        self.refresh_button.clicked.connect(self._on_refresh)
+        top.addWidget(self.refresh_button)
+
+        self.add_button = QToolButton()
+        self.add_button.setText("Добавить приложение")
+        self.add_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.add_menu = QMenu(self.add_button)
+        self.add_manual_action = self.add_menu.addAction("Вручную…")
+        self.add_running_action = self.add_menu.addAction("Из запущенных…")
+        self.add_manual_action.setEnabled(False)
+        self.add_running_action.setEnabled(False)
+        self.add_button.setMenu(self.add_menu)
+        self.add_button.setEnabled(False)
+        self.add_button.setToolTip("Диалоги добавления появятся на шаге 8")
+        top.addWidget(self.add_button)
+
+        self.settings_button = QToolButton()
+        self.settings_button.setText("Настройки")
+        self.settings_button.setEnabled(False)
+        self.settings_button.setToolTip("Настройки появятся на шаге 10")
+        top.addWidget(self.settings_button)
+
+        layout.addLayout(top)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+
+        self.start_button = QPushButton("ПУСК")
+        self.start_button.setObjectName("primary")
+        self.start_button.clicked.connect(self._on_start)
+        actions.addWidget(self.start_button)
+
+        self.select_all_button = QPushButton("Выбрать все")
+        self.select_all_button.clicked.connect(self._select_all_visible)
+        actions.addWidget(self.select_all_button)
+
+        self.clear_all_button = QPushButton("Снять все")
+        self.clear_all_button.clicked.connect(self._clear_all_visible)
+        actions.addWidget(self.clear_all_button)
+
+        actions.addStretch(1)
+        layout.addLayout(actions)
+
+        self.splitter = QSplitter(Qt.Orientation.Vertical)
+        self.splitter.setChildrenCollapsible(False)
+
+        self.table = QTableView()
+        self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(26)
+
+        self.model = AppTableModel(self.controller, self)
+        self.table.setModel(self.model)
+        self.model.dataChanged.connect(self._on_model_data_changed)
+
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(COLUMN_CHECK, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(
+            COLUMN_STATUS, QHeaderView.ResizeMode.ResizeToContents
+        )
+        header.setSectionResizeMode(COLUMN_NAME, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(COLUMN_PATH, QHeaderView.ResizeMode.Interactive)
+        self.table.setColumnWidth(COLUMN_CHECK, 44)
+        self.table.setColumnWidth(COLUMN_PATH, 300)
+        self.table.setColumnHidden(COLUMN_PATH, True)
+        self.splitter.addWidget(self.table)
+
+        log_box = QGroupBox("Журнал")
+        log_layout = QVBoxLayout(log_box)
+        log_layout.setContentsMargins(8, 8, 8, 8)
+        self.log_text = QPlainTextEdit()
+        self.log_text.setReadOnly(True)
+        self.log_text.setMaximumBlockCount(2000)
+        log_layout.addWidget(self.log_text)
+        self.splitter.addWidget(log_box)
+
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 0)
+        self.splitter.setSizes([420, 160])
+        layout.addWidget(self.splitter, 1)
+
+        self.setCentralWidget(central)
+
+        self.status_label = QLabel("Загрузка списка приложений...")
+        self.statusBar().addWidget(self.status_label, 1)
+
+    def _apply_theme(self) -> None:
+        app = QApplication.instance()
+        if app is None:
+            return
+        app.setStyle("Fusion")
+        app.setStyleSheet(
+            """
+            QWidget {
+                font-family: "Segoe UI";
+                font-size: 10pt;
+                color: #1f2328;
+            }
+            QMainWindow, QWidget {
+                background: #f6f8fa;
+            }
+            QLineEdit {
+                background: #ffffff;
+                border: 1px solid #d0d7de;
+                border-radius: 6px;
+                padding: 5px 8px;
+            }
+            QLineEdit:focus {
+                border-color: #0969da;
+            }
+            QPushButton, QToolButton {
+                background: #ffffff;
+                border: 1px solid #d0d7de;
+                border-radius: 6px;
+                padding: 5px 12px;
+            }
+            QPushButton:hover, QToolButton:hover {
+                background: #f3f4f6;
+            }
+            QPushButton:disabled, QToolButton:disabled {
+                color: #8c959f;
+                background: #f6f8fa;
+            }
+            QPushButton#primary {
+                background: #1f883d;
+                border-color: #1a7f37;
+                color: #ffffff;
+                font-weight: 600;
+            }
+            QPushButton#primary:hover {
+                background: #1a7f37;
+            }
+            QPushButton#primary:disabled {
+                background: #94d3a2;
+                border-color: #94d3a2;
+                color: #ffffff;
+            }
+            QTableView {
+                background: #ffffff;
+                alternate-background-color: #f6f8fa;
+                border: 1px solid #d0d7de;
+                border-radius: 6px;
+                selection-background-color: #ddf4ff;
+                selection-color: #1f2328;
+            }
+            QHeaderView::section {
+                background: #f6f8fa;
+                border: none;
+                border-bottom: 1px solid #d0d7de;
+                padding: 4px 6px;
+                font-weight: 600;
+            }
+            QGroupBox {
+                border: 1px solid #d0d7de;
+                border-radius: 6px;
+                margin-top: 8px;
+                padding-top: 6px;
+                font-weight: 600;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 4px;
+            }
+            QPlainTextEdit {
+                background: #ffffff;
+                border: 1px solid #d0d7de;
+                border-radius: 4px;
+                font-family: "Cascadia Mono", "Consolas", monospace;
+                font-size: 9pt;
+            }
+            QStatusBar {
+                color: #57606a;
+            }
+            """
+        )
+
+    # ---------------------------------------------------- события контроллера
+
+    def _poll_events(self) -> None:
+        while True:
+            try:
+                event = self.controller.events.get_nowait()
+            except queue.Empty:
+                break
+            self._handle_event(event)
+
+    def _handle_event(self, event: ControllerEvent) -> None:
+        if event.kind == "apps":
+            self._apply_filter(take_snapshot=True)
+        elif event.kind == "result":
+            self._on_result(event.payload)
+        elif event.kind == "error":
+            self._on_error(str(event.payload))
+        elif event.kind == "log":
+            self._log(str(event.payload))
+        elif event.kind == "busy":
+            busy = bool(event.payload)
+            self._set_busy(busy)
+            if not busy:
+                # Событие result приходит до busy=False, поэтому снимок
+                # после операции делаем здесь, когда контроллер уже свободен.
+                self._refresh_running()
+
+    # ------------------------------------------------------------------ список
+
+    def _apply_filter(self, *, take_snapshot: bool = False) -> None:
+        apps = self.controller.visible_apps(self.search_edit.text())
+        self.visible_ids = [app.id for app in apps]
+        self.model.set_apps(apps)
+        if take_snapshot:
+            self._refresh_running()
+        self._update_counts()
+
+    def _update_counts(self) -> None:
+        self.status_label.setText(
+            f"Найдено: {len(self.controller.apps)} | "
+            f"Показано: {len(self.visible_ids)} | "
+            f"Выбрано: {self.controller.selected_count(self.visible_ids)}"
+        )
+
+    def _on_model_data_changed(self, *_args: object) -> None:
+        self._update_counts()
+
+    def _on_search(self, _text: str) -> None:
+        self._apply_filter()
+
+    def _select_all_visible(self) -> None:
+        if self.controller.select_all(self.visible_ids):
+            self._apply_filter()
+
+    def _clear_all_visible(self) -> None:
+        if self.controller.clear_all(self.visible_ids):
+            self._apply_filter()
+
+    # --------------------------------------------------------------- действия
+
+    def _on_refresh(self) -> None:
+        if self.controller.load_apps(force=True):
+            self.status_label.setText("Обновление списка приложений...")
+
+    def _on_start(self) -> None:
+        if self.controller.busy:
+            return
+        if not self.controller.apps:
+            QMessageBox.information(
+                self, "ПУСК", "Список приложений пока пуст."
+            )
+            return
+
+        if not self.controller.selected_ids:
+            answer = QMessageBox.question(
+                self,
+                "Ничего не выбрано",
+                "Закрыть все приложения из списка?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        if self.controller.needs_warning():
+            QMessageBox.warning(
+                self,
+                "Внимание",
+                "ПУСК закрывает невыбранные приложения из списка без "
+                "дополнительного подтверждения.\n\n"
+                "Несохранённые данные могут быть потеряны.",
+            )
+            self.controller.acknowledge_warning()
+
+        if self.controller.run():
+            self.status_label.setText("Выполняется...")
+
+    def _on_result(self, result: OperationResult) -> None:
+        if result.launched:
+            self._log("Запущено: " + ", ".join(result.launched))
+        if result.graceful_closed:
+            self._log("Закрыто: " + ", ".join(result.graceful_closed))
+        if result.forced_closed:
+            self._log("Закрыто принудительно: " + ", ".join(result.forced_closed))
+        if result.awaiting_user:
+            self._log("Ожидает подтверждения: " + ", ".join(result.awaiting_user))
+        if result.skipped:
+            self._log("Уже запущено: " + ", ".join(result.skipped))
+        if result.protected_skipped:
+            self._log(
+                "Защищено, не закрываем: " + ", ".join(result.protected_skipped)
+            )
+        for note in result.notes:
+            self._log(note)
+        if result.errors:
+            for error in result.errors:
+                self._log("Ошибка: " + error)
+            QMessageBox.warning(self, "Ошибки", "\n".join(result.errors))
+        if result.awaiting_user:
+            QMessageBox.warning(
+                self,
+                "Ожидают подтверждения",
+                "Эти приложения не закрыты: они показывают диалог сохранения "
+                "или закрытие приложений в трее отключено в настройках.\n\n"
+                + "\n".join(result.awaiting_user),
+            )
+        if not any(
+            (
+                result.launched,
+                result.graceful_closed,
+                result.forced_closed,
+                result.awaiting_user,
+                result.skipped,
+                result.protected_skipped,
+                result.notes,
+                result.errors,
+            )
+        ):
+            self._log("Изменений нет.")
+
+        self._apply_filter(take_snapshot=True)
+
+    def _on_error(self, message: str) -> None:
+        self.status_label.setText("Ошибка")
+        self._log("Ошибка: " + message)
+        QMessageBox.critical(self, "Ошибка", message)
+
+    # ------------------------------------------------------------- оформление
+
+    def _refresh_running(self) -> None:
+        if self.controller.busy or not self.controller.apps:
+            return
+        try:
+            snapshot = self.controller.refresh_snapshot()
+        except Exception:
+            LOG.exception("Ошибка снимка процессов")
+            return
+        self.model.set_running(
+            {
+                app.id
+                for app in self.controller.apps
+                if snapshot.matches(app)
+            }
+        )
+
+    def _refresh_statuses(self) -> None:
+        self._refresh_running()
+
+    def _set_busy(self, busy: bool) -> None:
+        for button in (
+            self.start_button,
+            self.refresh_button,
+            self.select_all_button,
+            self.clear_all_button,
+        ):
+            button.setEnabled(not busy)
+
+    def _log(self, message: str) -> None:
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        self.log_text.appendPlainText(f"[{timestamp}] {message}")
+        LOG.info(message)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self.controller.save_settings()
+        super().closeEvent(event)
+
+
+def install_exception_hook() -> None:
+    """Показать необработанную ошибку и записать её в app.log."""
+
+    def hook(
+        exc_type: type[BaseException],
+        exc_value: BaseException,
+        exc_tb: object,
+    ) -> None:
+        LOG.exception(
+            "Необработанная ошибка", exc_info=(exc_type, exc_value, exc_tb)
+        )
+        QMessageBox.critical(None, "Ошибка", f"{exc_type.__name__}: {exc_value}")
+
+    sys.excepthook = hook

@@ -8,13 +8,14 @@
 
 ## Стек и структура
 
-- Python 3.14, Tkinter (`ttk`), `psutil`, `pywin32`.
-- Планируется Qt-оболочка: `PySide6-Essentials 6.12.1` и `gui_qt.py`;
-  Tkinter остаётся запасным до финального релиза (см. `plan.md`).
+- Python 3.14, Tkinter (`ttk`), `PySide6-Essentials 6.12.1`, `psutil`,
+  `pywin32`.
+- Qt-каркас уже есть в `gui_qt.py` и включается `--ui qt`; Tkinter остаётся
+  интерфейсом по умолчанию до паритета (шаг 8) и запасным до релиза.
 - `main.py` — точка входа, DPI-awareness, выбор UI (`--ui qt|tk`).
-- `gui.py` — текущий интерфейс, потоки, очередь сообщений.
-- `gui_qt.py` — будущий Qt-интерфейс: только виджеты, модель таблицы,
-  delegate и реакция на события. Без бизнес-логики.
+- `gui.py` — Tkinter-интерфейс, потоки, очередь сообщений.
+- `gui_qt.py` — Qt-интерфейс: только виджеты, модель таблицы, delegate
+  и реакция на события. Без бизнес-логики.
 - `discovery.py` — поиск ярлыков меню Пуск, фильтрация, дедупликация, кэш.
 - `app_control.py` — модель приложения, запуск, закрытие, защита процессов.
 - `controller.py` — состояние и сценарии: ПУСК, dry-run, статусы, профили.
@@ -67,10 +68,11 @@
 ## Тестирование
 
 ```powershell
-.\.venv\Scripts\python.exe -m py_compile main.py gui.py discovery.py app_control.py
+.\.venv\Scripts\python.exe -m py_compile main.py gui.py gui_qt.py discovery.py app_control.py
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 .\.venv\Scripts\python.exe main.py
-# после шага 7: py_compile с gui_qt.py и запуск main.py --ui qt
+.\.venv\Scripts\python.exe main.py --ui qt
+$env:QT_QPA_PLATFORM = "offscreen"   # тесты Qt без окна
 ```
 
 Проверяй:
@@ -83,6 +85,7 @@
 - поведение при пустом выборе;
 - сохранение галочек между запусками;
 - ошибки при неверном пути;
+- Qt-каркас: поиск, галочки, ПУСК, журнал, статусы (`--ui qt`);
 - статусы и группы (после шагов 12–14);
 - живой план и профили (после шагов 15–17).
 

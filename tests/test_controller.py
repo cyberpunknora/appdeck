@@ -797,6 +797,11 @@ class ArchitectureTest(unittest.TestCase):
         self.assertNotIn("import tkinter", source)
         self.assertNotIn("from tkinter", source)
 
+    def test_controller_does_not_depend_on_qt(self) -> None:
+        source = Path(controller_module.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("import PySide6", source)
+        self.assertNotIn("from PySide6", source)
+
     def test_gui_does_not_contain_business_logic(self) -> None:
         source = (Path(controller_module.__file__).parent / "gui.py").read_text(
             encoding="utf-8"
@@ -809,6 +814,23 @@ class ArchitectureTest(unittest.TestCase):
             "running_process_snapshot",
         ):
             self.assertNotIn(forbidden, source, f"gui.py не должен использовать {forbidden}")
+
+    def test_gui_qt_does_not_contain_business_logic(self) -> None:
+        source = (
+            Path(controller_module.__file__).parent / "gui_qt.py"
+        ).read_text(encoding="utf-8")
+        for forbidden in (
+            "apply_actions",
+            "load_or_discover",
+            "from discovery",
+            "import storage",
+            "running_process_snapshot",
+        ):
+            self.assertNotIn(
+                forbidden,
+                source,
+                f"gui_qt.py не должен использовать {forbidden}",
+            )
 
 
 if __name__ == "__main__":

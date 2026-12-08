@@ -5,16 +5,20 @@ from __future__ import annotations
 import ctypes
 import logging
 import sys
-import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox
+from typing import TYPE_CHECKING
 
 from elevation import elevated_close_main
+
+if TYPE_CHECKING:
+    from controller import AppController
 
 BASE_DIR = Path(__file__).resolve().parent
 LOG_PATH = BASE_DIR / "app.log"
 
 LOG = logging.getLogger("app_opener")
+
+UI_CHOICES = ("qt", "tk")
 
 
 def configure_logging() -> None:
@@ -42,30 +46,91 @@ def enable_dpi_awareness() -> None:
             pass
 
 
-def report_callback_exception(exc_type: type[BaseException], exc_value: BaseException, exc_tb: object) -> None:
+def report_callback_exception(
+    exc_type: type[BaseException],
+    exc_value: BaseException,
+    exc_tb: object,
+) -> None:
+    from tkinter import messagebox
+
     LOG.exception("Необработанная ошибка", exc_info=(exc_type, exc_value, exc_tb))
     messagebox.showerror("Ошибка", f"{exc_type.__name__}: {exc_value}")
+
+
+def parse_ui_argument(arguments: list[str]) -> str:
+    """Выбрать интерфейс: `--ui qt` или `--ui tk` (по умолчанию Tk).
+
+    Флаг можно писать и как `--ui=qt`. Неизвестное значение — ошибка
+    запуска, чтобы опечатка не переключала интерфейс молча.
+    """
+
+    ui = "tk"
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument == "--ui":
+            if index + 1 >= len(arguments):
+                raise SystemExit("--ui требует значение: qt или tk")
+            ui = arguments[index + 1]
+            index += 2
+            continue
+        if argument.startswith("--ui="):
+            ui = argument.split("=", 1)[1]
+            index += 1
+            continue
+        index += 1
+
+    if ui not in UI_CHOICES:
+        raise SystemExit(f"Неизвестный интерфейс: {ui!r}. Доступно: qt, tk")
+    return ui
+
+
+def run_tk(controller: AppController) -> None:
+    import tkinter as tk
+
+    from gui import App
+
+    # Tk не включает DPI-awareness сам. Qt 6 делает это лучше и раньше,
+    # поэтому для Qt этот вызов не нужен и может ухудшить масштабирование.
+    enable_dpi_awareness()
+    root = tk.Tk()
+    root.report_callback_exception = report_callback_exception
+    App(root, controller)
+    root.mainloop()
+
+
+def run_qt(controller: AppController) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from gui_qt import App as QtApp
+    from gui_qt import install_exception_hook
+
+    application = QApplication([sys.argv[0]])
+    install_exception_hook()
+    window = QtApp(controller)
+    window.show()
+    application.exec()
 
 
 def main(argv: list[str] | None = None) -> None:
     arguments = list(sys.argv[1:] if argv is None else argv)
 
-    # Повышенный помощник: никакого Tk и тяжёлых импортов, только завершение
+    # Повышенный помощник: никакого GUI и тяжёлых импортов, только завершение
     # процессов по идентификаторам. Запускается через UAC из elevation.py.
     if arguments[:1] == ["--elevated-close"]:
         raise SystemExit(elevated_close_main(arguments))
 
-    # Импортируем GUI только для обычного режима: помощнику он не нужен.
+    ui = parse_ui_argument(arguments)
+
     from controller import AppController
-    from gui import App
 
     configure_logging()
-    enable_dpi_awareness()
     controller = AppController()
-    root = tk.Tk()
-    root.report_callback_exception = report_callback_exception
-    App(root, controller)
-    root.mainloop()
+
+    if ui == "qt":
+        run_qt(controller)
+    else:
+        run_tk(controller)
 
 
 if __name__ == "__main__":
