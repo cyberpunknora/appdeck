@@ -246,6 +246,162 @@ def running_process_names() -> set[str]:
     return running_process_snapshot().names
 
 
+@dataclass(frozen=True)
+class RunningApplication:
+    """Запущенный процесс, который можно добавить в список приложений.
+
+    name — человекочитаемое имя (описание файла или имя без расширения);
+    app_name — имя exe так, как его показывает psutil.
+    """
+
+    name: str
+    exe: str
+    pid: int
+    app_name: str
+
+
+_FILE_DESCRIPTIONS: dict[str, str] = {}
+
+
+def _file_description(path: str) -> str:
+    """Описание файла из ресурсов версии; нет ресурсов — пустая строка."""
+
+    try:
+        import win32api
+    except ImportError:
+        return ""
+
+    try:
+        translations = win32api.GetFileVersionInfo(
+            path, "\\VarFileInfo\\Translation"
+        )
+    except Exception:
+        return ""
+
+    for language, codepage in translations:
+        try:
+            value = win32api.GetFileVersionInfo(
+                path,
+                f"\\StringFileInfo\\{language:04x}{codepage:04x}\\FileDescription",
+            )
+        except Exception:
+            continue
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def _display_name(path: str) -> str:
+    """Имя для списка: описание файла, иначе имя без расширения."""
+
+    key = os.path.normcase(path)
+    cached = _FILE_DESCRIPTIONS.get(key)
+    if cached is not None:
+        return cached
+    name = _file_description(path) or Path(path).stem
+    _FILE_DESCRIPTIONS[key] = name
+    return name
+
+
+def _windows_root_dirs() -> tuple[str, ...]:
+    roots: list[str] = []
+    for variable in ("SystemRoot", "windir"):
+        value = os.environ.get(variable)
+        if not value:
+            continue
+        directory = _norm_dir(value)
+        if directory not in roots:
+            roots.append(directory)
+    return tuple(roots)
+
+
+def _inside_windows(path: str) -> bool:
+    directory = _norm_dir(Path(path).parent)
+    return any(
+        directory == root or directory.startswith(root + os.sep)
+        for root in _windows_root_dirs()
+    )
+
+
+def _inside_windows_apps(path: str) -> bool:
+    """Пакеты Store живут в WindowsApps и запускаются по AUMID, а не путём."""
+
+    return any(
+        part.casefold() == "windowsapps" for part in Path(path).parent.parts
+    )
+
+
+def _is_service_process(process: psutil.Process) -> bool:
+    """Служба или её потомок: среди родителей есть services.exe."""
+
+    try:
+        for parent in process.parents():
+            if str(parent.name()).casefold() == "services.exe":
+                return True
+    except (psutil.Error, AttributeError, TypeError):
+        return False
+    return False
+
+
+def list_running_applications(
+    processes: Iterable[psutil.Process] | None = None,
+) -> list[RunningApplication]:
+    """Приложения из запущенных процессов для диалога импорта.
+
+    Пропускает защищённые процессы, самого агента и его родителей,
+    процессы без пути exe и всё, что лежит в папке Windows. Один exe —
+    одна строка: несколько процессов Chrome не дают несколько записей.
+    ``processes`` нужен тестам; по умолчанию снимается система.
+    """
+
+    protected = _protected_pids()
+    found: dict[str, RunningApplication] = {}
+    source = processes if processes is not None else _iter_processes(
+        ["pid", "name", "exe"]
+    )
+
+    for process in source:
+        try:
+            info = process.info or {}
+            pid = int(info.get("pid", process.pid))
+            app_name = str(info.get("name") or "").strip()
+            exe = str(info.get("exe") or "").strip()
+        except (AttributeError, TypeError, ValueError, psutil.Error):
+            continue
+
+        if pid in protected or not app_name:
+            continue
+        if app_name.casefold() in PROTECTED_PROCESSES:
+            continue
+        if not exe or not os.path.isabs(exe):
+            continue
+        if Path(exe).suffix.casefold() != ".exe":
+            continue
+        if _inside_windows(exe):
+            continue
+        if _inside_windows_apps(exe):
+            continue
+        if _is_service_process(process):
+            continue
+
+        path = os.path.normpath(os.path.abspath(exe))
+        key = os.path.normcase(path)
+        if key in found:
+            continue
+        found[key] = RunningApplication(
+            name=_display_name(path),
+            exe=path,
+            pid=pid,
+            app_name=app_name,
+        )
+
+    return sorted(
+        found.values(),
+        key=lambda application: (application.name.casefold(), application.exe.casefold()),
+    )
+
+
 def _as_snapshot(
     running: ProcessSnapshot | set[str] | None,
 ) -> ProcessSnapshot | None:

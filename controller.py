@@ -28,7 +28,9 @@ from app_control import (
     AppInfo,
     OperationResult,
     ProcessSnapshot,
+    RunningApplication,
     apply_actions,
+    list_running_applications,
     running_process_snapshot,
 )
 from discovery import load_or_discover, make_id, normalize_target
@@ -39,6 +41,7 @@ DiscoverFunc = Callable[[bool], list[AppInfo]]
 ApplyFunc = Callable[..., OperationResult]
 SnapshotFunc = Callable[[], ProcessSnapshot]
 SpawnFunc = Callable[[Callable[[], None]], None]
+ListRunningFunc = Callable[[], list[RunningApplication]]
 
 
 class ManualAppError(ValueError):
@@ -72,6 +75,7 @@ class AppController:
         apply: ApplyFunc = apply_actions,
         snapshot: SnapshotFunc = running_process_snapshot,
         spawn: SpawnFunc = _spawn_thread,
+        list_running: ListRunningFunc = list_running_applications,
     ) -> None:
         self.settings_path = Path(settings_path)
         self.apps_path = Path(apps_path)
@@ -86,6 +90,7 @@ class AppController:
         self._apply = apply
         self._snapshot = snapshot
         self._spawn = spawn
+        self._list_running = list_running
         self._lock = threading.RLock()
 
     # ---------------------------------------------------------------- загрузка
@@ -260,6 +265,38 @@ class AppController:
 
         self._emit("apps", list(self.apps))
         return added
+
+    def running_applications(self) -> list[RunningApplication]:
+        """Запущенные приложения для диалога «Из запущенных…»."""
+
+        return list(self._list_running())
+
+    def is_listed(self, target: str) -> bool:
+        """Есть ли в списке приложение с таким же путём запуска."""
+
+        key = normalize_target(target)
+        with self._lock:
+            return any(normalize_target(app.target) == key for app in self.apps)
+
+    def add_running_apps(
+        self, applications: Iterable[RunningApplication]
+    ) -> tuple[list[str], list[str]]:
+        """Добавить выбранные запущенные приложения.
+
+        Возвращает (добавленные имена, ошибки). Одна ошибка не мешает
+        добавить остальные записи.
+        """
+
+        added: list[str] = []
+        errors: list[str] = []
+        for application in applications:
+            try:
+                self.add_manual_app(application.name, application.exe)
+            except ManualAppError as error:
+                errors.append(f"{application.name}: {error}")
+                continue
+            added.append(application.name)
+        return added, errors
 
     def _never_close_names(self) -> set[str]:
         """Процессы из apps.json, которые показываем, но не закрываем."""

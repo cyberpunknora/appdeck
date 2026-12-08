@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -15,6 +16,7 @@ from app_control import (
     CloseOutcome,
     ProcessSnapshot,
     _blocking_window_handles,
+    _display_name,
     _is_launcher_preset,
     _norm_dir,
     _running_dependent,
@@ -25,6 +27,7 @@ from app_control import (
     close_app,
     is_running,
     launch_app,
+    list_running_applications,
 )
 from elevation import ElevationResult, FailedProcess, ProcessIdentity
 
@@ -240,6 +243,184 @@ class UniversalMatchingTest(unittest.TestCase):
         result = apply_actions([RIOT.id], [RIOT], dry_run=True, running=snapshot)
         self.assertEqual(result.skipped, ["Riot Client"])
         self.assertEqual(result.planned_launch, [])
+
+
+class RunningApplicationsTest(unittest.TestCase):
+    @staticmethod
+    def make_process(pid: int, name: str, exe: str | None) -> mock.Mock:
+        process = mock.Mock()
+        process.pid = pid
+        process.info = {"pid": pid, "name": name, "exe": exe}
+        return process
+
+    @staticmethod
+    def patch_running(protected: set[int] | None = None):
+        return mock.patch(
+            "app_control._protected_pids",
+            return_value=set() if protected is None else protected,
+        )
+
+    def test_lists_user_apps_sorted_by_name(self) -> None:
+        processes = [
+            self.make_process(
+                10,
+                "chrome.exe",
+                r"C:\Program Files\Google\Chrome\chrome.exe",
+            ),
+            self.make_process(11, "notepad.exe", r"C:\Tools\notepad.exe"),
+        ]
+
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", side_effect=lambda path: Path(path).stem
+        ):
+            result = list_running_applications(processes)
+
+        self.assertEqual([app.name for app in result], ["chrome", "notepad"])
+        self.assertEqual(result[0].app_name, "chrome.exe")
+        self.assertEqual(result[0].pid, 10)
+        self.assertEqual(
+            result[0].exe, r"C:\Program Files\Google\Chrome\chrome.exe"
+        )
+
+    def test_protected_process_name_is_skipped(self) -> None:
+        processes = [
+            self.make_process(20, "python.exe", r"C:\Tools\python.exe"),
+            self.make_process(21, "tool.exe", r"C:\Tools\tool.exe"),
+        ]
+
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", side_effect=lambda path: Path(path).stem
+        ):
+            result = list_running_applications(processes)
+
+        self.assertEqual([app.app_name for app in result], ["tool.exe"])
+
+    def test_own_process_and_parents_are_skipped(self) -> None:
+        processes = [self.make_process(30, "tool.exe", r"C:\Tools\tool.exe")]
+
+        with self.patch_running({30}), mock.patch(
+            "app_control._display_name", side_effect=lambda path: Path(path).stem
+        ):
+            result = list_running_applications(processes)
+
+        self.assertEqual(result, [])
+
+    def test_process_without_exe_is_skipped(self) -> None:
+        processes = [self.make_process(40, "ghost.exe", None)]
+
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", side_effect=lambda path: Path(path).stem
+        ):
+            result = list_running_applications(processes)
+
+        self.assertEqual(result, [])
+
+    def test_non_absolute_or_non_exe_path_is_skipped(self) -> None:
+        processes = [
+            self.make_process(41, "MemCompression", "MemCompression"),
+            self.make_process(42, "helper.dll", r"C:\Tools\helper.dll"),
+            self.make_process(43, "tool.exe", r"C:\Tools\tool.exe"),
+        ]
+
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", side_effect=lambda path: Path(path).stem
+        ):
+            result = list_running_applications(processes)
+
+        self.assertEqual([app.app_name for app in result], ["tool.exe"])
+
+    def test_windows_folder_is_skipped(self) -> None:
+        windows = os.environ.get("SystemRoot", r"C:\Windows")
+        system_exe = str(Path(windows) / "System32" / "notepad.exe")
+        processes = [
+            self.make_process(50, "notepad.exe", system_exe),
+            self.make_process(51, "tool.exe", r"C:\Tools\tool.exe"),
+        ]
+
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", side_effect=lambda path: Path(path).stem
+        ):
+            result = list_running_applications(processes)
+
+        self.assertEqual([app.app_name for app in result], ["tool.exe"])
+
+    def test_windows_apps_package_is_skipped(self) -> None:
+        processes = [
+            self.make_process(
+                55,
+                "WindowsTerminal.exe",
+                r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\WindowsTerminal.exe",
+            ),
+            self.make_process(56, "tool.exe", r"C:\Tools\tool.exe"),
+        ]
+
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", side_effect=lambda path: Path(path).stem
+        ):
+            result = list_running_applications(processes)
+
+        self.assertEqual([app.app_name for app in result], ["tool.exe"])
+
+    def test_service_process_is_skipped(self) -> None:
+        service = self.make_process(
+            57, "warp-svc.exe", r"C:\Program Files\Cloudflare\warp-svc.exe"
+        )
+        service_parent = mock.Mock()
+        service_parent.name.return_value = "services.exe"
+        service.parents.return_value = [service_parent]
+        user_app = self.make_process(58, "tool.exe", r"C:\Tools\tool.exe")
+
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", side_effect=lambda path: Path(path).stem
+        ):
+            result = list_running_applications([service, user_app])
+
+        self.assertEqual([app.app_name for app in result], ["tool.exe"])
+
+    def test_service_child_process_is_skipped(self) -> None:
+        helper = self.make_process(
+            59,
+            "DefenderSessionHelper.exe",
+            r"C:\ProgramData\Microsoft\Windows Defender\DefenderSessionHelper.exe",
+        )
+        service_parent = mock.Mock()
+        service_parent.name.return_value = "MsMpEng.exe"
+        service_grandparent = mock.Mock()
+        service_grandparent.name.return_value = "services.exe"
+        helper.parents.return_value = [service_parent, service_grandparent]
+
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", side_effect=lambda path: Path(path).stem
+        ):
+            result = list_running_applications([helper])
+
+        self.assertEqual(result, [])
+
+    def test_same_exe_is_one_row(self) -> None:
+        processes = [
+            self.make_process(60, "tool.exe", r"C:\Apps\Tool\tool.exe"),
+            self.make_process(61, "tool.exe", r"c:\apps\tool\TOOL.exe"),
+        ]
+
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", side_effect=lambda path: Path(path).stem
+        ):
+            result = list_running_applications(processes)
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].pid, 60)
+
+    def test_display_name_falls_back_to_stem(self) -> None:
+        with mock.patch("app_control._file_description", return_value=""):
+            self.assertEqual(_display_name(r"C:\Unique\Fancy Tool.exe"), "Fancy Tool")
+
+    def test_display_name_prefers_file_description(self) -> None:
+        with mock.patch(
+            "app_control._file_description", return_value="Fancy Application"
+        ):
+            self.assertEqual(
+                _display_name(r"C:\Unique\fancy-tool.exe"), "Fancy Application"
+            )
 
 
 class LauncherGroupTest(unittest.TestCase):

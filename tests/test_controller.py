@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import controller as controller_module
-from app_control import AppInfo, OperationResult, ProcessSnapshot, apply_actions
+from app_control import AppInfo, OperationResult, ProcessSnapshot, RunningApplication, apply_actions
 from controller import AppController, ControllerEvent, ManualAppError
 from storage import load_apps_config, load_settings, save_apps_config, save_settings
 
@@ -62,6 +62,7 @@ class ControllerTestBase(unittest.TestCase):
         apply=None,
         snapshot=None,
         spawn=run_inline,
+        list_running=None,
     ) -> AppController:
         found = list(apps or [])
 
@@ -75,6 +76,7 @@ class ControllerTestBase(unittest.TestCase):
             apply=apply or apply_actions,
             snapshot=snapshot or (lambda: ProcessSnapshot()),
             spawn=spawn,
+            list_running=list_running or (lambda: []),
         )
 
 
@@ -341,6 +343,65 @@ class ManualAppTest(ControllerTestBase):
             controller.add_manual_app("Инструмент", str(exe))
 
         self.assertEqual(load_apps_config(self.apps_path)["manual_apps"], [])
+
+
+class RunningAppsTest(ControllerTestBase):
+    def make_exe(self, name: str = "tool.exe", folder: str = "Tools") -> Path:
+        directory = self.temp_dir / folder
+        directory.mkdir(parents=True, exist_ok=True)
+        exe = directory / name
+        exe.write_bytes(b"MZ")
+        return exe
+
+    def test_running_applications_uses_injected_lister(self) -> None:
+        running = [
+            RunningApplication(
+                "Мой инструмент", r"C:\Tools\tool.exe", 100, "tool.exe"
+            )
+        ]
+        controller = self.make_controller(list_running=lambda: running)
+
+        self.assertEqual(controller.running_applications(), running)
+
+    def test_is_listed_matches_normalized_path(self) -> None:
+        controller = self.make_controller(apps=[NOTEPAD])
+        controller.load_apps()
+
+        self.assertTrue(controller.is_listed(r"c:\windows\system32\NOTEPAD.exe"))
+        self.assertFalse(controller.is_listed(r"C:\Tools\notepad.exe"))
+
+    def test_add_running_apps_writes_config(self) -> None:
+        exe = self.make_exe()
+        controller = self.make_controller()
+
+        added, errors = controller.add_running_apps(
+            [RunningApplication("Мой инструмент", str(exe), 100, "tool.exe")]
+        )
+
+        self.assertEqual(added, ["Мой инструмент"])
+        self.assertEqual(errors, [])
+        self.assertEqual([app.name for app in controller.apps], ["Мой инструмент"])
+        self.assertTrue(controller.is_listed(str(exe)))
+        entry = load_apps_config(self.apps_path)["manual_apps"][0]
+        self.assertEqual(entry["name"], "Мой инструмент")
+        self.assertEqual(entry["target"], str(exe))
+
+    def test_add_running_apps_continues_after_error(self) -> None:
+        exe = self.make_exe()
+        missing = self.temp_dir / "gone.exe"
+        controller = self.make_controller()
+
+        added, errors = controller.add_running_apps(
+            [
+                RunningApplication("Нет файла", str(missing), 1, "gone.exe"),
+                RunningApplication("Есть файл", str(exe), 2, "tool.exe"),
+            ]
+        )
+
+        self.assertEqual(added, ["Есть файл"])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Нет файла", errors[0])
+        self.assertEqual([app.name for app in controller.apps], ["Есть файл"])
 
 
 class PlanTest(ControllerTestBase):
