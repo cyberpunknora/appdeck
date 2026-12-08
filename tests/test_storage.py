@@ -10,11 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from storage import (
     DEFAULT_APPS_CONFIG,
+    SETTINGS_SCHEMA_VERSION,
     StorageError,
+    UI_DEFAULTS,
     add_manual_app,
     entry_key,
     load_apps_config,
     load_settings,
+    normalize_settings,
     save_apps_config,
     save_settings,
 )
@@ -60,6 +63,57 @@ class SettingsTest(StorageTestBase):
         # Путь занят папкой: запись невозможна, но приложение не падает.
         with self.assertLogs("storage", level="WARNING"):
             self.assertFalse(save_settings(self.dir, {"selected_ids": []}))
+
+
+class NormalizeSettingsTest(StorageTestBase):
+    def test_empty_settings_get_ui_defaults_and_version(self) -> None:
+        normalized = normalize_settings({})
+
+        self.assertEqual(normalized["ui"], dict(UI_DEFAULTS))
+        self.assertEqual(normalized["schema_version"], SETTINGS_SCHEMA_VERSION)
+
+    def test_existing_keys_are_preserved(self) -> None:
+        normalized = normalize_settings(
+            {"selected_ids": ["notepad"], "warning_shown": True}
+        )
+
+        self.assertEqual(normalized["selected_ids"], ["notepad"])
+        self.assertTrue(normalized["warning_shown"])
+
+    def test_broken_ui_section_is_replaced(self) -> None:
+        for raw in (None, "on", [True]):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    normalize_settings({"ui": raw})["ui"],
+                    dict(UI_DEFAULTS),
+                )
+
+    def test_bad_value_type_falls_back_to_default(self) -> None:
+        normalized = normalize_settings({"ui": {"show_log": "нет"}})
+
+        self.assertIs(normalized["ui"]["show_log"], True)
+
+    def test_unknown_ui_keys_are_kept(self) -> None:
+        normalized = normalize_settings(
+            {"ui": {"show_log": False, "theme": "dark"}}
+        )
+
+        self.assertIs(normalized["ui"]["show_log"], False)
+        self.assertEqual(normalized["ui"]["theme"], "dark")
+
+    def test_newer_schema_version_is_not_downgraded(self) -> None:
+        normalized = normalize_settings({"schema_version": 99})
+
+        self.assertEqual(normalized["schema_version"], 99)
+
+    def test_junk_schema_version_is_replaced(self) -> None:
+        for raw in (None, "1", True, 0):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    normalize_settings({"schema_version": raw})["schema_version"],
+                    SETTINGS_SCHEMA_VERSION,
+                )
+
 
 
 class AppsConfigTest(StorageTestBase):

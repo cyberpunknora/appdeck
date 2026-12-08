@@ -16,7 +16,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSize, Qt, QTimer
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QModelIndex,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -27,6 +34,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QDialog,
     QFileDialog,
     QGroupBox,
@@ -317,6 +325,57 @@ class RunningAppsDialog(QDialog):
         return True
 
 
+class SettingsDialog(QDialog):
+    """Настройки интерфейса.
+
+    Изменения применяются сразу: диалог только сообщает о переключении,
+    сохранением и видимостью журнала занимается окно.
+    """
+
+    setting_changed = Signal(str, bool)
+
+    def __init__(
+        self, settings: dict[str, Any], parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Настройки")
+        self.setModal(True)
+        self.resize(460, 170)
+
+        main = QVBoxLayout(self)
+        main.setContentsMargins(16, 16, 16, 12)
+        main.setSpacing(8)
+
+        heading = QLabel("Интерфейс")
+        heading.setObjectName("settingsHeading")
+        main.addWidget(heading)
+
+        self.show_log_checkbox = QCheckBox("Показывать журнал событий")
+        self.show_log_checkbox.setChecked(bool(settings.get("show_log", True)))
+        self.show_log_checkbox.toggled.connect(self._on_show_log_toggled)
+        main.addWidget(self.show_log_checkbox)
+
+        hint = QLabel(
+            "Журнал остаётся в памяти и не теряется: после включения "
+            "видны события текущего сеанса."
+        )
+        hint.setObjectName("settingsHint")
+        hint.setWordWrap(True)
+        main.addWidget(hint)
+
+        main.addStretch(1)
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        self.close_button = QPushButton("Закрыть")
+        self.close_button.clicked.connect(self.accept)
+        footer.addWidget(self.close_button)
+        main.addLayout(footer)
+
+    def _on_show_log_toggled(self, checked: bool) -> None:
+        self.setting_changed.emit("show_log", checked)
+
+
 class AppTableModel(QAbstractTableModel):
     """Плоская модель таблицы приложений.
 
@@ -470,6 +529,7 @@ class App(QMainWindow):
 
         self._build_ui()
         self._apply_theme()
+        self._apply_ui_settings()
 
         if self.controller.start():
             self.status_label.setText("Загрузка списка приложений...")
@@ -534,9 +594,12 @@ class App(QMainWindow):
         top.addWidget(self.add_button)
 
         self.settings_button = QToolButton()
-        self.settings_button.setText("Настройки")
-        self.settings_button.setEnabled(False)
-        self.settings_button.setToolTip("Настройки появятся на шаге 10")
+        self.settings_button.setObjectName("iconButton")
+        self.settings_button.setIcon(QIcon(str(ASSETS_DIR / "settings.svg")))
+        self.settings_button.setIconSize(QSize(16, 16))
+        self.settings_button.setFixedSize(30, 30)
+        self.settings_button.setToolTip("Настройки")
+        self.settings_button.clicked.connect(self._on_settings)
         top.addWidget(self.settings_button)
 
         layout.addLayout(top)
@@ -597,6 +660,8 @@ class App(QMainWindow):
         self.log_text.setReadOnly(True)
         self.log_text.setMaximumBlockCount(2000)
         log_layout.addWidget(self.log_text)
+        self.log_box = log_box
+        self._log_sizes: list[int] | None = None
         self.splitter.addWidget(log_box)
 
         self.splitter.setStretchFactor(0, 1)
@@ -652,6 +717,12 @@ class App(QMainWindow):
                 padding: 0;
             }
             QLabel#refreshStatus {
+                color: #57606a;
+            }
+            QLabel#settingsHeading {
+                font-weight: 600;
+            }
+            QLabel#settingsHint {
                 color: #57606a;
             }
             QPushButton:disabled, QToolButton:disabled {
@@ -959,6 +1030,32 @@ class App(QMainWindow):
         self.status_label.setText("Ошибка")
         self._log("Ошибка: " + message)
         QMessageBox.critical(self, "Ошибка", message)
+
+    # -------------------------------------------------------------- настройки
+
+    def _on_settings(self) -> None:
+        dialog = SettingsDialog(self.controller.ui_settings(), self)
+        dialog.setting_changed.connect(self._on_setting_changed)
+        dialog.exec()
+
+    def _on_setting_changed(self, key: str, value: bool) -> None:
+        if not self.controller.set_ui_setting(key, value):
+            self._log(f"Не удалось сохранить настройку «{key}»")
+            return
+        self._apply_ui_settings()
+
+    def _apply_ui_settings(self) -> None:
+        """Применить настройки интерфейса к уже построенному окну."""
+
+        show_log = bool(self.controller.ui_settings().get("show_log", True))
+        if show_log:
+            if self.log_box.isHidden():
+                self.log_box.setVisible(True)
+                if self._log_sizes:
+                    self.splitter.setSizes(self._log_sizes)
+        elif not self.log_box.isHidden():
+            self._log_sizes = self.splitter.sizes()
+            self.log_box.setVisible(False)
 
     # ------------------------------------------------------------- оформление
 

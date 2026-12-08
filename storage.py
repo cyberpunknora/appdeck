@@ -18,6 +18,15 @@ BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = BASE_DIR / "settings.json"
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 
+SETTINGS_SCHEMA_VERSION = 1
+
+# Настройки интерфейса: ключ → безопасное умолчание. Тип умолчания задаёт
+# допустимый тип значения. Список расширяется следующими шагами (путь,
+# тема), старые файлы без секции ui получают умолчания при загрузке.
+UI_DEFAULTS: dict[str, Any] = {
+    "show_log": True,
+}
+
 DEFAULT_APPS_CONFIG: dict[str, Any] = {
     "manual_apps": [],
     "never_close_processes": [],
@@ -85,6 +94,35 @@ def load_settings(path: Path = SETTINGS_PATH) -> dict[str, Any]:
     except StorageError as error:
         LOG.warning("Не удалось прочитать настройки: %s", error)
         return {}
+
+
+def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
+    """Привести настройки к текущей схеме, не теряя незнакомые ключи.
+
+    Секция ``ui`` получает недостающие умолчания, значения неверного типа
+    заменяются умолчаниями. Ключи, которых эта версия ещё не знает,
+    сохраняются: файл может быть записан более новой версией приложения.
+    ``schema_version`` не понижается.
+    """
+
+    normalized = dict(data)
+
+    raw_ui = normalized.get("ui")
+    ui = dict(raw_ui) if isinstance(raw_ui, dict) else {}
+    for key, default in UI_DEFAULTS.items():
+        value = ui.get(key, default)
+        ui[key] = value if type(value) is type(default) else default
+    normalized["ui"] = ui
+
+    version = normalized.get("schema_version")
+    if (
+        not isinstance(version, int)
+        or isinstance(version, bool)
+        or version < SETTINGS_SCHEMA_VERSION
+    ):
+        version = SETTINGS_SCHEMA_VERSION
+    normalized["schema_version"] = version
+    return normalized
 
 
 def save_settings(path: Path, settings: dict[str, Any]) -> bool:

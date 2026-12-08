@@ -35,6 +35,7 @@ from gui_qt import (  # noqa: E402
     App,
     AppTableModel,
     RunningAppsDialog,
+    SettingsDialog,
     refresh_age_text,
     refresh_tooltip,
 )
@@ -138,6 +139,19 @@ class FakeController:
 
     def acknowledge_warning(self) -> None:
         self.settings["warning_shown"] = True
+
+    def ui_settings(self) -> dict[str, Any]:
+        ui = self.settings.get("ui")
+        ui = dict(ui) if isinstance(ui, dict) else {}
+        return {"show_log": ui.get("show_log", True)}
+
+    def set_ui_setting(self, key: str, value: Any) -> bool:
+        if key != "show_log" or not isinstance(value, bool):
+            return False
+        ui = self.settings.setdefault("ui", {})
+        ui[key] = value
+        self.saved += 1
+        return True
 
     def save_settings(self) -> bool:
         self.saved += 1
@@ -396,6 +410,71 @@ class GuiQtTest(unittest.TestCase):
             self.window.refresh_label.text(), "обновлено только что"
         )
         self.assertIn("Обновлено:", self.window.refresh_label.toolTip())
+
+    def test_settings_button_is_icon_only_and_enabled(self) -> None:
+        self.assertTrue(self.window.settings_button.isEnabled())
+        self.assertEqual(self.window.settings_button.text(), "")
+        self.assertFalse(self.window.settings_button.icon().isNull())
+        self.assertEqual(self.window.settings_button.toolTip(), "Настройки")
+
+    def test_log_is_visible_by_default(self) -> None:
+        self.assertFalse(self.window.log_box.isHidden())
+
+    def test_log_is_hidden_when_setting_disabled(self) -> None:
+        self.controller.settings["ui"] = {"show_log": False}
+        window = App(self.controller)  # type: ignore[arg-type]
+        self.addCleanup(window.deleteLater)
+
+        self.assertTrue(window.log_box.isHidden())
+
+    def test_setting_change_hides_and_shows_log(self) -> None:
+        self.window.show()
+        self.application.processEvents()
+
+        self.window._on_setting_changed("show_log", False)
+
+        self.assertTrue(self.window.log_box.isHidden())
+        self.assertFalse(self.controller.ui_settings()["show_log"])
+        self.assertEqual(self.controller.saved, 1)
+
+        self.window._on_setting_changed("show_log", True)
+
+        self.assertFalse(self.window.log_box.isHidden())
+        self.assertTrue(self.controller.ui_settings()["show_log"])
+
+    def test_failed_setting_change_is_logged(self) -> None:
+        with patch.object(
+            self.controller, "set_ui_setting", return_value=False
+        ):
+            self.window._on_setting_changed("show_log", False)
+
+        self.assertFalse(self.window.log_box.isHidden())
+        self.assertIn("Не удалось сохранить", self.window.log_text.toPlainText())
+
+    def test_settings_dialog_shows_state_and_emits_changes(self) -> None:
+        dialog = SettingsDialog({"show_log": False}, self.window)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertFalse(dialog.show_log_checkbox.isChecked())
+
+        emitted: list[tuple[str, bool]] = []
+        dialog.setting_changed.connect(
+            lambda key, value: emitted.append((key, value))
+        )
+        dialog.show_log_checkbox.setChecked(True)
+
+        self.assertEqual(emitted, [("show_log", True)])
+
+    def test_settings_dialog_closes_without_extra_save(self) -> None:
+        dialog = SettingsDialog({"show_log": True}, self.window)
+        self.addCleanup(dialog.deleteLater)
+
+        dialog.show_log_checkbox.setChecked(False)
+        dialog.close_button.click()
+
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        self.assertEqual(self.controller.saved, 0)
+
 
 
 class RefreshAgeTextTest(unittest.TestCase):

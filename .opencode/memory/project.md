@@ -23,8 +23,7 @@
   `--ui tk` — запасной Tk).
 - `gui.py` — Tkinter-интерфейс, потоки, `queue.Queue`.
 - `gui_qt.py` — Qt (PySide6): `AppTableModel`, `QTableView`, журнал,
-  статусбар, `RunningAppsDialog`; без бизнес-логики. Диалоги добавления
-  идут через `QFileDialog`/`QDialog`.
+  статусбар, `RunningAppsDialog`, `SettingsDialog`; без бизнес-логики.
 - `ui/` — визуальный слой (шаг 18): `theme.py` (токены, темы, QSS),
   `icons.py`, `widgets.py`; не импортирует бизнес-модули.
 - `assets/icons/` — будущие SVG-иконки статусов и действий.

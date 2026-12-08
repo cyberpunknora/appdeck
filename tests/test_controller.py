@@ -14,7 +14,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import controller as controller_module
 from app_control import AppInfo, OperationResult, ProcessSnapshot, RunningApplication, apply_actions
 from controller import AppController, ControllerEvent, ManualAppError
-from storage import load_apps_config, load_settings, save_apps_config, save_settings
+from storage import (
+    SETTINGS_SCHEMA_VERSION,
+    load_apps_config,
+    load_settings,
+    save_apps_config,
+    save_settings,
+)
 
 NOTEPAD = AppInfo(
     id="notepad",
@@ -842,6 +848,45 @@ class SettingsTest(ControllerTestBase):
         controller = self.make_controller(snapshot=lambda: marker)
 
         self.assertIs(controller.refresh_snapshot(), marker)
+
+    def test_ui_settings_have_safe_defaults(self) -> None:
+        controller = self.make_controller()
+
+        self.assertEqual(controller.ui_settings(), {"show_log": True})
+
+    def test_set_ui_setting_is_saved_immediately(self) -> None:
+        controller = self.make_controller()
+
+        self.assertTrue(controller.set_ui_setting("show_log", False))
+
+        raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertIs(raw["ui"]["show_log"], False)
+        self.assertEqual(raw["schema_version"], SETTINGS_SCHEMA_VERSION)
+        self.assertFalse(self.make_controller().ui_settings()["show_log"])
+
+    def test_unknown_ui_setting_is_rejected(self) -> None:
+        controller = self.make_controller()
+
+        self.assertFalse(controller.set_ui_setting("show_logs", False))
+        self.assertFalse(self.settings_path.exists())
+
+    def test_wrong_ui_setting_type_is_rejected(self) -> None:
+        controller = self.make_controller()
+
+        self.assertFalse(controller.set_ui_setting("show_log", "нет"))
+        self.assertEqual(controller.ui_settings()["show_log"], True)
+        self.assertFalse(self.settings_path.exists())
+
+    def test_flat_settings_survive_ui_change(self) -> None:
+        save_settings(self.settings_path, {"graceful_close": False})
+        controller = self.make_controller()
+
+        self.assertTrue(controller.set_ui_setting("show_log", False))
+
+        raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertIs(raw["graceful_close"], False)
+        self.assertIs(raw["ui"]["show_log"], False)
+
 
 
 class ArchitectureTest(unittest.TestCase):

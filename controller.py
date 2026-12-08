@@ -96,7 +96,9 @@ class AppController:
         self.apps_path = Path(apps_path)
         self.events: queue.Queue[ControllerEvent] = queue.Queue()
 
-        self.settings = storage.load_settings(self.settings_path)
+        self.settings = storage.normalize_settings(
+            storage.load_settings(self.settings_path)
+        )
         self.selected_ids: set[str] = self._load_selection()
         self.apps: list[AppInfo] = []
         self.busy = False
@@ -504,6 +506,32 @@ class AppController:
 
     # -------------------------------------------------------------- настройки
 
+    def ui_settings(self) -> dict[str, Any]:
+        """Настройки интерфейса с безопасными умолчаниями."""
+
+        return dict(storage.normalize_settings(self.settings)["ui"])
+
+    def set_ui_setting(self, key: str, value: Any) -> bool:
+        """Изменить настройку интерфейса и сразу сохранить файл.
+
+        False — ключ неизвестен, тип значения не совпадает с умолчанием
+        или запись не удалась. Неизвестные ключи не создаются: иначе опечатка
+        в имени превращалась бы в мусор в settings.json.
+        """
+
+        if key not in storage.UI_DEFAULTS:
+            return False
+        default = storage.UI_DEFAULTS[key]
+        if type(value) is not type(default):
+            return False
+
+        with self._lock:
+            raw_ui = self.settings.get("ui")
+            ui = dict(raw_ui) if isinstance(raw_ui, dict) else {}
+            ui[key] = value
+            self.settings["ui"] = ui
+        return self.save_settings()
+
     def needs_warning(self) -> bool:
         """Показывать ли предупреждение о закрытии невыбранных приложений."""
 
@@ -518,6 +546,7 @@ class AppController:
 
         with self._lock:
             self.settings["selected_ids"] = sorted(self.selected_ids)
+            self.settings = storage.normalize_settings(self.settings)
             settings = dict(self.settings)
         return storage.save_settings(self.settings_path, settings)
 
