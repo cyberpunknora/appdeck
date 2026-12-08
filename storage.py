@@ -20,11 +20,23 @@ APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 
 SETTINGS_SCHEMA_VERSION = 1
 
+# Ширины перетаскиваемых колонок. Галочка остаётся фиксированной,
+# поэтому её ширина не хранится.
+COLUMN_WIDTH_DEFAULTS: dict[str, int] = {
+    "status": 110,
+    "name": 320,
+    "path": 300,
+}
+MIN_COLUMN_WIDTH = 40
+MAX_COLUMN_WIDTH = 4000
+
 # Настройки интерфейса: ключ → безопасное умолчание. Тип умолчания задаёт
-# допустимый тип значения. Список расширяется следующими шагами (путь,
-# тема), старые файлы без секции ui получают умолчания при загрузке.
+# допустимый тип значения. Список расширяется следующими шагами (тема),
+# старые файлы без секции ui получают умолчания при загрузке.
 UI_DEFAULTS: dict[str, Any] = {
     "show_log": True,
+    "show_path": False,
+    "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
 }
 
 DEFAULT_APPS_CONFIG: dict[str, Any] = {
@@ -96,6 +108,24 @@ def load_settings(path: Path = SETTINGS_PATH) -> dict[str, Any]:
         return {}
 
 
+def normalize_column_widths(value: Any) -> dict[str, int]:
+    """Ширины колонок: известные ключи, целые пиксели в разумных границах.
+
+    Неизвестные ключи отбрасываются, мусор заменяется умолчаниями: файл
+    настроек может быть испорчен вручную или записан другой версией.
+    """
+
+    widths = dict(COLUMN_WIDTH_DEFAULTS)
+    if not isinstance(value, dict):
+        return widths
+
+    for key, default in COLUMN_WIDTH_DEFAULTS.items():
+        width = value.get(key)
+        if isinstance(width, int) and not isinstance(width, bool):
+            widths[key] = min(max(width, MIN_COLUMN_WIDTH), MAX_COLUMN_WIDTH)
+    return widths
+
+
 def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     """Привести настройки к текущей схеме, не теряя незнакомые ключи.
 
@@ -112,6 +142,7 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     for key, default in UI_DEFAULTS.items():
         value = ui.get(key, default)
         ui[key] = value if type(value) is type(default) else default
+    ui["column_widths"] = normalize_column_widths(ui.get("column_widths"))
     normalized["ui"] = ui
 
     version = normalized.get("schema_version")

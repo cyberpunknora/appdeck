@@ -74,6 +74,11 @@ COLUMN_PATH = 3
 HEADERS = ("✓", "Статусы", "Приложение", "Путь")
 ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
 REFRESH_STATUS_INTERVAL_MS = 30_000
+CHECK_COLUMN_WIDTH = 44
+DEFAULT_STATUS_WIDTH = 110
+DEFAULT_NAME_WIDTH = 320
+DEFAULT_PATH_WIDTH = 300
+COLUMN_WIDTH_SAVE_DELAY_MS = 500
 
 
 def _plural(count: int, one: str, few: str, many: str) -> str:
@@ -340,7 +345,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Настройки")
         self.setModal(True)
-        self.resize(460, 170)
+        self.resize(460, 200)
 
         main = QVBoxLayout(self)
         main.setContentsMargins(16, 16, 16, 12)
@@ -355,9 +360,17 @@ class SettingsDialog(QDialog):
         self.show_log_checkbox.toggled.connect(self._on_show_log_toggled)
         main.addWidget(self.show_log_checkbox)
 
+        self.show_path_checkbox = QCheckBox("Показывать колонку «Путь»")
+        self.show_path_checkbox.setChecked(
+            bool(settings.get("show_path", False))
+        )
+        self.show_path_checkbox.toggled.connect(self._on_show_path_toggled)
+        main.addWidget(self.show_path_checkbox)
+
         hint = QLabel(
             "Журнал остаётся в памяти и не теряется: после включения "
-            "видны события текущего сеанса."
+            "видны события текущего сеанса. Ширины колонок сохраняются "
+            "сами."
         )
         hint.setObjectName("settingsHint")
         hint.setWordWrap(True)
@@ -374,6 +387,9 @@ class SettingsDialog(QDialog):
 
     def _on_show_log_toggled(self, checked: bool) -> None:
         self.setting_changed.emit("show_log", checked)
+
+    def _on_show_path_toggled(self, checked: bool) -> None:
+        self.setting_changed.emit("show_path", checked)
 
 
 class AppTableModel(QAbstractTableModel):
@@ -634,6 +650,7 @@ class App(QMainWindow):
         )
         self.table.setAlternatingRowColors(False)
         self.table.setShowGrid(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(28)
 
@@ -644,13 +661,18 @@ class App(QMainWindow):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(COLUMN_CHECK, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(
-            COLUMN_STATUS, QHeaderView.ResizeMode.ResizeToContents
+            COLUMN_STATUS, QHeaderView.ResizeMode.Interactive
         )
-        header.setSectionResizeMode(COLUMN_NAME, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(COLUMN_NAME, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(COLUMN_PATH, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(COLUMN_CHECK, 44)
-        self.table.setColumnWidth(COLUMN_PATH, 300)
-        self.table.setColumnHidden(COLUMN_PATH, True)
+        self.table.setColumnWidth(COLUMN_CHECK, CHECK_COLUMN_WIDTH)
+        header.sectionResized.connect(self._on_section_resized)
+
+        self._applying_column_widths = False
+        self._column_save_timer = QTimer(self)
+        self._column_save_timer.setSingleShot(True)
+        self._column_save_timer.setInterval(COLUMN_WIDTH_SAVE_DELAY_MS)
+        self._column_save_timer.timeout.connect(self._save_column_widths)
         self.splitter.addWidget(self.table)
 
         log_box = QGroupBox("Журнал")
@@ -1047,7 +1069,9 @@ class App(QMainWindow):
     def _apply_ui_settings(self) -> None:
         """Применить настройки интерфейса к уже построенному окну."""
 
-        show_log = bool(self.controller.ui_settings().get("show_log", True))
+        settings = self.controller.ui_settings()
+
+        show_log = bool(settings.get("show_log", True))
         if show_log:
             if self.log_box.isHidden():
                 self.log_box.setVisible(True)
@@ -1056,6 +1080,65 @@ class App(QMainWindow):
         elif not self.log_box.isHidden():
             self._log_sizes = self.splitter.sizes()
             self.log_box.setVisible(False)
+
+        self.table.setColumnHidden(
+            COLUMN_PATH, not bool(settings.get("show_path", False))
+        )
+
+        widths = settings.get("column_widths")
+        if not isinstance(widths, dict):
+            widths = {}
+        self._applying_column_widths = True
+        try:
+            self.table.setColumnWidth(
+                COLUMN_STATUS,
+                int(widths.get("status", DEFAULT_STATUS_WIDTH)),
+            )
+            self.table.setColumnWidth(
+                COLUMN_NAME, int(widths.get("name", DEFAULT_NAME_WIDTH))
+            )
+            self.table.setColumnWidth(
+                COLUMN_PATH, int(widths.get("path", DEFAULT_PATH_WIDTH))
+            )
+        finally:
+            self._applying_column_widths = False
+
+    def _on_section_resized(
+        self, section: int, old_size: int, new_size: int
+    ) -> None:
+        """Запомнить новую ширину колонки после перетаскивания."""
+
+        if self._applying_column_widths:
+            return
+        if section not in (COLUMN_STATUS, COLUMN_NAME, COLUMN_PATH):
+            return
+        self._column_save_timer.start()
+
+    def _save_column_widths(self) -> None:
+        current = self.controller.ui_settings().get("column_widths")
+        stored = current if isinstance(current, dict) else {}
+        widths = {
+            "status": self._column_width(
+                COLUMN_STATUS, int(stored.get("status", DEFAULT_STATUS_WIDTH))
+            ),
+            "name": self._column_width(
+                COLUMN_NAME, int(stored.get("name", DEFAULT_NAME_WIDTH))
+            ),
+            "path": self._column_width(
+                COLUMN_PATH, int(stored.get("path", DEFAULT_PATH_WIDTH))
+            ),
+        }
+        if widths == current:
+            return
+        if not self.controller.set_ui_setting("column_widths", widths):
+            self._log("Не удалось сохранить ширины колонок")
+
+    def _column_width(self, column: int, fallback: int) -> int:
+        """Ширина видимой колонки; у скрытой Qt хранит 0 — берём сохранённую."""
+
+        if self.table.isColumnHidden(column):
+            return fallback
+        return self.table.columnWidth(column) or fallback
 
     # ------------------------------------------------------------- оформление
 
@@ -1094,6 +1177,9 @@ class App(QMainWindow):
         LOG.info(message)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self._column_save_timer.isActive():
+            self._column_save_timer.stop()
+            self._save_column_widths()
         self.controller.save_settings()
         super().closeEvent(event)
 

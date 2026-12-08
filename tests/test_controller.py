@@ -852,7 +852,18 @@ class SettingsTest(ControllerTestBase):
     def test_ui_settings_have_safe_defaults(self) -> None:
         controller = self.make_controller()
 
-        self.assertEqual(controller.ui_settings(), {"show_log": True})
+        self.assertEqual(
+            controller.ui_settings(),
+            {
+                "show_log": True,
+                "show_path": False,
+                "column_widths": {
+                    "status": 110,
+                    "name": 320,
+                    "path": 300,
+                },
+            },
+        )
 
     def test_set_ui_setting_is_saved_immediately(self) -> None:
         controller = self.make_controller()
@@ -886,6 +897,32 @@ class SettingsTest(ControllerTestBase):
         raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
         self.assertIs(raw["graceful_close"], False)
         self.assertIs(raw["ui"]["show_log"], False)
+
+    def test_column_widths_are_normalized_before_save(self) -> None:
+        controller = self.make_controller()
+
+        self.assertTrue(
+            controller.set_ui_setting(
+                "column_widths",
+                {"status": 5, "path": 99999, "bogus": "wide"},
+            )
+        )
+
+        raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            raw["ui"]["column_widths"],
+            {"status": 40, "name": 320, "path": 4000},
+        )
+        self.assertEqual(
+            self.make_controller().ui_settings()["column_widths"],
+            {"status": 40, "name": 320, "path": 4000},
+        )
+
+    def test_column_widths_reject_non_dict(self) -> None:
+        controller = self.make_controller()
+
+        self.assertFalse(controller.set_ui_setting("column_widths", 300))
+        self.assertFalse(self.settings_path.exists())
 
 
 

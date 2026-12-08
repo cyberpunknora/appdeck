@@ -30,6 +30,7 @@ from app_control import (  # noqa: E402
 from controller import AppController, ManualAppError  # noqa: E402
 from gui_qt import (  # noqa: E402
     COLUMN_CHECK,
+    COLUMN_NAME,
     COLUMN_PATH,
     COLUMN_STATUS,
     App,
@@ -143,10 +144,26 @@ class FakeController:
     def ui_settings(self) -> dict[str, Any]:
         ui = self.settings.get("ui")
         ui = dict(ui) if isinstance(ui, dict) else {}
-        return {"show_log": ui.get("show_log", True)}
+        widths = ui.get("column_widths")
+        widths = dict(widths) if isinstance(widths, dict) else {}
+        return {
+            "show_log": ui.get("show_log", True),
+            "show_path": ui.get("show_path", False),
+            "column_widths": {
+                "status": widths.get("status", 110),
+                "name": widths.get("name", 320),
+                "path": widths.get("path", 300),
+            },
+        }
 
     def set_ui_setting(self, key: str, value: Any) -> bool:
-        if key != "show_log" or not isinstance(value, bool):
+        if key in ("show_log", "show_path"):
+            if not isinstance(value, bool):
+                return False
+        elif key == "column_widths":
+            if not isinstance(value, dict):
+                return False
+        else:
             return False
         ui = self.settings.setdefault("ui", {})
         ui[key] = value
@@ -474,6 +491,87 @@ class GuiQtTest(unittest.TestCase):
 
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
         self.assertEqual(self.controller.saved, 0)
+
+    def test_show_path_setting_reveals_column(self) -> None:
+        self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
+
+        self.window._on_setting_changed("show_path", True)
+
+        self.assertFalse(self.window.table.isColumnHidden(COLUMN_PATH))
+        self.assertTrue(self.controller.ui_settings()["show_path"])
+
+        self.window._on_setting_changed("show_path", False)
+
+        self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
+
+    def test_saved_column_widths_are_applied(self) -> None:
+        self.controller.settings["ui"] = {
+            "show_path": True,
+            "column_widths": {"status": 150, "name": 260, "path": 420},
+        }
+        window = App(self.controller)  # type: ignore[arg-type]
+        self.addCleanup(window.deleteLater)
+
+        self.assertEqual(window.table.columnWidth(COLUMN_STATUS), 150)
+        self.assertEqual(window.table.columnWidth(COLUMN_NAME), 260)
+        self.assertEqual(window.table.columnWidth(COLUMN_PATH), 420)
+        self.assertFalse(window.table.isColumnHidden(COLUMN_PATH))
+
+    def test_column_resize_is_saved(self) -> None:
+        self.window.table.setColumnWidth(COLUMN_STATUS, 160)
+        self.window.table.setColumnWidth(COLUMN_NAME, 280)
+        self.window._column_save_timer.stop()
+        self.window._save_column_widths()
+
+        widths = self.controller.ui_settings()["column_widths"]
+        self.assertEqual(widths["status"], 160)
+        self.assertEqual(widths["name"], 280)
+        self.assertEqual(widths["path"], 300)
+
+    def test_hidden_path_width_is_not_lost_on_status_resize(self) -> None:
+        self.window._on_setting_changed("show_path", True)
+        self.window.table.setColumnWidth(COLUMN_PATH, 380)
+        self.window._column_save_timer.stop()
+        self.window._save_column_widths()
+
+        self.window._on_setting_changed("show_path", False)
+        self.window.table.setColumnWidth(COLUMN_STATUS, 140)
+        self.window._column_save_timer.stop()
+        self.window._save_column_widths()
+
+        widths = self.controller.ui_settings()["column_widths"]
+        self.assertEqual(widths["status"], 140)
+        self.assertEqual(widths["name"], 320)
+        self.assertEqual(widths["path"], 380)
+
+    def test_path_column_has_full_target_and_tooltip(self) -> None:
+        model = self.window.model
+        model.set_apps(APPS)
+        index = model.index(0, COLUMN_PATH)
+
+        self.assertEqual(model.data(index), APPS[0].target)
+        self.assertEqual(
+            model.data(index, Qt.ItemDataRole.ToolTipRole), APPS[0].target
+        )
+
+    def test_table_elides_long_cells(self) -> None:
+        self.assertEqual(
+            self.window.table.textElideMode(), Qt.TextElideMode.ElideRight
+        )
+
+    def test_settings_dialog_emits_path_toggle(self) -> None:
+        dialog = SettingsDialog({"show_path": True}, self.window)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertTrue(dialog.show_path_checkbox.isChecked())
+
+        emitted: list[tuple[str, bool]] = []
+        dialog.setting_changed.connect(
+            lambda key, value: emitted.append((key, value))
+        )
+        dialog.show_path_checkbox.setChecked(False)
+
+        self.assertEqual(emitted, [("show_path", False)])
 
 
 

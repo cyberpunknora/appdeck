@@ -524,6 +524,8 @@ class AppController:
         default = storage.UI_DEFAULTS[key]
         if type(value) is not type(default):
             return False
+        if key == "column_widths":
+            value = storage.normalize_column_widths(value)
 
         with self._lock:
             raw_ui = self.settings.get("ui")

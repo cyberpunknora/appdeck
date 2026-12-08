@@ -9,7 +9,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from storage import (
+    COLUMN_WIDTH_DEFAULTS,
     DEFAULT_APPS_CONFIG,
+    MAX_COLUMN_WIDTH,
+    MIN_COLUMN_WIDTH,
     SETTINGS_SCHEMA_VERSION,
     StorageError,
     UI_DEFAULTS,
@@ -17,6 +20,7 @@ from storage import (
     entry_key,
     load_apps_config,
     load_settings,
+    normalize_column_widths,
     normalize_settings,
     save_apps_config,
     save_settings,
@@ -113,6 +117,80 @@ class NormalizeSettingsTest(StorageTestBase):
                     normalize_settings({"schema_version": raw})["schema_version"],
                     SETTINGS_SCHEMA_VERSION,
                 )
+
+    def test_column_widths_get_defaults(self) -> None:
+        normalized = normalize_settings({})
+
+        self.assertEqual(
+            normalized["ui"]["column_widths"], dict(COLUMN_WIDTH_DEFAULTS)
+        )
+
+    def test_column_widths_are_validated(self) -> None:
+        normalized = normalize_settings(
+            {
+                "ui": {
+                    "column_widths": {
+                        "status": 150,
+                        "path": True,
+                        "bogus": 100,
+                    }
+                }
+            }
+        )
+
+        self.assertEqual(
+            normalized["ui"]["column_widths"],
+            {"status": 150, "name": 320, "path": 300},
+        )
+
+    def test_column_widths_are_clamped(self) -> None:
+        normalized = normalize_settings(
+            {"ui": {"column_widths": {"status": 1, "path": 100_000}}}
+        )
+
+        self.assertEqual(
+            normalized["ui"]["column_widths"],
+            {
+                "status": MIN_COLUMN_WIDTH,
+                "name": 320,
+                "path": MAX_COLUMN_WIDTH,
+            },
+        )
+
+    def test_show_path_defaults_to_false(self) -> None:
+        self.assertIs(normalize_settings({})["ui"]["show_path"], False)
+        self.assertIs(
+            normalize_settings({"ui": {"show_path": "да"}})["ui"]["show_path"],
+            False,
+        )
+        self.assertIs(
+            normalize_settings({"ui": {"show_path": True}})["ui"]["show_path"],
+            True,
+        )
+
+
+class NormalizeColumnWidthsTest(unittest.TestCase):
+    def test_non_dict_gives_defaults(self) -> None:
+        for raw in (None, "wide", [300], 300):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    normalize_column_widths(raw), dict(COLUMN_WIDTH_DEFAULTS)
+                )
+
+    def test_bool_is_not_a_width(self) -> None:
+        self.assertEqual(
+            normalize_column_widths({"status": True, "path": False}),
+            dict(COLUMN_WIDTH_DEFAULTS),
+        )
+
+    def test_result_is_a_new_dict(self) -> None:
+        first = normalize_column_widths({"status": 200})
+        first["status"] = 999
+
+        self.assertEqual(
+            normalize_column_widths({})["status"],
+            COLUMN_WIDTH_DEFAULTS["status"],
+        )
 
 
 
