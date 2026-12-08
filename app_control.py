@@ -38,14 +38,16 @@ PROTECTED_PROCESSES = {
 # но закрывать их запрещено. Закрытие OpenCode убило бы текущую сессию агента.
 NEVER_CLOSE_PROCESSES = {"opencode.exe"}
 
-# Системные компоненты и административные утилиты. Их видно в списке и можно
-# запускать, но закрывать нельзя: это не рабочие приложения пользователя.
+# Системные компоненты, консоли и административные утилиты. Их видно в
+# списке и можно запускать, но закрывать нельзя: это не рабочие приложения
+# пользователя, а закрытие консоли может уронить запущенные в ней процессы.
 # Это отдельный список — PROTECTED_PROCESSES вообще не показываются.
 SYSTEM_PROTECTED_EXECUTABLES = {
     "cmd.exe",
     "powershell.exe",
     "powershell_ise.exe",
     "pwsh.exe",
+    "windowsterminal.exe",
     "regedit.exe",
     "taskmgr.exe",
     "mmc.exe",
@@ -308,14 +310,11 @@ def _iter_processes(attrs: list[str]):
 def running_process_snapshot() -> ProcessSnapshot:
     """Один проход по процессам: имена и каталоги запущенных exe."""
 
-    protected = _protected_pids()
     names: set[str] = set()
     by_dir: dict[str, list[str]] = {}
 
     for process in _iter_processes(["pid", "name", "exe"]):
         try:
-            if process.info["pid"] in protected:
-                continue
             name = (process.info.get("name") or "").casefold()
             if not name or name in PROTECTED_PROCESSES:
                 continue
@@ -669,52 +668,21 @@ def has_listed_ancestor(
     return False
 
 
-def _window_owner(
-    pid: int,
-    process_factory: Callable[[int], psutil.Process],
-) -> tuple[psutil.Process | None, bool]:
-    """Процесс, которому принадлежит окно, и признак консольного окна.
-
-    У классической консоли окно принадлежит ``conhost.exe``, а само
-    приложение — его родитель. Возвращаем именно приложение.
-    """
-
-    try:
-        process = process_factory(pid)
-    except (psutil.Error, OSError):
-        return None, False
-
-    try:
-        name = str(process.name()).casefold()
-    except (psutil.Error, OSError):
-        name = ""
-
-    if name in CONSOLE_HOSTS:
-        try:
-            parent = process.parent()
-        except (psutil.Error, OSError, AttributeError):
-            parent = None
-        if parent is not None:
-            return parent, True
-
-    return process, False
-
-
 def list_window_applications(
     windows: Iterable[tuple[int, str] | tuple[int, str, str]] | None = None,
     *,
     process_factory: Callable[[int], psutil.Process] = psutil.Process,
 ) -> list[RunningApplication]:
-    """Приложения, у которых есть видимое окно, включая консольные.
+    """Приложения, у которых есть видимое окно.
 
-    ``windows`` и ``process_factory`` нужны тестам. У консоли берётся
-    родительский процесс (см. ``_window_owner``), а его командная строка
-    сохраняется в ``args``: так пресет вроде ``general (ALT11).bat``
-    добавляется с нужными параметрами, а не как пустой ``winws2.exe``.
+    Консольные окна пропускаются: за окном консоли может стоять оболочка,
+    батник или дочерний процесс, и угадывать, что именно добавить, хрупко.
+    Такой процесс добавляется вручную из списка запущенных.
+    ``windows`` и ``process_factory`` нужны тестам.
     """
 
     protected = _protected_pids()
-    found: dict[tuple[str, tuple[str, ...]], RunningApplication] = {}
+    found: dict[str, RunningApplication] = {}
     source = _visible_windows() if windows is None else windows
 
     for entry in source:
@@ -723,12 +691,14 @@ def list_window_applications(
         else:
             owner_pid, title = entry[0], entry[1]
             window_class = ""
-        process, from_console = _window_owner(owner_pid, process_factory)
-        if process is None:
-            continue
 
         if str(window_class).casefold() in CONSOLE_WINDOW_CLASSES:
-            from_console = True
+            continue
+
+        try:
+            process = process_factory(owner_pid)
+        except (psutil.Error, OSError):
+            continue
 
         try:
             pid = int(process.pid)
@@ -740,6 +710,8 @@ def list_window_applications(
         if pid in protected or not app_name:
             continue
         if app_name.casefold() in PROTECTED_PROCESSES:
+            continue
+        if app_name.casefold() in CONSOLE_HOSTS:
             continue
         if not exe or not os.path.isabs(exe):
             continue
@@ -756,29 +728,16 @@ def list_window_applications(
             continue
 
         path = os.path.normpath(os.path.abspath(exe))
-
-        arguments: tuple[str, ...] = ()
-        if from_console or _is_console_executable(path):
-            try:
-                command_line = process.cmdline()
-            except (psutil.Error, OSError):
-                command_line = []
-            if command_line:
-                arguments = tuple(str(argument) for argument in command_line[1:])
-
-        key = (os.path.normcase(path), arguments)
+        key = os.path.normcase(path)
         if key in found:
             continue
 
-        title = str(title).strip()
-        name = title if from_console and title else _display_name(path)
         found[key] = RunningApplication(
-            name=name,
+            name=_display_name(path),
             exe=path,
             pid=pid,
             app_name=app_name,
-            args=arguments,
-            window_title=title,
+            window_title=str(title).strip(),
         )
 
     return sorted(
@@ -813,13 +772,10 @@ def _matching_processes(app: AppInfo) -> list[psutil.Process]:
 
     target_dir = _norm_dir(Path(app.target).parent)
     prefix = app_family_prefix(app)
-    protected = _protected_pids()
 
     result: list[psutil.Process] = []
     for process in _iter_processes(["pid", "name", "exe"]):
         try:
-            if process.info["pid"] in protected:
-                continue
             name = (process.info.get("name") or "").casefold()
             if not name or name in PROTECTED_PROCESSES:
                 continue
@@ -894,8 +850,9 @@ def launch_app(app: AppInfo, allow_running: bool = False) -> tuple[bool, str]:
         except OSError as error:
             winerror = getattr(error, "winerror", 0) or 0
             return False, _shell_error_text(winerror) if winerror else str(error)
-        if not _wait_until_running(app, timeout=10.0):
-            return True, "запуск передан в оболочку"
+        # Ждём появления процесса, но ошибкой это не считается: оболочка
+        # могла запустить приложение позже, статус обновится из снимка.
+        _wait_until_running(app, timeout=10.0)
         return True, ""
 
     target = Path(target_text)
@@ -1173,6 +1130,15 @@ def close_app(
             continue
         except psutil.Error as error:
             outcome.errors.append(f"{app.name}: {error}")
+
+    # Защита применяется только к завершению: определять запущенные процессы
+    # нужно честно, даже если консоль-хост оказался нашим предком.
+    protected = _protected_pids()
+    targets = {
+        pid: process
+        for pid, process in targets.items()
+        if pid not in protected
+    }
 
     ordered = sorted(targets.values(), key=_create_time, reverse=True)
     outcome.matched = len(targets)

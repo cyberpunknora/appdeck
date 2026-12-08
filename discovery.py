@@ -38,7 +38,7 @@ except ImportError:  # pywin32 ещё не установлен
 BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
-CACHE_VERSION = 7
+CACHE_VERSION = 8
 
 LOG = logging.getLogger(__name__)
 

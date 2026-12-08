@@ -332,6 +332,13 @@ class UwpDiscoveryTest(unittest.TestCase):
         self.assertTrue(
             _is_system_protected("Settings", r"shell:AppsFolder\x", ())
         )
+        self.assertTrue(
+            _is_system_protected(
+                "Terminal",
+                "shell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+                ("WindowsTerminal.exe",),
+            )
+        )
         self.assertFalse(
             _is_system_protected(
                 "Character Map",

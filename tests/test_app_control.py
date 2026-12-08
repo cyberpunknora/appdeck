@@ -30,6 +30,7 @@ from app_control import (
     launch_app,
     list_running_applications,
     list_window_applications,
+    running_process_snapshot,
     same_app_family,
     same_installation,
 )
@@ -161,6 +162,38 @@ class ProcessControlTest(unittest.TestCase):
         )
         self.assertEqual(result.skipped, ["OpenCode"])
         self.assertEqual(result.protected_skipped, [])
+
+    def test_unselected_running_terminal_is_left_open(self) -> None:
+        terminal = make_app(
+            "Terminal",
+            "shell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+            processes=("WindowsTerminal.exe",),
+            protected=True,
+        )
+        result = apply_actions(
+            selected_ids=[],
+            apps=[terminal],
+            dry_run=True,
+            running={"windowsterminal.exe"},
+        )
+        self.assertEqual(result.planned_close, [])
+        self.assertEqual(result.protected_skipped, ["Terminal"])
+
+    def test_selected_running_terminal_is_not_relaunched(self) -> None:
+        terminal = make_app(
+            "Terminal",
+            "shell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+            processes=("WindowsTerminal.exe",),
+            protected=True,
+        )
+        result = apply_actions(
+            selected_ids=[terminal.id],
+            apps=[terminal],
+            dry_run=True,
+            running={"windowsterminal.exe"},
+        )
+        self.assertEqual(result.skipped, ["Terminal"])
+        self.assertEqual(result.planned_launch, [])
 
     def test_protected_app_close_is_refused(self) -> None:
         outcome = close_app(OPENCODE)
@@ -565,22 +598,11 @@ class WindowApplicationsTest(unittest.TestCase):
     def patch_running(self):
         return mock.patch("app_control._protected_pids", return_value=set())
 
-    def test_console_window_uses_parent_process_and_command_line(self) -> None:
-        app = self.make_process(
-            500,
-            "winws2.exe",
-            r"C:\Tools\zapret-demo\bin\winws2.exe",
-            cmdline=(
-                r"C:\Tools\zapret-demo\bin\winws2.exe",
-                "--wf-tcp-out=80,443",
-                "--new",
-            ),
-        )
+    def test_console_window_is_skipped(self) -> None:
         host = self.make_process(
             501,
             "conhost.exe",
             r"C:\Windows\System32\conhost.exe",
-            parent=app,
         )
         factory = lambda pid: {501: host}[pid]
 
@@ -590,26 +612,13 @@ class WindowApplicationsTest(unittest.TestCase):
                 process_factory=factory,
             )
 
-        self.assertEqual(len(result), 1)
-        application = result[0]
-        self.assertEqual(application.name, "zapret: general (ALT11)")
-        self.assertEqual(application.app_name, "winws2.exe")
-        self.assertEqual(application.pid, 500)
-        self.assertEqual(
-            application.exe,
-            os.path.normpath(r"C:\Tools\zapret-demo\bin\winws2.exe"),
-        )
-        self.assertEqual(
-            application.args, ("--wf-tcp-out=80,443", "--new")
-        )
-        self.assertEqual(application.window_title, "zapret: general (ALT11)")
+        self.assertEqual(result, [])
 
-    def test_console_window_owned_by_app_uses_command_line(self) -> None:
+    def test_console_class_window_is_skipped(self) -> None:
         app = self.make_process(
             502,
             "cmd.exe",
             r"C:\Windows\System32\cmd.exe",
-            cmdline=(r"C:\Windows\System32\cmd.exe", "/k", "title Demo"),
         )
         factory = lambda pid: {502: app}[pid]
 
@@ -619,9 +628,29 @@ class WindowApplicationsTest(unittest.TestCase):
                 process_factory=factory,
             )
 
+        self.assertEqual(result, [])
+
+    def test_window_app_is_listed_without_arguments(self) -> None:
+        app = self.make_process(
+            505,
+            "editor.exe",
+            r"C:\Tools\editor.exe",
+            cmdline=(r"C:\Tools\editor.exe", "--open"),
+        )
+        factory = lambda pid: {505: app}[pid]
+
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", return_value="Editor"
+        ):
+            result = list_window_applications(
+                [(505, "document.txt - Editor")],
+                process_factory=factory,
+            )
+
         self.assertEqual(len(result), 1)
-        self.assertEqual(result[0].name, "Demo")
-        self.assertEqual(result[0].args, ("/k", "title Demo"))
+        self.assertEqual(result[0].name, "Editor")
+        self.assertEqual(result[0].args, ())
+        self.assertEqual(result[0].window_title, "document.txt - Editor")
 
     def test_windows_folder_noise_is_skipped(self) -> None:
         settings = self.make_process(
@@ -643,31 +672,6 @@ class WindowApplicationsTest(unittest.TestCase):
             )
 
         self.assertEqual(result, [])
-
-    def test_system_console_is_listed(self) -> None:
-        cmd = self.make_process(
-            520,
-            "cmd.exe",
-            r"C:\Windows\System32\cmd.exe",
-            cmdline=("cmd.exe", "/k", "test.bat"),
-        )
-        host = self.make_process(
-            521,
-            "conhost.exe",
-            r"C:\Windows\System32\conhost.exe",
-            parent=cmd,
-        )
-        factory = lambda pid: {521: host}[pid]
-
-        with self.patch_running():
-            result = list_window_applications(
-                [(521, "Command Prompt")],
-                process_factory=factory,
-            )
-
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0].app_name, "cmd.exe")
-        self.assertEqual(result[0].args, ("/k", "test.bat"))
 
     def test_service_window_is_skipped(self) -> None:
         service_parent = mock.Mock()
@@ -701,35 +705,65 @@ class WindowApplicationsTest(unittest.TestCase):
 
         self.assertEqual(result, [])
 
-    def test_same_exe_and_args_is_one_row(self) -> None:
+    def test_same_exe_from_two_windows_is_one_row(self) -> None:
         app = self.make_process(
             550,
-            "winws2.exe",
-            r"D:\zapret\bin\winws2.exe",
-            cmdline=("winws2.exe", "--preset"),
+            "editor.exe",
+            r"C:\Tools\editor.exe",
         )
-        host_one = self.make_process(
-            551,
-            "conhost.exe",
-            r"C:\Windows\System32\conhost.exe",
-            parent=app,
-        )
-        host_two = self.make_process(
-            552,
-            "conhost.exe",
-            r"C:\Windows\System32\conhost.exe",
-            parent=app,
-        )
-        factory = lambda pid: {551: host_one, 552: host_two}[pid]
+        factory = lambda pid: {550: app}[pid]
 
-        with self.patch_running():
+        with self.patch_running(), mock.patch(
+            "app_control._display_name", return_value="Editor"
+        ):
             result = list_window_applications(
-                [(551, "zapret: preset"), (552, "zapret: preset")],
+                [(550, "A - Editor"), (550, "B - Editor")],
                 process_factory=factory,
             )
 
         self.assertEqual(len(result), 1)
-        self.assertEqual(result[0].args, ("--preset",))
+        self.assertEqual(result[0].name, "Editor")
+
+
+class DetectionAndProtectionTest(unittest.TestCase):
+    def test_snapshot_keeps_protected_console_process(self) -> None:
+        process = mock.Mock()
+        process.info = {
+            "pid": 11172,
+            "name": "WindowsTerminal.exe",
+            "exe": r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\WindowsTerminal.exe",
+        }
+
+        with mock.patch(
+            "app_control._iter_processes", return_value=[process]
+        ), mock.patch(
+            "app_control._protected_pids", return_value={11172}
+        ):
+            snapshot = running_process_snapshot()
+
+        self.assertIn("windowsterminal.exe", snapshot.names)
+
+    def test_protected_child_is_not_terminated(self) -> None:
+        parent = mock.Mock(pid=100)
+        parent.create_time.return_value = 1.0
+        child = mock.Mock(pid=200)
+        child.create_time.return_value = 2.0
+        parent.children.return_value = [child]
+
+        with mock.patch(
+            "app_control._matching_processes", return_value=[parent]
+        ), mock.patch(
+            "app_control._protected_pids", return_value={200}
+        ), mock.patch(
+            "app_control._visible_window_handles", return_value=[]
+        ), mock.patch("app_control._process_alive", return_value=True), mock.patch(
+            "app_control._force_terminate"
+        ) as force_terminate:
+            outcome = close_app(REVO)
+
+        self.assertEqual(outcome.matched, 1)
+        targets = force_terminate.call_args.args[0]
+        self.assertEqual([process.pid for process in targets], [100])
 
 
 class LauncherGroupTest(unittest.TestCase):
@@ -1345,7 +1379,7 @@ class ShellLaunchTest(unittest.TestCase):
         self.assertTrue(ok)
         path_type.assert_not_called()
 
-    def test_slow_shell_launch_returns_note(self) -> None:
+    def test_slow_shell_launch_is_still_success_without_note(self) -> None:
         app = self.make_app()
 
         with mock.patch("app_control.is_running", return_value=False), mock.patch(
@@ -1354,7 +1388,7 @@ class ShellLaunchTest(unittest.TestCase):
             ok, detail = launch_app(app)
 
         self.assertTrue(ok)
-        self.assertIn("оболочку", detail)
+        self.assertEqual(detail, "")
 
     def test_shell_launch_error_is_reported(self) -> None:
         app = self.make_app()
