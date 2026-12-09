@@ -23,7 +23,7 @@ SETTINGS_SCHEMA_VERSION = 1
 # Ширины перетаскиваемых колонок. Галочка остаётся фиксированной,
 # поэтому её ширина не хранится.
 COLUMN_WIDTH_DEFAULTS: dict[str, int] = {
-    "status": 110,
+    "status": 148,
     "name": 320,
     "path": 300,
 }
@@ -36,6 +36,7 @@ MAX_COLUMN_WIDTH = 4000
 UI_DEFAULTS: dict[str, Any] = {
     "show_log": True,
     "show_path": False,
+    "show_checkboxes": True,
     "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
 }
 
@@ -333,3 +334,27 @@ def add_manual_app(path: Path, entry: dict[str, Any]) -> bool:
     manual.append(dict(entry))
     save_apps_config(Path(path), config)
     return True
+
+
+def remove_manual_app(
+    path: Path, target: str, args: tuple[str, ...] = ()
+) -> bool:
+    """Удалить ручную запись из apps.json по пути и аргументам.
+
+    True — запись найдена и удалена, False — такой записи нет. Ошибка
+    чтения или записи — StorageError: молча потерять остальные ручные
+    записи нельзя.
+    """
+
+    config = load_apps_config(Path(path))
+    manual = config.get("manual_apps")
+    if not isinstance(manual, list):
+        return False
+
+    key = entry_key({"target": target, "args": list(args)})
+    for index, item in enumerate(manual):
+        if isinstance(item, dict) and entry_key(item) == key:
+            del manual[index]
+            save_apps_config(Path(path), config)
+            return True
+    return False

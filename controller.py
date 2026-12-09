@@ -23,15 +23,19 @@ from typing import Any, Callable, Iterable
 
 import storage
 from app_control import (
+    ALREADY_RUNNING,
     DEFAULT_GRACEFUL_TIMEOUT,
     NEVER_CLOSE_PROCESSES,
     PROTECTED_PROCESSES,
     AppInfo,
+    CloseOutcome,
     OperationResult,
     ProcessSnapshot,
     RunningApplication,
     apply_actions,
+    close_app,
     has_listed_ancestor,
+    launch_app,
     list_running_applications,
     list_window_applications,
     running_process_snapshot,
@@ -65,11 +69,28 @@ class ManualAppError(ValueError):
 class ControllerEvent:
     """Событие контроллера для представления.
 
-    kind: "apps" | "result" | "error" | "log" | "busy".
+    kind: "apps" | "result" | "error" | "log" | "busy" | "app_action".
     """
 
     kind: str
     payload: Any = None
+
+
+def _close_message(app: AppInfo, outcome: CloseOutcome) -> tuple[bool, str]:
+    """Текст результата закрытия одного приложения для журнала."""
+
+    if outcome.errors:
+        return False, "; ".join(outcome.errors)
+    if not outcome.matched:
+        return True, f"{app.name}: уже не запущено"
+    if outcome.awaiting_user:
+        return False, (
+            f"{app.name}: не закрыто — ожидает подтверждения "
+            "(диалог сохранения или трей)"
+        )
+    if outcome.forced_closed and not outcome.graceful_closed:
+        return True, f"Закрыто принудительно: {app.name}"
+    return True, f"Закрыто: {app.name}"
 
 
 def _spawn_thread(worker: Callable[[], None]) -> None:
@@ -103,6 +124,7 @@ class AppController:
         self._base_apps: list[AppInfo] = []
         self.apps: list[AppInfo] = []
         self.busy = False
+        self._app_busy: set[str] = set()
         self.last_refresh_at: datetime | None = cache_time()
 
         self._discover = discover
@@ -240,7 +262,7 @@ class AppController:
         Допустимы только ``favorite``, ``hidden``, ``locked`` и
         ``run_as_admin``. ``system`` и базовая защита не меняются:
         защищённую утилиту разблокировать нельзя, а замок только добавляет
-        защиту.
+        защиту. Включение избранного снимает скрытие и наоборот.
         """
 
         if key not in storage.APP_STATUS_FIELDS:
@@ -251,6 +273,16 @@ class AppController:
         with self._lock:
             if not any(app.id == app_id for app in self.apps):
                 return False
+            # Избранное и скрытое — взаимоисключающие списки: приложение
+            # не может быть одновременно в обоих.
+            if key == "favorite" and value:
+                storage.set_app_state_value(
+                    self.settings, app_id, "hidden", False
+                )
+            elif key == "hidden" and value:
+                storage.set_app_state_value(
+                    self.settings, app_id, "favorite", False
+                )
             if not storage.set_app_state_value(
                 self.settings, app_id, key, value
             ):
@@ -548,6 +580,189 @@ class AppController:
             if str(value).strip()
         }
         return NEVER_CLOSE_PROCESSES | names
+
+    def remove_manual_app(self, app_id: str) -> bool:
+        """Удалить ручную запись, снять галочку и закрыть запущенный процесс.
+
+        False — запись не ручная, защищена, не найдена, идёт другая операция
+        или apps.json не записался. Строка исчезает сразу; закрытие процесса
+        выполняется в фоне, результат попадает в журнал. Найденные
+        автопоиском приложения так не удаляются: их вернёт следующий скан.
+        """
+
+        with self._lock:
+            if self.busy or app_id in self._app_busy:
+                return False
+            app = self._find_app(app_id)
+            if app is None or app.source != "manual" or app.is_protected:
+                return False
+            self._app_busy.add(app_id)
+
+        try:
+            removed = storage.remove_manual_app(
+                self.apps_path, app.target, app.args
+            )
+        except storage.StorageError as error:
+            LOG.warning("Не удалось удалить приложение: %s", error)
+            with self._lock:
+                self._app_busy.discard(app_id)
+            self._emit("error", str(error))
+            return False
+
+        if not removed:
+            with self._lock:
+                self._app_busy.discard(app_id)
+            self._emit("log", f"{app.name}: запись уже удалена")
+            return False
+
+        with self._lock:
+            self._app_busy.discard(app_id)
+            self._base_apps = [
+                item for item in self._base_apps if item.id != app_id
+            ]
+            self.selected_ids.discard(app_id)
+            self._remerge_apps()
+
+        self.save_settings()
+        self._emit("apps", list(self.apps))
+        self._emit("log", f"Удалено: {app.name}")
+        self._close_removed(app)
+        return True
+
+    # --------------------------------------------------- быстрые действия
+
+    def app_busy(self, app_id: str) -> bool:
+        """Идёт ли действие именно с этим приложением."""
+
+        with self._lock:
+            return app_id in self._app_busy
+
+    def launch_one(self, app_id: str) -> bool:
+        """Запустить одно приложение в фоне.
+
+        False — приложение не найдено, идёт общий прогон или с этим
+        приложением уже выполняется действие. Результат приходит событием
+        ``app_action``.
+        """
+
+        with self._lock:
+            if self.busy or app_id in self._app_busy:
+                return False
+            app = self._find_app(app_id)
+            if app is None:
+                return False
+            self._app_busy.add(app_id)
+
+        self._emit_app_action(app_id, "launch", busy=True)
+
+        def worker() -> None:
+            try:
+                ok, detail = launch_app(app)
+            except Exception as error:
+                LOG.exception("Ошибка запуска приложения %s", app.name)
+                ok, detail = False, str(error)
+
+            if ok:
+                message = f"Запущено: {app.name}"
+                if detail:
+                    message += f" ({detail})"
+            elif detail == ALREADY_RUNNING:
+                ok = True
+                message = f"{app.name}: уже запущено"
+            else:
+                message = f"{app.name}: не удалось запустить — {detail}"
+
+            self._finish_app_action(app_id, "launch", ok, message)
+
+        self._spawn(worker)
+        return True
+
+    def close_one(self, app_id: str) -> bool:
+        """Закрыть одно приложение в фоне.
+
+        False — приложение не найдено, защищено, занято другой операцией.
+        Результат приходит событием ``app_action``.
+        """
+
+        with self._lock:
+            if self.busy or app_id in self._app_busy:
+                return False
+            app = self._find_app(app_id)
+            if app is None:
+                return False
+            if app.is_protected:
+                self._emit(
+                    "log", f"{app.name}: приложение защищено от закрытия"
+                )
+                return False
+            self._app_busy.add(app_id)
+
+        options = self.close_options()
+        self._emit_app_action(app_id, "close", busy=True)
+
+        def worker() -> None:
+            try:
+                outcome = close_app(app, **options)
+            except Exception as error:
+                LOG.exception("Ошибка закрытия приложения %s", app.name)
+                self._finish_app_action(
+                    app_id, "close", False, f"{app.name}: {error}"
+                )
+                return
+            ok, message = _close_message(app, outcome)
+            self._finish_app_action(app_id, "close", ok, message)
+
+        self._spawn(worker)
+        return True
+
+    def _close_removed(self, app: AppInfo) -> None:
+        """Закрыть процесс удалённой записи, не блокируя интерфейс."""
+
+        options = self.close_options()
+
+        def worker() -> None:
+            try:
+                outcome = close_app(app, **options)
+            except Exception as error:
+                LOG.exception("Ошибка закрытия удалённого приложения")
+                self._emit(
+                    "log", f"{app.name}: не удалось закрыть — {error}"
+                )
+                return
+            if not outcome.matched:
+                return
+            ok, message = _close_message(app, outcome)
+            self._emit("log", message if ok else "Ошибка: " + message)
+
+        self._spawn(worker)
+
+    def _emit_app_action(self, app_id: str, action: str, *, busy: bool) -> None:
+        self._emit(
+            "app_action",
+            {
+                "app_id": app_id,
+                "action": action,
+                "busy": busy,
+                "ok": True,
+                "message": "",
+            },
+        )
+
+    def _finish_app_action(
+        self, app_id: str, action: str, ok: bool, message: str
+    ) -> None:
+        with self._lock:
+            self._app_busy.discard(app_id)
+        self._emit(
+            "app_action",
+            {
+                "app_id": app_id,
+                "action": action,
+                "busy": False,
+                "ok": ok,
+                "message": message,
+            },
+        )
 
     # ------------------------------------------------------------- прогон ПУСК
 

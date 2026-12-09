@@ -12,7 +12,15 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import controller as controller_module
-from app_control import AppInfo, OperationResult, ProcessSnapshot, RunningApplication, apply_actions
+from app_control import (
+    ALREADY_RUNNING,
+    AppInfo,
+    CloseOutcome,
+    OperationResult,
+    ProcessSnapshot,
+    RunningApplication,
+    apply_actions,
+)
 from controller import AppController, ControllerEvent, ManualAppError
 from storage import (
     SETTINGS_SCHEMA_VERSION,
@@ -857,8 +865,9 @@ class SettingsTest(ControllerTestBase):
             {
                 "show_log": True,
                 "show_path": False,
+                "show_checkboxes": True,
                 "column_widths": {
-                    "status": 110,
+                    "status": 148,
                     "name": 320,
                     "path": 300,
                 },
@@ -1124,6 +1133,245 @@ class AppStateTest(ControllerTestBase):
 
         self.assertEqual(len(controller.apps), 1)
         self.assertEqual(controller.apps[0].name, "Блокнот")
+
+
+class QuickActionTest(ControllerTestBase):
+    def make_exe(self, name: str = "tool.exe") -> Path:
+        directory = self.temp_dir / "Tools"
+        directory.mkdir(parents=True, exist_ok=True)
+        exe = directory / name
+        exe.write_bytes(b"MZ")
+        return exe
+
+    def make_manual_controller(self) -> tuple[AppController, AppInfo]:
+        exe = self.make_exe()
+        controller = self.make_controller()
+        controller.add_manual_app("Мой инструмент", str(exe))
+        drain(controller)
+        return controller, controller.apps[0]
+
+    def test_launch_one_runs_in_background_and_reports_result(self) -> None:
+        controller, app = self.make_manual_controller()
+
+        with mock.patch.object(
+            controller_module, "launch_app", return_value=(True, "")
+        ) as launch:
+            self.assertTrue(controller.launch_one(app.id))
+
+        launch.assert_called_once()
+        self.assertFalse(controller.app_busy(app.id))
+        events = [event for event in drain(controller) if event.kind == "app_action"]
+        self.assertEqual(
+            [(event.payload["busy"], event.payload["ok"]) for event in events],
+            [(True, True), (False, True)],
+        )
+        self.assertIn("Запущено", events[-1].payload["message"])
+
+    def test_launch_one_reports_already_running_as_success(self) -> None:
+        controller, app = self.make_manual_controller()
+
+        with mock.patch.object(
+            controller_module,
+            "launch_app",
+            return_value=(False, ALREADY_RUNNING),
+        ):
+            self.assertTrue(controller.launch_one(app.id))
+
+        done = [
+            event.payload
+            for event in drain(controller)
+            if event.kind == "app_action" and not event.payload["busy"]
+        ]
+        self.assertTrue(done[0]["ok"])
+        self.assertIn("уже запущено", done[0]["message"])
+
+    def test_launch_one_reports_error(self) -> None:
+        controller, app = self.make_manual_controller()
+
+        with mock.patch.object(
+            controller_module, "launch_app", return_value=(False, "файл не найден")
+        ):
+            controller.launch_one(app.id)
+
+        done = [
+            event.payload
+            for event in drain(controller)
+            if event.kind == "app_action" and not event.payload["busy"]
+        ]
+        self.assertFalse(done[0]["ok"])
+        self.assertIn("файл не найден", done[0]["message"])
+
+    def test_launch_one_is_refused_while_app_is_busy(self) -> None:
+        controller, app = self.make_manual_controller()
+        workers: list = []
+        controller._spawn = workers.append
+
+        self.assertTrue(controller.launch_one(app.id))
+        self.assertTrue(controller.app_busy(app.id))
+        self.assertFalse(controller.launch_one(app.id))
+        self.assertEqual(len(workers), 1)
+
+        with mock.patch.object(
+            controller_module, "launch_app", return_value=(True, "")
+        ):
+            workers[0]()
+
+        self.assertFalse(controller.app_busy(app.id))
+
+    def test_close_one_uses_close_options_and_reports(self) -> None:
+        controller, app = self.make_manual_controller()
+        controller.settings["graceful_timeout_seconds"] = 3.0
+
+        outcome = CloseOutcome(matched=1, graceful_closed=True)
+        with mock.patch.object(
+            controller_module, "close_app", return_value=outcome
+        ) as close:
+            self.assertTrue(controller.close_one(app.id))
+
+        self.assertEqual(close.call_args.kwargs["graceful_timeout"], 3.0)
+        done = [
+            event.payload
+            for event in drain(controller)
+            if event.kind == "app_action" and not event.payload["busy"]
+        ]
+        self.assertTrue(done[0]["ok"])
+        self.assertEqual(done[0]["action"], "close")
+
+    def test_close_one_refuses_protected_app(self) -> None:
+        controller, app = self.make_manual_controller()
+        protected = AppInfo(
+            id=app.id,
+            name=app.name,
+            target=app.target,
+            args=app.args,
+            processes=app.processes,
+            working_directory=app.working_directory,
+            source=app.source,
+            protected=True,
+        )
+        controller.apps = [protected]
+        controller._base_apps = [protected]
+
+        with mock.patch.object(controller_module, "close_app") as close:
+            self.assertFalse(controller.close_one(app.id))
+
+        close.assert_not_called()
+        self.assertIn("защищено", drain(controller)[0].payload)
+
+    def test_close_one_reports_awaiting_user(self) -> None:
+        controller, app = self.make_manual_controller()
+        outcome = CloseOutcome(matched=1, awaiting_user=True)
+
+        with mock.patch.object(
+            controller_module, "close_app", return_value=outcome
+        ):
+            controller.close_one(app.id)
+
+        done = [
+            event.payload
+            for event in drain(controller)
+            if event.kind == "app_action" and not event.payload["busy"]
+        ]
+        self.assertFalse(done[0]["ok"])
+        self.assertIn("ожидает подтверждения", done[0]["message"])
+
+    def test_remove_manual_app_deletes_record_and_selection(self) -> None:
+        controller, app = self.make_manual_controller()
+        controller.toggle(app.id)
+
+        with mock.patch.object(
+            controller_module, "close_app", return_value=CloseOutcome()
+        ) as close:
+            self.assertTrue(controller.remove_manual_app(app.id))
+
+        close.assert_called_once()  # запущен ли процесс, решает close_app
+        self.assertEqual(controller.apps, [])
+        self.assertEqual(load_apps_config(self.apps_path)["manual_apps"], [])
+        self.assertNotIn(app.id, load_settings(self.settings_path)["selected_ids"])
+        messages = [
+            event.payload for event in drain(controller) if event.kind == "log"
+        ]
+        self.assertIn("Удалено: Мой инструмент", messages)
+
+    def test_remove_manual_app_closes_running_app(self) -> None:
+        controller, app = self.make_manual_controller()
+        outcome = CloseOutcome(matched=1, graceful_closed=True)
+
+        with mock.patch.object(
+            controller_module, "close_app", return_value=outcome
+        ) as close:
+            controller.remove_manual_app(app.id)
+
+        self.assertEqual(close.call_args.args[0].name, "Мой инструмент")
+        self.assertIn(
+            "Закрыто: Мой инструмент",
+            [
+                event.payload
+                for event in drain(controller)
+                if event.kind == "log"
+            ],
+        )
+
+    def test_remove_refuses_discovered_app(self) -> None:
+        controller = self.make_controller([NOTEPAD])
+        controller.start()
+
+        self.assertFalse(controller.remove_manual_app(NOTEPAD.id))
+        self.assertEqual(len(controller.apps), 1)
+
+    def test_remove_refuses_protected_manual_app(self) -> None:
+        save_apps_config(
+            self.apps_path,
+            {
+                "manual_apps": [],
+                "never_close_processes": ["tool.exe"],
+            },
+        )
+        controller, app = self.make_manual_controller()
+
+        self.assertTrue(app.is_protected)
+        self.assertFalse(controller.remove_manual_app(app.id))
+        self.assertEqual(len(controller.apps), 1)
+
+    def test_remove_refuses_while_busy(self) -> None:
+        controller, app = self.make_manual_controller()
+        controller.busy = True
+
+        self.assertFalse(controller.remove_manual_app(app.id))
+        self.assertEqual(len(controller.apps), 1)
+
+    def test_remove_storage_error_keeps_record(self) -> None:
+        controller, app = self.make_manual_controller()
+        self.apps_path.write_text("oops", encoding="utf-8")
+
+        self.assertFalse(controller.remove_manual_app(app.id))
+        self.assertEqual(len(controller.apps), 1)
+        self.assertIn(
+            "error", [event.kind for event in drain(controller)]
+        )
+
+    def test_favorite_and_hidden_are_mutually_exclusive(self) -> None:
+        controller, app = self.make_manual_controller()
+
+        self.assertTrue(controller.set_app_status(app.id, "favorite", True))
+        self.assertTrue(controller.apps[0].favorite)
+        self.assertFalse(controller.apps[0].hidden)
+
+        self.assertTrue(controller.set_app_status(app.id, "hidden", True))
+        self.assertFalse(controller.apps[0].favorite)
+        self.assertTrue(controller.apps[0].hidden)
+
+        self.assertTrue(controller.set_app_status(app.id, "favorite", True))
+        self.assertTrue(controller.apps[0].favorite)
+        self.assertFalse(controller.apps[0].hidden)
+
+    def test_disabling_status_keeps_the_other_off(self) -> None:
+        controller, app = self.make_manual_controller()
+        controller.set_app_status(app.id, "favorite", True)
+
+        self.assertTrue(controller.set_app_status(app.id, "favorite", False))
+        self.assertFalse(controller.apps[0].favorite)
+        self.assertFalse(controller.apps[0].hidden)
 
 
 class ArchitectureTest(unittest.TestCase):

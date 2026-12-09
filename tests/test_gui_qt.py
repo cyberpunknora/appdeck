@@ -16,14 +16,15 @@ if str(ROOT) not in sys.path:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtGui import QKeySequence  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtGui import QKeySequence, QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
     QDialog,
     QHeaderView,
     QLineEdit,
+    QMessageBox,
 )
 
 from app_control import (  # noqa: E402
@@ -32,17 +33,32 @@ from app_control import (  # noqa: E402
     ProcessSnapshot,
     RunningApplication,
 )
-from controller import AppController, ManualAppError  # noqa: E402
+from controller import AppController, ControllerEvent, ManualAppError  # noqa: E402
 from gui_qt import (  # noqa: E402
+    ACTION_ICON_SIZE,
+    ACTION_SPACING,
+    APP_ROLE,
+    BUSY_ROLE,
+    COLUMN_ACTIONS,
     COLUMN_CHECK,
     COLUMN_NAME,
     COLUMN_PATH,
     COLUMN_STATUS,
+    RUNNING_ROLE,
+    SELECTED_ROLE,
+    ICON_DISABLED,
+    ICON_FAVORITE,
+    ICON_TEXT,
     App,
     AppTableModel,
+    AppTableView,
     RunningAppsDialog,
     SettingsDialog,
+    action_icon_color,
+    app_row_actions,
+    app_status_actions,
     app_status_text,
+    icon_column_width,
     refresh_age_text,
     refresh_tooltip,
 )
@@ -64,6 +80,10 @@ class FakeController:
         self.status_changes: list[tuple[str, str, bool]] = []
         self.renames: list[tuple[str, str]] = []
         self.reset_names: list[str] = []
+        self.launched: list[str] = []
+        self.closed: list[str] = []
+        self.removed: list[str] = []
+        self.actions_busy: set[str] = set()
 
     def start(self) -> bool:
         return False
@@ -175,15 +195,16 @@ class FakeController:
         return {
             "show_log": ui.get("show_log", True),
             "show_path": ui.get("show_path", False),
+            "show_checkboxes": ui.get("show_checkboxes", True),
             "column_widths": {
-                "status": widths.get("status", 110),
+                "status": widths.get("status", 148),
                 "name": widths.get("name", 320),
                 "path": widths.get("path", 300),
             },
         }
 
     def set_ui_setting(self, key: str, value: Any) -> bool:
-        if key in ("show_log", "show_path"):
+        if key in ("show_log", "show_path", "show_checkboxes"):
             if not isinstance(value, bool):
                 return False
         elif key == "column_widths":
@@ -200,16 +221,59 @@ class FakeController:
         self.saved += 1
         return True
 
+    def launch_one(self, app_id: str) -> bool:
+        if self.busy or app_id in self.actions_busy:
+            return False
+        self.actions_busy.add(app_id)
+        self.launched.append(app_id)
+        return True
+
+    def close_one(self, app_id: str) -> bool:
+        app = next((item for item in self.apps if item.id == app_id), None)
+        if app is None or app.is_protected or self.busy:
+            return False
+        if app_id in self.actions_busy:
+            return False
+        self.actions_busy.add(app_id)
+        self.closed.append(app_id)
+        return True
+
+    def app_busy(self, app_id: str) -> bool:
+        return app_id in self.actions_busy
+
+    def remove_manual_app(self, app_id: str) -> bool:
+        app = next((item for item in self.apps if item.id == app_id), None)
+        if (
+            app is None
+            or app.source != "manual"
+            or app.is_protected
+            or self.busy
+        ):
+            return False
+        self.removed.append(app_id)
+        return True
+
+
+EXISTING_DIR = Path(__file__).resolve().parent
+EXISTING_TARGET = str(EXISTING_DIR / "demo.exe")
+MISSING_TARGET = r"C:\no-such-folder\demo.exe"
 
 APPS = [
-    AppInfo(id="one", name="Блокнот", target=r"C:\Windows\notepad.exe"),
+    AppInfo(id="one", name="Блокнот", target=EXISTING_TARGET),
     AppInfo(
         id="two",
         name="Chrome",
-        target=r"C:\Program Files\Chrome\chrome.exe",
+        target=MISSING_TARGET,
         protected=True,
     ),
 ]
+
+MANUAL_APP = AppInfo(
+    id="manual",
+    name="Мой инструмент",
+    target=EXISTING_TARGET,
+    source="manual",
+)
 
 
 class GuiQtTest(unittest.TestCase):
@@ -394,33 +458,19 @@ class GuiQtTest(unittest.TestCase):
             app_status_text(APPS[0], False), "—"
         )
 
-    def test_table_has_context_menu_policy(self) -> None:
+    def test_table_has_no_custom_context_menu(self) -> None:
         self.assertEqual(
             self.window.table.contextMenuPolicy(),
-            Qt.ContextMenuPolicy.CustomContextMenu,
+            Qt.ContextMenuPolicy.DefaultContextMenu,
         )
+        self.assertFalse(hasattr(self.window, "_context_menu"))
 
-    def test_context_menu_actions_change_statuses(self) -> None:
-        menu = self.window._context_menu(APPS[0])
-        actions = {
-            action.text(): action
-            for action in menu.actions()
-            if not action.isSeparator()
-        }
-
-        self.assertIn("Отметить", actions)
-        self.assertIn("В избранное", actions)
-        self.assertIn("Скрыть", actions)
-        self.assertIn("Заблокировать", actions)
-        self.assertIn("Запускать от администратора", actions)
-        self.assertIn("Переименовать…", actions)
-        self.assertIn("Сбросить название", actions)
-        self.assertFalse(actions["Сбросить название"].isEnabled())
-
-        actions["В избранное"].trigger()
-        actions["Скрыть"].trigger()
-        actions["Заблокировать"].trigger()
-        actions["Запускать от администратора"].trigger()
+    def test_row_actions_change_statuses(self) -> None:
+        self.window._apply_filter()
+        self.window._on_row_action("favorite", "one")
+        self.window._on_row_action("hidden", "one")
+        self.window._on_row_action("locked", "one")
+        self.window._on_row_action("run_as_admin", "one")
 
         self.assertEqual(
             self.controller.status_changes,
@@ -432,33 +482,14 @@ class GuiQtTest(unittest.TestCase):
             ],
         )
 
-    def test_context_menu_marks_active_statuses(self) -> None:
-        app = AppInfo(
-            id="active",
-            name="App",
-            target=r"C:\Tools\app.exe",
-            favorite=True,
-            hidden=True,
-            locked=True,
-            run_as_admin=True,
-        )
+    def test_row_actions_ignore_busy_controller(self) -> None:
+        self.controller.busy = True
 
-        menu = self.window._context_menu(app)
-        actions = {
-            action.text(): action
-            for action in menu.actions()
-            if not action.isSeparator()
-        }
+        self.window._on_row_action("favorite", "one")
 
-        self.assertIn("Убрать из избранного", actions)
-        self.assertIn("Показать", actions)
-        self.assertIn("Разблокировать", actions)
-        self.assertTrue(actions["Разблокировать"].isEnabled())
-        self.assertTrue(
-            actions["Запускать от администратора"].isChecked()
-        )
+        self.assertEqual(self.controller.status_changes, [])
 
-    def test_protected_app_shows_disabled_unlock(self) -> None:
+    def test_protected_app_lock_click_is_disabled(self) -> None:
         app = AppInfo(
             id="system",
             name="Системный",
@@ -467,15 +498,16 @@ class GuiQtTest(unittest.TestCase):
             protected=True,
         )
 
-        menu = self.window._context_menu(app)
-        lock = next(
-            action
-            for action in menu.actions()
-            if action.text() == "Разблокировать"
-        )
+        actions = {item.key: item for item in app_row_actions(app, False)}
+        statuses = {
+            item.key: item for item in app_status_actions(app, False)
+        }
 
-        self.assertFalse(lock.isEnabled())
-        self.assertEqual(lock.toolTip(), "Эту защиту снять нельзя")
+        self.assertNotIn("locked", actions)
+        self.assertFalse(statuses["locked"].enabled)
+        self.assertEqual(
+            statuses["locked"].tooltip, "Защищено: снять нельзя"
+        )
 
     def test_system32_app_without_protection_can_be_locked(self) -> None:
         app = AppInfo(
@@ -485,22 +517,12 @@ class GuiQtTest(unittest.TestCase):
             system=True,
         )
 
-        menu = self.window._context_menu(app)
-        lock = next(
-            action
-            for action in menu.actions()
-            if action.text() == "Заблокировать"
-        )
+        actions = {item.key: item for item in app_row_actions(app, False)}
 
-        self.assertTrue(lock.isEnabled())
-        lock.trigger()
+        self.assertIn("locked", actions)
+        self.assertTrue(actions["locked"].enabled)
 
-        self.assertEqual(
-            self.controller.status_changes,
-            [("notepad", "locked", True)],
-        )
-
-    def test_context_menu_rename_goes_through_controller(self) -> None:
+    def test_rename_goes_through_controller(self) -> None:
         with patch(
             "gui_qt.QInputDialog.getText",
             return_value=("Новое имя", True),
@@ -511,7 +533,7 @@ class GuiQtTest(unittest.TestCase):
             self.controller.renames, [("one", "Новое имя")]
         )
 
-    def test_context_menu_rename_cancel_does_nothing(self) -> None:
+    def test_rename_cancel_does_nothing(self) -> None:
         with patch(
             "gui_qt.QInputDialog.getText",
             return_value=("", False),
@@ -519,11 +541,6 @@ class GuiQtTest(unittest.TestCase):
             self.window._rename_app(APPS[0])
 
         self.assertEqual(self.controller.renames, [])
-
-    def test_context_menu_reset_name_goes_through_controller(self) -> None:
-        self.window._reset_app_name("one")
-
-        self.assertEqual(self.controller.reset_names, ["one"])
 
     def test_busy_disables_checkboxes(self) -> None:
         model: AppTableModel = self.window.model
@@ -682,6 +699,30 @@ class GuiQtTest(unittest.TestCase):
 
         self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
 
+    def test_show_checkboxes_setting_hides_column(self) -> None:
+        self.assertFalse(self.window.table.isColumnHidden(COLUMN_CHECK))
+
+        self.window._on_setting_changed("show_checkboxes", False)
+
+        self.assertTrue(self.window.table.isColumnHidden(COLUMN_CHECK))
+        self.assertFalse(self.controller.ui_settings()["show_checkboxes"])
+
+        self.window._on_setting_changed("show_checkboxes", True)
+
+        self.assertFalse(self.window.table.isColumnHidden(COLUMN_CHECK))
+
+    def test_settings_dialog_emits_checkbox_toggle(self) -> None:
+        dialog = SettingsDialog({"show_checkboxes": True}, self.window)
+        self.addCleanup(dialog.deleteLater)
+
+        emitted: list[tuple[str, bool]] = []
+        dialog.setting_changed.connect(
+            lambda key, value: emitted.append((key, value))
+        )
+        dialog.show_checkboxes_checkbox.setChecked(False)
+
+        self.assertEqual(emitted, [("show_checkboxes", False)])
+
     def test_saved_column_widths_are_applied(self) -> None:
         self.controller.settings["ui"] = {
             "show_path": True,
@@ -691,22 +732,32 @@ class GuiQtTest(unittest.TestCase):
         self.addCleanup(window.deleteLater)
 
         header = window.table.horizontalHeader()
-        self.assertEqual(window.table.columnWidth(COLUMN_STATUS), 150)
-        self.assertEqual(window.table.columnWidth(COLUMN_NAME), 260)
-        self.assertTrue(header.stretchLastSection())
+        self.assertEqual(
+            header.sectionResizeMode(COLUMN_STATUS),
+            QHeaderView.ResizeMode.Fixed,
+        )
+        self.assertEqual(
+            header.sectionResizeMode(COLUMN_ACTIONS),
+            QHeaderView.ResizeMode.Fixed,
+        )
+        self.assertEqual(
+            header.sectionResizeMode(COLUMN_NAME),
+            QHeaderView.ResizeMode.Interactive,
+        )
         self.assertEqual(
             header.sectionResizeMode(COLUMN_PATH),
             QHeaderView.ResizeMode.Interactive,
         )
+        self.assertFalse(header.stretchLastSection())
         self.assertFalse(window.table.isColumnHidden(COLUMN_PATH))
+        self.assertEqual(window.table.columnWidth(COLUMN_PATH), 420)
 
-    def test_last_visible_column_fills_table_width(self) -> None:
+    def test_columns_fill_table_width(self) -> None:
         self.window.show()
         self.application.processEvents()
         header = self.window.table.horizontalHeader()
         viewport = self.window.table.viewport()
 
-        self.assertTrue(header.stretchLastSection())
         self.assertEqual(header.length(), viewport.width())
 
         self.window._on_setting_changed("show_path", True)
@@ -714,20 +765,58 @@ class GuiQtTest(unittest.TestCase):
 
         self.assertEqual(header.length(), viewport.width())
 
+    def test_icon_columns_have_no_headers(self) -> None:
+        model = self.window.model
+
+        self.assertEqual(model.headerData(COLUMN_CHECK, Qt.Orientation.Horizontal), "")
+        self.assertEqual(model.headerData(COLUMN_STATUS, Qt.Orientation.Horizontal), "")
+        self.assertEqual(model.headerData(COLUMN_ACTIONS, Qt.Orientation.Horizontal), "")
+        self.assertEqual(
+            model.headerData(COLUMN_NAME, Qt.Orientation.Horizontal),
+            "Приложение",
+        )
+        self.assertEqual(
+            model.headerData(COLUMN_PATH, Qt.Orientation.Horizontal), "Путь"
+        )
+
+    def test_name_path_boundary_moves_room_between_columns(self) -> None:
+        self.window._on_setting_changed("show_path", True)
+        self.window.show()
+        self.application.processEvents()
+        table = self.window.table
+        name = table.columnWidth(COLUMN_NAME)
+        path = table.columnWidth(COLUMN_PATH)
+        total = name + path
+
+        self.window._on_section_resized(
+            COLUMN_NAME, name, name - 40
+        )
+
+        self.assertEqual(table.columnWidth(COLUMN_NAME), name - 40)
+        self.assertEqual(table.columnWidth(COLUMN_PATH), path + 40)
+        self.assertEqual(
+            table.columnWidth(COLUMN_NAME) + table.columnWidth(COLUMN_PATH),
+            total,
+        )
+
+        self.window._on_section_resized(
+            COLUMN_PATH, path + 40, path + 40 - 30
+        )
+
+        self.assertEqual(table.columnWidth(COLUMN_NAME), name - 10)
+        self.assertEqual(table.columnWidth(COLUMN_PATH), path + 10)
+
     def test_column_resize_is_saved(self) -> None:
-        self.window.table.setColumnWidth(COLUMN_STATUS, 160)
-        # «Приложение» — последняя видимая колонка и растягивается окном,
-        # поэтому её ширина не сохраняется.
-        self.window.table.setColumnWidth(COLUMN_NAME, 280)
+        self.window._on_setting_changed("show_path", True)
+        self.window.table.setColumnWidth(COLUMN_PATH, 340)
         self.window._column_save_timer.stop()
         self.window._save_column_widths()
 
         widths = self.controller.ui_settings()["column_widths"]
-        self.assertEqual(widths["status"], 160)
-        self.assertEqual(widths["name"], 320)
-        self.assertEqual(widths["path"], 300)
+        self.assertEqual(widths["path"], 340)
+        self.assertEqual(widths["status"], 148)
 
-    def test_hidden_path_width_is_not_lost_on_status_resize(self) -> None:
+    def test_hidden_path_width_is_kept(self) -> None:
         self.controller.settings["ui"] = {
             "show_path": True,
             "column_widths": {"status": 110, "name": 320, "path": 380},
@@ -736,12 +825,11 @@ class GuiQtTest(unittest.TestCase):
         self.addCleanup(window.deleteLater)
 
         window._on_setting_changed("show_path", False)
-        window.table.setColumnWidth(COLUMN_STATUS, 140)
         window._column_save_timer.stop()
         window._save_column_widths()
 
         widths = self.controller.ui_settings()["column_widths"]
-        self.assertEqual(widths["status"], 140)
+        self.assertEqual(widths["status"], 110)
         self.assertEqual(widths["name"], 320)
         self.assertEqual(widths["path"], 380)
 
@@ -774,6 +862,771 @@ class GuiQtTest(unittest.TestCase):
 
         self.assertEqual(emitted, [("show_path", False)])
 
+
+
+class RowActionsTest(unittest.TestCase):
+    """Чистая сборка рядов иконок без виджетов."""
+
+    def test_statuses_have_fixed_order_and_colors(self) -> None:
+        app = AppInfo(
+            id="x",
+            name="X",
+            target=r"C:\x.exe",
+            favorite=True,
+            locked=True,
+            run_as_admin=True,
+        )
+        statuses = app_status_actions(app, True)
+
+        self.assertEqual(
+            [item.key for item in statuses],
+            ["close", "favorite", "locked", "run_as_admin"],
+        )
+        self.assertEqual(statuses[0].icon, "stop")
+        for status in statuses:
+            self.assertIsNotNone(status.color, status.key)
+
+    def test_hidden_replaces_favorite_in_statuses(self) -> None:
+        app = AppInfo(
+            id="x",
+            name="X",
+            target=r"C:\x.exe",
+            hidden=True,
+        )
+        statuses = app_status_actions(app, False)
+
+        self.assertEqual([item.key for item in statuses], ["hidden"])
+        self.assertEqual(statuses[0].icon, "eye-off")
+
+    def test_actions_have_fixed_order(self) -> None:
+        actions = app_row_actions(APPS[0], False)
+
+        self.assertEqual(
+            [item.key for item in actions],
+            [
+                "launch",
+                "favorite",
+                "hidden",
+                "locked",
+                "run_as_admin",
+                "open_location",
+                "rename",
+            ],
+        )
+        self.assertEqual(actions[0].icon, "play")
+        self.assertEqual(actions[5].icon, "folder")
+        for action in actions:
+            self.assertIsNone(action.color, action.key)
+
+    def test_folder_action_hidden_for_unavailable_paths(self) -> None:
+        missing = app_row_actions(APPS[1], False)
+        shell_target = AppInfo(
+            id="uwp",
+            name="UWP",
+            target=r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe",
+        )
+
+        self.assertNotIn("open_location", [item.key for item in missing])
+        self.assertNotIn(
+            "open_location", [item.key for item in app_row_actions(shell_target, False)]
+        )
+        self.assertIn(
+            "open_location", [item.key for item in app_row_actions(APPS[0], False)]
+        )
+
+    def test_active_status_leaves_actions(self) -> None:
+        app = AppInfo(
+            id="x",
+            name="X",
+            target=r"C:\x.exe",
+            favorite=True,
+            run_as_admin=True,
+        )
+        keys = [item.key for item in app_row_actions(app, False)]
+
+        self.assertNotIn("favorite", keys)
+        self.assertNotIn("run_as_admin", keys)
+        self.assertIn("hidden", keys)
+
+    def test_launch_and_close_are_mutually_exclusive(self) -> None:
+        stopped = [item.key for item in app_row_actions(APPS[0], False)]
+        running = [item.key for item in app_row_actions(APPS[0], True)]
+        running_statuses = [
+            item.key for item in app_status_actions(APPS[0], True)
+        ]
+
+        self.assertIn("launch", stopped)
+        self.assertNotIn("launch", running)
+        self.assertIn("close", running_statuses)
+
+    def test_protected_app_has_no_lock_or_stop(self) -> None:
+        actions = {item.key: item for item in app_row_actions(APPS[1], True)}
+        statuses = {item.key: item for item in app_status_actions(APPS[1], True)}
+
+        self.assertTrue(APPS[1].is_protected)
+        self.assertNotIn("locked", actions)
+        self.assertFalse(statuses["close"].enabled)
+        self.assertIn("нельзя", statuses["close"].tooltip)
+
+    def test_trash_only_for_unprotected_manual_apps(self) -> None:
+        manual_keys = [item.key for item in app_row_actions(MANUAL_APP, False)]
+        self.assertIn("remove", manual_keys)
+
+        manual_protected = AppInfo(
+            id="p",
+            name="P",
+            target=r"C:\p.exe",
+            source="manual",
+            protected=True,
+        )
+        self.assertNotIn(
+            "remove", [item.key for item in app_row_actions(manual_protected, False)]
+        )
+        self.assertNotIn(
+            "remove", [item.key for item in app_row_actions(APPS[0], False)]
+        )
+
+    def test_trash_is_destructive(self) -> None:
+        action = next(
+            item
+            for item in app_row_actions(MANUAL_APP, False)
+            if item.key == "remove"
+        )
+
+        self.assertEqual(action.icon, "trash")
+        self.assertTrue(action.destructive)
+
+    def test_icon_column_width_counts_icons(self) -> None:
+        step = ACTION_ICON_SIZE + ACTION_SPACING
+
+        self.assertEqual(icon_column_width(0), 0)
+        self.assertEqual(icon_column_width(1), step + 8)
+        self.assertEqual(icon_column_width(7), 7 * step + 8)
+
+    def test_action_icons_are_pale_without_attention(self) -> None:
+        launch = next(
+            item for item in app_row_actions(APPS[0], False) if item.key == "launch"
+        )
+
+        self.assertEqual(
+            action_icon_color(
+                launch, enabled=True, highlighted=False, active_hover=False
+            ),
+            ICON_DISABLED,
+        )
+        self.assertEqual(
+            action_icon_color(
+                launch, enabled=True, highlighted=True, active_hover=False
+            ),
+            ICON_TEXT,
+        )
+        self.assertEqual(
+            action_icon_color(
+                launch, enabled=False, highlighted=True, active_hover=False
+            ),
+            ICON_DISABLED,
+        )
+
+    def test_status_icons_keep_their_color(self) -> None:
+        star = next(
+            item
+            for item in app_status_actions(
+                AppInfo(
+                    id="x",
+                    name="X",
+                    target=EXISTING_TARGET,
+                    favorite=True,
+                ),
+                False,
+            )
+            if item.key == "favorite"
+        )
+
+        self.assertEqual(
+            action_icon_color(
+                star, enabled=True, highlighted=False, active_hover=False
+            ),
+            ICON_FAVORITE,
+        )
+
+
+class RowActionInteractionTest(unittest.TestCase):
+    """Нажатия по иконкам, наведение, горячие клавиши и события."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.controller = FakeController(APPS)
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window.resize(1000, 400)
+        self.window._apply_filter()
+        self.window.show()
+        self.application.processEvents()
+
+    def tearDown(self) -> None:
+        self.window.close()
+        self.window.deleteLater()
+
+    def _open(self, apps: list[AppInfo]) -> None:
+        self.window.close()
+        self.window.deleteLater()
+        self.controller = FakeController(apps)
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window.resize(1000, 400)
+        self.window._apply_filter()
+        self.window.show()
+        self.application.processEvents()
+
+    def _index(self, column: int, row: int = 0):
+        return self.window.model.index(row, column)
+
+    def _rect_in(self, column: int, key: str, row: int = 0):
+        for action, rect in self.window.table.app_delegate.action_rects(
+            self._index(column, row)
+        ):
+            if action.key == key:
+                return rect
+        raise AssertionError(f"нет действия {key} в колонке {column}")
+
+    def _action_rect(self, key: str, row: int = 0):
+        for column in (COLUMN_ACTIONS, COLUMN_STATUS):
+            try:
+                return self._rect_in(column, key, row)
+            except AssertionError:
+                continue
+        raise AssertionError(f"нет действия {key}")
+
+    def _click(self, key: str, row: int = 0) -> None:
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            self._action_rect(key, row).center(),
+        )
+        self.application.processEvents()
+
+    def test_icon_rects_fit_their_columns(self) -> None:
+        delegate = self.window.table.app_delegate
+        status_rects = delegate.action_rects(self._index(COLUMN_STATUS))
+        action_rects = delegate.action_rects(self._index(COLUMN_ACTIONS))
+        status_cell = self.window.table.visualRect(
+            self._index(COLUMN_STATUS)
+        )
+        actions_cell = self.window.table.visualRect(
+            self._index(COLUMN_ACTIONS)
+        )
+
+        self.assertEqual(status_rects, [])
+        self.assertEqual(len(action_rects), 7)
+        self.assertLessEqual(action_rects[-1][1].right(), actions_cell.right())
+        self.assertEqual(
+            self.window.table.columnWidth(COLUMN_STATUS),
+            status_cell.width(),
+        )
+
+    def test_hit_testing_finds_icon_and_gap(self) -> None:
+        delegate = self.window.table.app_delegate
+        index = self._index(COLUMN_ACTIONS)
+        favorite = self._rect_in(COLUMN_ACTIONS, "favorite")
+
+        self.assertEqual(
+            delegate.action_at(index, favorite.center()).key, "favorite"
+        )
+        last = delegate.action_rects(index)[-1][1]
+        self.assertIsNone(
+            delegate.action_at(index, last.center() + QPoint(30, 0))
+        )
+
+    def test_click_on_star_toggles_favorite(self) -> None:
+        self._click("favorite")
+
+        self.assertEqual(self.controller.status_changes, [("one", "favorite", True)])
+
+    def test_click_on_eye_toggles_hidden(self) -> None:
+        self._click("hidden")
+
+        self.assertEqual(self.controller.status_changes, [("one", "hidden", True)])
+
+    def test_click_on_lock_toggles_locked(self) -> None:
+        self._click("locked")
+
+        self.assertEqual(self.controller.status_changes, [("one", "locked", True)])
+
+    def test_click_on_shield_toggles_admin(self) -> None:
+        self._click("run_as_admin")
+
+        self.assertEqual(
+            self.controller.status_changes, [("one", "run_as_admin", True)]
+        )
+
+    def test_click_on_play_launches_in_background(self) -> None:
+        self._click("launch")
+
+        self.assertEqual(self.controller.launched, ["one"])
+
+    def test_click_on_stop_closes_in_background(self) -> None:
+        self.window.model.set_running({"one"})
+        self.application.processEvents()
+
+        self._click("close")
+
+        self.assertEqual(self.controller.closed, ["one"])
+
+    def test_click_on_stop_does_nothing_for_protected_app(self) -> None:
+        self.window.model.set_running({"two"})
+        self.application.processEvents()
+
+        self._click("close", row=1)
+
+        self.assertEqual(self.controller.closed, [])
+
+    def test_click_on_active_status_removes_it(self) -> None:
+        favorite_app = AppInfo(
+            id="starred",
+            name="Starred",
+            target=r"C:\starred.exe",
+            favorite=True,
+        )
+        self._open([favorite_app])
+
+        self._click("favorite")
+
+        self.assertEqual(
+            self.controller.status_changes, [("starred", "favorite", False)]
+        )
+
+    def test_active_status_leaves_action_row(self) -> None:
+        favorite_app = AppInfo(
+            id="starred",
+            name="Starred",
+            target=EXISTING_TARGET,
+            favorite=True,
+        )
+        self._open([favorite_app])
+        delegate = self.window.table.app_delegate
+
+        status_keys = [
+            action.key
+            for action, _rect in delegate.action_rects(
+                self._index(COLUMN_STATUS)
+            )
+        ]
+        action_keys = [
+            action.key
+            for action, _rect in delegate.action_rects(
+                self._index(COLUMN_ACTIONS)
+            )
+        ]
+
+        self.assertEqual(status_keys, ["favorite"])
+        self.assertNotIn("favorite", action_keys)
+        self.assertEqual(
+            action_keys,
+            [
+                "launch",
+                "hidden",
+                "locked",
+                "run_as_admin",
+                "open_location",
+                "rename",
+            ],
+        )
+
+    def test_busy_row_blocks_actions(self) -> None:
+        self.window.model.set_app_busy("one", True)
+        self.application.processEvents()
+
+        self._click("favorite")
+
+        self.assertEqual(self.controller.status_changes, [])
+
+    def test_global_busy_blocks_actions(self) -> None:
+        self.controller.busy = True
+
+        self._click("favorite")
+
+        self.assertEqual(self.controller.status_changes, [])
+
+    def test_hover_tracks_row_and_action(self) -> None:
+        point = self._action_rect("favorite").center()
+        event = QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(point),
+            QPointF(self.window.table.viewport().mapToGlobal(point)),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        self.window.table.mouseMoveEvent(event)
+
+        self.assertEqual(self.window.table.app_delegate.hover_row, 0)
+        self.assertEqual(
+            self.window.table.app_delegate.hover_action, "favorite"
+        )
+
+        self.window.table.leaveEvent(QEvent(QEvent.Type.Leave))
+
+        self.assertEqual(self.window.table.app_delegate.hover_row, -1)
+
+    def test_actions_column_tooltip(self) -> None:
+        delegate = self.window.table.app_delegate
+        index = self._index(COLUMN_ACTIONS)
+        action = delegate.action_at(
+            index, self._rect_in(COLUMN_ACTIONS, "launch").center()
+        )
+
+        self.assertEqual(action.tooltip, "Запустить приложение")
+
+    def test_paint_with_hover_does_not_fail(self) -> None:
+        self.window.table.app_delegate.set_hover(0, "favorite")
+        self.application.processEvents()
+
+        pixmap = self.window.table.viewport().grab()
+
+        self.assertFalse(pixmap.isNull())
+
+    def test_status_roles_expose_app_and_state(self) -> None:
+        model = self.window.model
+        index = self._index(COLUMN_STATUS)
+
+        self.assertIs(model.data(index, APP_ROLE), APPS[0])
+        self.assertFalse(bool(model.data(index, RUNNING_ROLE)))
+        self.assertFalse(bool(model.data(index, BUSY_ROLE)))
+
+        model.set_running({"one"})
+        model.set_app_busy("one", True)
+
+        self.assertTrue(bool(model.data(index, RUNNING_ROLE)))
+        self.assertTrue(bool(model.data(index, BUSY_ROLE)))
+
+    def test_manual_trash_asks_and_removes(self) -> None:
+        self._open([MANUAL_APP])
+        with patch(
+            "gui_qt.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ) as question:
+            self._click("remove")
+
+        self.assertEqual(question.call_count, 1)
+        self.assertIn("apps.json", question.call_args.args[2])
+        self.assertEqual(self.controller.removed, ["manual"])
+
+    def test_manual_trash_can_be_cancelled(self) -> None:
+        self._open([MANUAL_APP])
+        with patch(
+            "gui_qt.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.No,
+        ):
+            self._click("remove")
+
+        self.assertEqual(self.controller.removed, [])
+
+    def test_f2_shortcut_starts_rename(self) -> None:
+        self.window.table.setCurrentIndex(self._index(COLUMN_STATUS))
+        self.window.table.setFocus()
+
+        with patch(
+            "gui_qt.QInputDialog.getText", return_value=("Новое имя", True)
+        ) as dialog:
+            QTest.keyClick(self.window.table, Qt.Key.Key_F2)
+            self.application.processEvents()
+
+        self.assertEqual(dialog.call_count, 1)
+        self.assertEqual(self.controller.renames, [("one", "Новое имя")])
+
+    def test_escape_from_rename_keeps_name(self) -> None:
+        self.window.table.setCurrentIndex(self._index(COLUMN_STATUS))
+
+        with patch("gui_qt.QInputDialog.getText", return_value=("", False)):
+            QTest.keyClick(self.window.table, Qt.Key.Key_F2)
+            self.application.processEvents()
+
+        self.assertEqual(self.controller.renames, [])
+
+    def test_delete_shortcut_removes_manual_app(self) -> None:
+        self._open([MANUAL_APP])
+        self.window.table.setCurrentIndex(self._index(COLUMN_STATUS))
+        self.window.table.setFocus()
+
+        with patch(
+            "gui_qt.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            QTest.keyClick(self.window.table, Qt.Key.Key_Delete)
+            self.application.processEvents()
+
+        self.assertEqual(self.controller.removed, ["manual"])
+
+    def _click_cell(self, row: int, column: int) -> None:
+        rect = self.window.table.visualRect(
+            self.window.model.index(row, column)
+        )
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            rect.center(),
+        )
+        self.application.processEvents()
+
+    def test_row_click_toggles_selection(self) -> None:
+        self._click_cell(0, COLUMN_NAME)
+
+        self.assertIn("one", self.controller.selected_ids)
+        self.assertTrue(
+            bool(
+                self.window.model.data(
+                    self.window.model.index(0, COLUMN_NAME), SELECTED_ROLE
+                )
+            )
+        )
+
+        self._click_cell(0, COLUMN_NAME)
+
+        self.assertNotIn("one", self.controller.selected_ids)
+        self.assertFalse(
+            bool(
+                self.window.model.data(
+                    self.window.model.index(0, COLUMN_NAME), SELECTED_ROLE
+                )
+            )
+        )
+
+    def test_row_click_works_with_hidden_checkbox_column(self) -> None:
+        self.window._on_setting_changed("show_checkboxes", False)
+        self.assertTrue(self.window.table.isColumnHidden(COLUMN_CHECK))
+
+        self._click_cell(0, COLUMN_NAME)
+
+        self.assertIn("one", self.controller.selected_ids)
+        self.assertTrue(
+            bool(
+                self.window.model.data(
+                    self.window.model.index(0, COLUMN_NAME), SELECTED_ROLE
+                )
+            )
+        )
+
+    def test_checkbox_click_selects_whole_row(self) -> None:
+        self._click_cell(0, COLUMN_CHECK)
+
+        self.assertIn("one", self.controller.selected_ids)
+        self.assertTrue(
+            bool(
+                self.window.model.data(
+                    self.window.model.index(0, COLUMN_NAME), SELECTED_ROLE
+                )
+            )
+        )
+
+    def test_action_click_does_not_toggle_selection(self) -> None:
+        self._click("favorite")
+
+        self.assertEqual(self.controller.selected_ids, set())
+        self.assertEqual(
+            self.controller.status_changes, [("one", "favorite", True)]
+        )
+
+    def test_selected_row_is_painted_across_columns(self) -> None:
+        self._click_cell(0, COLUMN_NAME)
+        self.window.table.app_delegate.set_hover(-1, None)
+        self.application.processEvents()
+
+        image = self.window.table.viewport().grab().toImage()
+        cell = self.window.table.visualRect(
+            self.window.model.index(0, COLUMN_NAME)
+        )
+        color = image.pixelColor(cell.right() - 4, cell.center().y())
+
+        self.assertEqual(color.name(), "#eaf4ff")
+
+    def test_hover_is_painted_across_columns(self) -> None:
+        self.window.table.app_delegate.set_hover(0, None)
+        self.application.processEvents()
+
+        image = self.window.table.viewport().grab().toImage()
+        cell = self.window.table.visualRect(
+            self.window.model.index(0, COLUMN_NAME)
+        )
+        color = image.pixelColor(cell.right() - 4, cell.center().y())
+
+        self.assertEqual(color.name(), "#f4f7f9")
+
+    def test_statuses_are_centered(self) -> None:
+        app = AppInfo(
+            id="active",
+            name="Active",
+            target=r"C:\Tools\active.exe",
+            favorite=True,
+            locked=True,
+            run_as_admin=True,
+        )
+        self._open([app])
+        self.application.processEvents()
+        index = self.window.model.index(0, COLUMN_STATUS)
+        rects = self.window.table.app_delegate.action_rects(index)
+
+        self.assertEqual(
+            [action.key for action, _rect in rects],
+            ["favorite", "locked", "run_as_admin"],
+        )
+        cell = self.window.table.visualRect(index)
+        middle = (rects[0][1].left() + rects[-1][1].right()) / 2
+        self.assertLessEqual(abs(middle - cell.center().x()), 2)
+
+    def test_actions_are_left_aligned_and_always_visible(self) -> None:
+        self.window.table.app_delegate.set_hover(-1, None)
+        self.application.processEvents()
+        index = self.window.model.index(0, COLUMN_ACTIONS)
+
+        rects = self.window.table.app_delegate.action_rects(index)
+        cell = self.window.table.visualRect(index)
+
+        self.assertEqual(
+            [action.key for action, _rect in rects],
+            [
+                "launch",
+                "favorite",
+                "hidden",
+                "locked",
+                "run_as_admin",
+                "open_location",
+                "rename",
+            ],
+        )
+        self.assertLessEqual(abs(rects[0][1].left() - cell.left()), 6)
+
+    def test_icon_columns_fit_longest_cell(self) -> None:
+        app = AppInfo(
+            id="active",
+            name="Active",
+            target=EXISTING_TARGET,
+            favorite=True,
+            locked=True,
+            run_as_admin=True,
+            source="manual",
+        )
+        self._open([app])
+        self.application.processEvents()
+
+        status_width = self.window.table.columnWidth(COLUMN_STATUS)
+        actions_width = self.window.table.columnWidth(COLUMN_ACTIONS)
+        expected_status = len(app_status_actions(app, False))
+        expected_actions = len(app_row_actions(app, False))
+
+        self.assertEqual(
+            status_width, icon_column_width(expected_status)
+        )
+        self.assertEqual(
+            actions_width, icon_column_width(expected_actions)
+        )
+        self.assertEqual(expected_status, 3)
+        self.assertEqual(expected_actions, 4)
+        header = self.window.table.horizontalHeader()
+        self.assertEqual(
+            header.sectionResizeMode(COLUMN_STATUS),
+            QHeaderView.ResizeMode.Fixed,
+        )
+        self.assertEqual(
+            header.sectionResizeMode(COLUMN_ACTIONS),
+            QHeaderView.ResizeMode.Fixed,
+        )
+
+    def _selected_rows(self) -> set[int]:
+        model = self.window.model
+        return {
+            row
+            for row in range(model.rowCount())
+            if bool(model.data(model.index(row, COLUMN_NAME), SELECTED_ROLE))
+        }
+
+    def test_multiselect_highlight_matches_selection(self) -> None:
+        self._click_cell(0, COLUMN_NAME)
+        self._click_cell(1, COLUMN_NAME)
+
+        self.assertEqual(self.controller.selected_ids, {"one", "two"})
+        self.assertEqual(self._selected_rows(), {0, 1})
+
+        self._click_cell(0, COLUMN_NAME)
+
+        self.assertEqual(self.controller.selected_ids, {"two"})
+        self.assertEqual(self._selected_rows(), {1})
+
+    def test_selection_survives_many_quick_clicks(self) -> None:
+        apps = [
+            AppInfo(id=f"a{n}", name=f"App {n}", target=rf"C:\a{n}.exe")
+            for n in range(12)
+        ]
+        self._open(apps)
+
+        for row in range(8):
+            self._click_cell(row, COLUMN_NAME)
+        self.assertEqual(self._selected_rows(), set(range(8)))
+
+        for row in (1, 3, 5):
+            self._click_cell(row, COLUMN_NAME)
+        self.assertEqual(self._selected_rows(), {0, 2, 4, 6, 7})
+
+    def test_status_change_keeps_scroll_position(self) -> None:
+        apps = [
+            AppInfo(id=f"a{n}", name=f"App {n}", target=rf"C:\a{n}.exe")
+            for n in range(80)
+        ]
+        self._open(apps)
+        scroll = self.window.table.verticalScrollBar()
+        self.window.table.scrollToBottom()
+        self.application.processEvents()
+        before = scroll.value()
+        self.assertGreater(before, 0)
+
+        self.window._set_app_status("a0", "favorite", True)
+        self.application.processEvents()
+
+        self.assertEqual(scroll.value(), before)
+
+    def test_status_change_does_not_reset_selection(self) -> None:
+        self._click_cell(0, COLUMN_NAME)
+        self._click_cell(1, COLUMN_NAME)
+
+        self.window._set_app_status("one", "run_as_admin", True)
+
+        self.assertEqual(self.controller.selected_ids, {"one", "two"})
+        self.assertEqual(self._selected_rows(), {0, 1})
+
+    def test_app_action_event_updates_busy_and_log(self) -> None:
+        self.controller.events.put(
+            ControllerEvent(
+                "app_action",
+                {
+                    "app_id": "one",
+                    "action": "launch",
+                    "busy": True,
+                    "message": "",
+                },
+            )
+        )
+        self.window._poll_events()
+
+        self.assertTrue(bool(self.window.model.data(self._index(COLUMN_STATUS), BUSY_ROLE)))
+
+        self.controller.events.put(
+            ControllerEvent(
+                "app_action",
+                {
+                    "app_id": "one",
+                    "action": "launch",
+                    "busy": False,
+                    "ok": True,
+                    "message": "Запущено: Блокнот",
+                },
+            )
+        )
+        self.window._poll_events()
+
+        self.assertFalse(bool(self.window.model.data(self._index(COLUMN_STATUS), BUSY_ROLE)))
+        self.assertIn("Запущено: Блокнот", self.window.log_text.toPlainText())
 
 
 class RefreshAgeTextTest(unittest.TestCase):

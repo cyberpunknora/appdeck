@@ -27,6 +27,7 @@ from storage import (
     normalize_app_state,
     normalize_column_widths,
     normalize_settings,
+    remove_manual_app,
     save_apps_config,
     save_settings,
     set_app_state_value,
@@ -403,6 +404,37 @@ class ManualAppsTest(StorageTestBase):
         self.apps_path.write_text("oops", encoding="utf-8")
         with self.assertRaises(StorageError):
             add_manual_app(self.apps_path, self.make_entry())
+
+    def test_remove_deletes_only_matching_entry(self) -> None:
+        add_manual_app(self.apps_path, self.make_entry())
+        add_manual_app(self.apps_path, self.make_entry(args=["--new"]))
+
+        removed = remove_manual_app(
+            self.apps_path, r"C:\Windows\System32\notepad.exe"
+        )
+
+        self.assertTrue(removed)
+        config = load_apps_config(self.apps_path)
+        self.assertEqual(len(config["manual_apps"]), 1)
+        self.assertEqual(config["manual_apps"][0]["args"], ["--new"])
+
+    def test_remove_unknown_entry_returns_false(self) -> None:
+        self.assertFalse(
+            remove_manual_app(self.apps_path, r"C:\Tools\missing.exe")
+        )
+
+    def test_remove_keeps_apps_json_when_entry_not_found(self) -> None:
+        add_manual_app(self.apps_path, self.make_entry())
+
+        remove_manual_app(self.apps_path, r"C:\Tools\missing.exe")
+
+        config = load_apps_config(self.apps_path)
+        self.assertEqual(len(config["manual_apps"]), 1)
+
+    def test_remove_from_broken_config_raises(self) -> None:
+        self.apps_path.write_text("oops", encoding="utf-8")
+        with self.assertRaises(StorageError):
+            remove_manual_app(self.apps_path, r"C:\Tools\app.exe")
 
 
 if __name__ == "__main__":
