@@ -137,7 +137,9 @@ class NormalizeSettingsTest(StorageTestBase):
             {
                 "ui": {
                     "column_widths": {
+                        "check": 60,
                         "status": 150,
+                        "actions": 180,
                         "path": True,
                         "bogus": 100,
                     }
@@ -145,23 +147,46 @@ class NormalizeSettingsTest(StorageTestBase):
             }
         )
 
-        self.assertEqual(
-            normalized["ui"]["column_widths"],
-            {"status": 150, "name": 320, "path": 300},
-        )
+        expected = dict(COLUMN_WIDTH_DEFAULTS)
+        expected.update(check=60, status=150, actions=180, path=300)
+        self.assertEqual(normalized["ui"]["column_widths"], expected)
 
     def test_column_widths_are_clamped(self) -> None:
         normalized = normalize_settings(
-            {"ui": {"column_widths": {"status": 1, "path": 100_000}}}
+            {
+                "ui": {
+                    "column_widths": {
+                        "check": 44,
+                        "status": 1,
+                        "actions": 168,
+                        "path": 100_000,
+                    }
+                }
+            }
+        )
+
+        expected = dict(COLUMN_WIDTH_DEFAULTS)
+        expected.update(
+            status=MIN_COLUMN_WIDTH,
+            path=MAX_COLUMN_WIDTH,
+        )
+        self.assertEqual(normalized["ui"]["column_widths"], expected)
+
+    def test_legacy_column_widths_reset_to_defaults(self) -> None:
+        normalized = normalize_settings(
+            {
+                "ui": {
+                    "column_widths": {
+                        "status": 58,
+                        "name": 225,
+                        "path": 627,
+                    }
+                }
+            }
         )
 
         self.assertEqual(
-            normalized["ui"]["column_widths"],
-            {
-                "status": MIN_COLUMN_WIDTH,
-                "name": 320,
-                "path": MAX_COLUMN_WIDTH,
-            },
+            normalized["ui"]["column_widths"], dict(COLUMN_WIDTH_DEFAULTS)
         )
 
     def test_show_path_defaults_to_false(self) -> None:

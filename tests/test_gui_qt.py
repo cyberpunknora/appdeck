@@ -44,6 +44,7 @@ from gui_qt import (  # noqa: E402
     COLUMN_NAME,
     COLUMN_PATH,
     COLUMN_STATUS,
+    HEADERS,
     RUNNING_ROLE,
     SELECTED_ROLE,
     ICON_DISABLED,
@@ -52,6 +53,7 @@ from gui_qt import (  # noqa: E402
     App,
     AppTableModel,
     AppTableView,
+    RenameDialog,
     RunningAppsDialog,
     SettingsDialog,
     action_icon_color,
@@ -197,7 +199,9 @@ class FakeController:
             "show_path": ui.get("show_path", False),
             "show_checkboxes": ui.get("show_checkboxes", True),
             "column_widths": {
+                "check": widths.get("check", 44),
                 "status": widths.get("status", 148),
+                "actions": widths.get("actions", 168),
                 "name": widths.get("name", 320),
                 "path": widths.get("path", 300),
             },
@@ -302,7 +306,10 @@ class GuiQtTest(unittest.TestCase):
 
         self.window.search_edit.setText("блок")
         self.assertEqual(self.window.model.rowCount(), 1)
-        self.assertEqual(self.window.model.data(self.window.model.index(0, 2)), "Блокнот")
+        self.assertEqual(
+            self.window.model.data(self.window.model.index(0, COLUMN_NAME)),
+            "Блокнот",
+        )
 
         self.window.search_edit.clear()
         self.assertEqual(self.window.model.rowCount(), 2)
@@ -523,10 +530,11 @@ class GuiQtTest(unittest.TestCase):
         self.assertTrue(actions["locked"].enabled)
 
     def test_rename_goes_through_controller(self) -> None:
-        with patch(
-            "gui_qt.QInputDialog.getText",
-            return_value=("Новое имя", True),
-        ):
+        def accept(dialog: RenameDialog) -> int:
+            dialog.name_edit.setText("Новое имя")
+            return QDialog.DialogCode.Accepted
+
+        with patch.object(RenameDialog, "exec", accept):
             self.window._rename_app(APPS[0])
 
         self.assertEqual(
@@ -534,13 +542,42 @@ class GuiQtTest(unittest.TestCase):
         )
 
     def test_rename_cancel_does_nothing(self) -> None:
-        with patch(
-            "gui_qt.QInputDialog.getText",
-            return_value=("", False),
+        with patch.object(
+            RenameDialog, "exec", return_value=QDialog.DialogCode.Rejected
         ):
             self.window._rename_app(APPS[0])
 
         self.assertEqual(self.controller.renames, [])
+
+    def test_empty_rename_saves_as_reset(self) -> None:
+        def clear_and_save(dialog: RenameDialog) -> int:
+            dialog.name_edit.clear()
+            dialog._save()
+            return QDialog.DialogCode.Accepted
+
+        with patch.object(RenameDialog, "exec", clear_and_save):
+            self.window._rename_app(APPS[0])
+
+        self.assertEqual(self.controller.renames, [])
+        self.assertEqual(self.controller.reset_names, ["one"])
+
+    def test_rename_dialog_has_save_and_reset_only(self) -> None:
+        dialog = RenameDialog("Имя", self.window)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual(dialog.save_button.text(), "Сохранить")
+        self.assertEqual(dialog.reset_button.text(), "Сбросить")
+        self.assertFalse(
+            any(
+                button.text() == "Закрыть"
+                for button in dialog.findChildren(type(dialog.save_button))
+            )
+        )
+
+        dialog._reset()
+
+        self.assertTrue(dialog.reset_requested)
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
 
     def test_busy_disables_checkboxes(self) -> None:
         model: AppTableModel = self.window.model
@@ -611,17 +648,38 @@ class GuiQtTest(unittest.TestCase):
     def test_refresh_button_is_icon_only_with_30s_label_timer(self) -> None:
         self.assertEqual(self.window.refresh_button.text(), "")
         self.assertFalse(self.window.refresh_button.icon().isNull())
-        self.assertEqual(self.window.refresh_label.text(), "ещё не обновлялось")
+        self.assertIn("Обновлено:", self.window.status_label.text())
+        self.assertIn("ещё не обновлялось", self.window.status_label.text())
         self.assertEqual(self.window.refresh_timer.interval(), 30_000)
 
-    def test_refresh_label_uses_controller_timestamp(self) -> None:
+    def test_status_bar_uses_controller_timestamp(self) -> None:
         self.controller.last_refresh_at = datetime.now(timezone.utc)
         self.window._update_refresh_label()
 
-        self.assertEqual(
-            self.window.refresh_label.text(), "обновлено только что"
+        text = self.window.status_label.text()
+        self.assertIn("Обновлено:", text)
+        self.assertIn("только что", text)
+        self.assertIn("Обновлено:", self.window.status_label.toolTip())
+
+    def test_status_bar_counts_and_colors(self) -> None:
+        self.window._apply_filter()
+        self.controller.selected_ids.add("one")
+        self.window._update_counts()
+
+        text = self.window.status_label.text()
+        self.assertIn(
+            'Найдено приложений:</span> <span style="color:#57606a">2</span>',
+            text,
         )
-        self.assertIn("Обновлено:", self.window.refresh_label.toolTip())
+        self.assertIn(
+            'Выбрано:</span> <span style="color:#57606a">1</span>',
+            text,
+        )
+        self.assertIn("#24292f", text)
+        self.assertTrue(
+            self.window.status_label.alignment()
+            & Qt.AlignmentFlag.AlignCenter
+        )
 
     def test_settings_button_is_icon_only_and_enabled(self) -> None:
         self.assertTrue(self.window.settings_button.isEnabled())
@@ -723,47 +781,80 @@ class GuiQtTest(unittest.TestCase):
 
         self.assertEqual(emitted, [("show_checkboxes", False)])
 
-    def test_saved_column_widths_are_applied(self) -> None:
+    def test_table_fills_window_and_all_columns_are_resizable(self) -> None:
+        self.window.show()
+        self.window._apply_filter()
+        self.application.processEvents()
+
+        header = self.window.table.horizontalHeader()
+        for column in range(len(HEADERS) - 1):
+            self.assertEqual(
+                header.sectionResizeMode(column),
+                QHeaderView.ResizeMode.Interactive,
+                column,
+            )
+        self.assertEqual(
+            header.sectionResizeMode(len(HEADERS) - 1),
+            QHeaderView.ResizeMode.Stretch,
+        )
+        self.assertFalse(header.stretchLastSection())
+        self.assertEqual(
+            header.length(), self.window.table.viewport().width()
+        )
+
+        table = self.window.table
+        self.assertEqual(table.width(), self.window.splitter.width())
+        width = table.width()
+
+        self.window.resize(1200, 500)
+        self.application.processEvents()
+
+        self.assertGreater(table.width(), width)
+        self.assertEqual(table.width(), self.window.splitter.width())
+
+    def test_columns_have_starting_widths(self) -> None:
+        self.window._on_setting_changed("show_path", True)
+        table = self.window.table
+
+        self.assertEqual(table.columnWidth(COLUMN_CHECK), 44)
+        self.assertEqual(table.columnWidth(COLUMN_STATUS), 148)
+        self.assertEqual(table.columnWidth(COLUMN_ACTIONS), 168)
+        self.assertEqual(table.columnWidth(COLUMN_NAME), 320)
+        self.assertEqual(table.columnWidth(COLUMN_PATH), 300)
+
+    def test_saved_column_widths_are_applied_and_saved(self) -> None:
         self.controller.settings["ui"] = {
             "show_path": True,
-            "column_widths": {"status": 150, "name": 260, "path": 420},
+            "column_widths": {
+                "check": 60,
+                "status": 200,
+                "actions": 210,
+                "name": 400,
+                "path": 350,
+            },
         }
         window = App(self.controller)  # type: ignore[arg-type]
         self.addCleanup(window.deleteLater)
 
-        header = window.table.horizontalHeader()
-        self.assertEqual(
-            header.sectionResizeMode(COLUMN_STATUS),
-            QHeaderView.ResizeMode.Fixed,
-        )
-        self.assertEqual(
-            header.sectionResizeMode(COLUMN_ACTIONS),
-            QHeaderView.ResizeMode.Fixed,
-        )
-        self.assertEqual(
-            header.sectionResizeMode(COLUMN_NAME),
-            QHeaderView.ResizeMode.Interactive,
-        )
-        self.assertEqual(
-            header.sectionResizeMode(COLUMN_PATH),
-            QHeaderView.ResizeMode.Interactive,
-        )
-        self.assertFalse(header.stretchLastSection())
-        self.assertFalse(window.table.isColumnHidden(COLUMN_PATH))
-        self.assertEqual(window.table.columnWidth(COLUMN_PATH), 420)
+        for column, expected in (
+            (COLUMN_CHECK, 60),
+            (COLUMN_STATUS, 200),
+            (COLUMN_ACTIONS, 210),
+            (COLUMN_NAME, 400),
+            (COLUMN_PATH, 350),
+        ):
+            self.assertEqual(window.table.columnWidth(column), expected)
 
-    def test_columns_fill_table_width(self) -> None:
-        self.window.show()
-        self.application.processEvents()
-        header = self.window.table.horizontalHeader()
-        viewport = self.window.table.viewport()
+        window.table.setColumnWidth(COLUMN_NAME, 444)
+        window._column_save_timer.stop()
+        window._save_column_widths()
 
-        self.assertEqual(header.length(), viewport.width())
-
-        self.window._on_setting_changed("show_path", True)
-        self.application.processEvents()
-
-        self.assertEqual(header.length(), viewport.width())
+        saved = self.controller.ui_settings()["column_widths"]
+        self.assertEqual(saved["check"], 60)
+        self.assertEqual(saved["status"], 200)
+        self.assertEqual(saved["actions"], 210)
+        self.assertEqual(saved["name"], 444)
+        self.assertEqual(saved["path"], 350)
 
     def test_icon_columns_have_no_headers(self) -> None:
         model = self.window.model
@@ -779,69 +870,46 @@ class GuiQtTest(unittest.TestCase):
             model.headerData(COLUMN_PATH, Qt.Orientation.Horizontal), "Путь"
         )
 
-    def test_name_path_boundary_moves_room_between_columns(self) -> None:
+    def test_header_row_is_hidden_without_path(self) -> None:
+        header = self.window.table.horizontalHeader()
+        self.assertTrue(header.isHidden())
+
         self.window._on_setting_changed("show_path", True)
-        self.window.show()
-        self.application.processEvents()
-        table = self.window.table
-        name = table.columnWidth(COLUMN_NAME)
-        path = table.columnWidth(COLUMN_PATH)
-        total = name + path
+        self.assertFalse(header.isHidden())
 
-        self.window._on_section_resized(
-            COLUMN_NAME, name, name - 40
-        )
+        self.window._on_setting_changed("show_path", False)
+        self.assertTrue(header.isHidden())
 
-        self.assertEqual(table.columnWidth(COLUMN_NAME), name - 40)
-        self.assertEqual(table.columnWidth(COLUMN_PATH), path + 40)
-        self.assertEqual(
-            table.columnWidth(COLUMN_NAME) + table.columnWidth(COLUMN_PATH),
-            total,
-        )
-
-        self.window._on_section_resized(
-            COLUMN_PATH, path + 40, path + 40 - 30
-        )
-
-        self.assertEqual(table.columnWidth(COLUMN_NAME), name - 10)
-        self.assertEqual(table.columnWidth(COLUMN_PATH), path + 10)
-
-    def test_column_resize_is_saved(self) -> None:
-        self.window._on_setting_changed("show_path", True)
-        self.window.table.setColumnWidth(COLUMN_PATH, 340)
-        self.window._column_save_timer.stop()
-        self.window._save_column_widths()
-
-        widths = self.controller.ui_settings()["column_widths"]
-        self.assertEqual(widths["path"], 340)
-        self.assertEqual(widths["status"], 148)
-
-    def test_hidden_path_width_is_kept(self) -> None:
-        self.controller.settings["ui"] = {
-            "show_path": True,
-            "column_widths": {"status": 110, "name": 320, "path": 380},
-        }
-        window = App(self.controller)  # type: ignore[arg-type]
-        self.addCleanup(window.deleteLater)
-
-        window._on_setting_changed("show_path", False)
-        window._column_save_timer.stop()
-        window._save_column_widths()
-
-        widths = self.controller.ui_settings()["column_widths"]
-        self.assertEqual(widths["status"], 110)
-        self.assertEqual(widths["name"], 320)
-        self.assertEqual(widths["path"], 380)
-
-    def test_path_column_has_full_target_and_tooltip(self) -> None:
+    def test_path_column_has_full_target_and_fixed_tooltip(self) -> None:
         model = self.window.model
         model.set_apps(APPS)
         index = model.index(0, COLUMN_PATH)
 
         self.assertEqual(model.data(index), APPS[0].target)
         self.assertEqual(
-            model.data(index, Qt.ItemDataRole.ToolTipRole), APPS[0].target
+            model.data(index, Qt.ItemDataRole.ToolTipRole),
+            "Расположение файла",
         )
+
+    def test_cell_tooltips_are_short_column_hints(self) -> None:
+        model = self.window.model
+        model.set_apps(APPS)
+
+        expected = {
+            COLUMN_STATUS: "Активные статусы",
+            COLUMN_NAME: "Название приложения",
+            COLUMN_PATH: "Расположение файла",
+            COLUMN_ACTIONS: "Возможные действия",
+        }
+        for column, tooltip in expected.items():
+            with self.subTest(column=column):
+                self.assertEqual(
+                    model.data(
+                        model.index(0, column),
+                        Qt.ItemDataRole.ToolTipRole,
+                    ),
+                    tooltip,
+                )
 
     def test_table_elides_long_cells(self) -> None:
         self.assertEqual(
@@ -1002,6 +1070,64 @@ class RowActionsTest(unittest.TestCase):
         self.assertEqual(icon_column_width(0), 0)
         self.assertEqual(icon_column_width(1), step + 8)
         self.assertEqual(icon_column_width(7), 7 * step + 8)
+
+    def test_icon_tooltips_use_exact_wording(self) -> None:
+        actions = {item.key: item for item in app_row_actions(APPS[0], False)}
+        self.assertEqual(actions["launch"].tooltip, "Запустить приложение")
+        self.assertEqual(actions["favorite"].tooltip, "Добавить в избранное")
+        self.assertEqual(actions["hidden"].tooltip, "Скрыть приложение")
+        self.assertEqual(actions["locked"].tooltip, "Защитить от закрытия")
+        self.assertEqual(
+            actions["run_as_admin"].tooltip,
+            "Запускать от имени администратора",
+        )
+        self.assertEqual(
+            actions["open_location"].tooltip, "Открыть расположение файла"
+        )
+        self.assertEqual(actions["rename"].tooltip, "Переименовать")
+
+        running = {
+            item.key: item for item in app_status_actions(APPS[0], True)
+        }
+        self.assertEqual(running["close"].tooltip, "Закрыть приложение")
+
+        favorite = AppInfo(
+            id="f", name="F", target=r"C:\f.exe", favorite=True
+        )
+        self.assertEqual(
+            app_status_actions(favorite, False)[0].tooltip,
+            "Убрать из избранного",
+        )
+
+        hidden = AppInfo(id="h", name="H", target=r"C:\h.exe", hidden=True)
+        self.assertEqual(
+            app_status_actions(hidden, False)[0].tooltip,
+            "Показать приложение",
+        )
+
+        locked = AppInfo(id="l", name="L", target=r"C:\l.exe", locked=True)
+        self.assertEqual(
+            app_status_actions(locked, False)[0].tooltip,
+            "Снять защиту от закрытия: переключить",
+        )
+
+        admin = AppInfo(
+            id="a",
+            name="A",
+            target=r"C:\a.exe",
+            run_as_admin=True,
+        )
+        self.assertEqual(
+            app_status_actions(admin, False)[0].tooltip,
+            "Запускается от имени администратора: переключить",
+        )
+
+        protected = {
+            item.key: item for item in app_status_actions(APPS[1], True)
+        }
+        self.assertEqual(
+            protected["close"].tooltip, "Закрыть нельзя: защищено"
+        )
 
     def test_action_icons_are_pale_without_attention(self) -> None:
         launch = next(
@@ -1327,19 +1453,22 @@ class RowActionInteractionTest(unittest.TestCase):
         self.window.table.setCurrentIndex(self._index(COLUMN_STATUS))
         self.window.table.setFocus()
 
-        with patch(
-            "gui_qt.QInputDialog.getText", return_value=("Новое имя", True)
-        ) as dialog:
+        def accept(dialog: RenameDialog) -> int:
+            dialog.name_edit.setText("Новое имя")
+            return QDialog.DialogCode.Accepted
+
+        with patch.object(RenameDialog, "exec", accept):
             QTest.keyClick(self.window.table, Qt.Key.Key_F2)
             self.application.processEvents()
 
-        self.assertEqual(dialog.call_count, 1)
         self.assertEqual(self.controller.renames, [("one", "Новое имя")])
 
     def test_escape_from_rename_keeps_name(self) -> None:
         self.window.table.setCurrentIndex(self._index(COLUMN_STATUS))
 
-        with patch("gui_qt.QInputDialog.getText", return_value=("", False)):
+        with patch.object(
+            RenameDialog, "exec", return_value=QDialog.DialogCode.Rejected
+        ):
             QTest.keyClick(self.window.table, Qt.Key.Key_F2)
             self.application.processEvents()
 
@@ -1498,41 +1627,42 @@ class RowActionInteractionTest(unittest.TestCase):
         )
         self.assertLessEqual(abs(rects[0][1].left() - cell.left()), 6)
 
-    def test_icon_columns_fit_longest_cell(self) -> None:
-        app = AppInfo(
+    def test_default_icon_columns_fit_their_icons(self) -> None:
+        status_app = AppInfo(
             id="active",
             name="Active",
             target=EXISTING_TARGET,
             favorite=True,
             locked=True,
             run_as_admin=True,
+        )
+        manual_app = AppInfo(
+            id="manual-full",
+            name="Manual",
+            target=EXISTING_TARGET,
             source="manual",
         )
-        self._open([app])
+        self._open([status_app, manual_app])
         self.application.processEvents()
 
         status_width = self.window.table.columnWidth(COLUMN_STATUS)
         actions_width = self.window.table.columnWidth(COLUMN_ACTIONS)
-        expected_status = len(app_status_actions(app, False))
-        expected_actions = len(app_row_actions(app, False))
+        expected_status = len(app_status_actions(status_app, False))
+        expected_actions = len(app_row_actions(manual_app, False))
 
-        self.assertEqual(
+        self.assertGreaterEqual(
             status_width, icon_column_width(expected_status)
         )
-        self.assertEqual(
+        self.assertGreaterEqual(
             actions_width, icon_column_width(expected_actions)
         )
         self.assertEqual(expected_status, 3)
-        self.assertEqual(expected_actions, 4)
-        header = self.window.table.horizontalHeader()
-        self.assertEqual(
-            header.sectionResizeMode(COLUMN_STATUS),
-            QHeaderView.ResizeMode.Fixed,
-        )
-        self.assertEqual(
-            header.sectionResizeMode(COLUMN_ACTIONS),
-            QHeaderView.ResizeMode.Fixed,
-        )
+        self.assertEqual(expected_actions, 8)
+
+        index = self.window.model.index(1, COLUMN_ACTIONS)
+        rects = self.window.table.app_delegate.action_rects(index)
+        cell = self.window.table.visualRect(index)
+        self.assertLessEqual(rects[-1][1].right(), cell.right())
 
     def _selected_rows(self) -> set[int]:
         model = self.window.model

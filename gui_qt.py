@@ -43,10 +43,10 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QFileDialog,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -55,7 +55,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSplitter,
-    QStyle,
     QStyledItemDelegate,
     QTableView,
     QTableWidget,
@@ -79,19 +78,31 @@ LOG = logging.getLogger(__name__)
 
 COLUMN_CHECK = 0
 COLUMN_STATUS = 1
-COLUMN_NAME = 2
-COLUMN_PATH = 3
-COLUMN_ACTIONS = 4
+COLUMN_ACTIONS = 2
+COLUMN_NAME = 3
+COLUMN_PATH = 4
+COLUMN_FILLER = 5
 
-HEADERS = ("", "", "Приложение", "Путь", "")
+HEADERS = ("", "", "", "Приложение", "Путь", "")
 ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
 REFRESH_STATUS_INTERVAL_MS = 30_000
 CHECK_COLUMN_WIDTH = 44
-DEFAULT_NAME_WIDTH = 320
-DEFAULT_PATH_WIDTH = 300
-MIN_NAME_WIDTH = 120
-MIN_COLUMN_WIDTH = 60
+COLUMN_WIDTH_DEFAULTS = {
+    "check": CHECK_COLUMN_WIDTH,
+    "status": 148,
+    "actions": 168,
+    "name": 320,
+    "path": 300,
+}
+MIN_COLUMN_WIDTH = 40
 COLUMN_WIDTH_SAVE_DELAY_MS = 500
+
+CELL_TOOLTIPS = {
+    COLUMN_STATUS: "Активные статусы",
+    COLUMN_NAME: "Название приложения",
+    COLUMN_PATH: "Расположение файла",
+    COLUMN_ACTIONS: "Возможные действия",
+}
 
 # Две колонки-ряда иконок. «Статусы» — только активные статусы по центру,
 # «Действия» — доступные действия слева. Оба ряда видны всегда, ширина
@@ -179,6 +190,19 @@ def refresh_age_text(
     )
 
 
+def refresh_age_value(
+    moment: datetime | None, now: datetime | None = None
+) -> str:
+    """Значение возраста кэша без слова «обновлено»: для нижней строки."""
+
+    text = refresh_age_text(moment, now)
+    if text == "обновлено только что":
+        return "только что"
+    if text.startswith("обновлено "):
+        return text[len("обновлено ") :]
+    return text
+
+
 def refresh_tooltip(moment: datetime | None) -> str:
     """Точное локальное время обновления для tooltip."""
 
@@ -236,7 +260,7 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
                 "close",
                 "stop",
                 (
-                    "Защищено: закрыть нельзя"
+                    "Закрыть нельзя: защищено"
                     if app.is_protected
                     else "Закрыть приложение"
                 ),
@@ -258,7 +282,7 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
             RowAction(
                 "hidden",
                 "eye-off",
-                "Показать в списке",
+                "Показать приложение",
                 color=ICON_HIDDEN,
             )
         )
@@ -277,7 +301,7 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
             RowAction(
                 "run_as_admin",
                 "shield",
-                "Не запускать от администратора",
+                "Запускается от имени администратора: переключить",
                 color=ICON_ADMIN,
             )
         )
@@ -317,20 +341,22 @@ def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
     if not is_running:
         actions.append(RowAction("launch", "play", "Запустить приложение"))
     if not app.favorite:
-        actions.append(RowAction("favorite", "star", "В избранное"))
+        actions.append(RowAction("favorite", "star", "Добавить в избранное"))
     if not app.hidden:
-        actions.append(RowAction("hidden", "eye-off", "Скрыть из списка"))
+        actions.append(RowAction("hidden", "eye-off", "Скрыть приложение"))
     if not app.is_protected:
         actions.append(RowAction("locked", "lock", _lock_tooltip(app)))
     if not app.run_as_admin:
         actions.append(
-            RowAction("run_as_admin", "shield", "Запускать от администратора")
+            RowAction(
+                "run_as_admin", "shield", "Запускать от имени администратора"
+            )
         )
     if location_available(app):
         actions.append(
             RowAction("open_location", "folder", "Открыть расположение файла")
         )
-    actions.append(RowAction("rename", "pencil", "Переименовать…"))
+    actions.append(RowAction("rename", "pencil", "Переименовать"))
 
     if app.source == "manual" and not app.is_protected:
         actions.append(
@@ -371,7 +397,9 @@ def action_icon_color(
 def _lock_tooltip(app: AppInfo) -> str:
     if app.protected:
         return "Защищено: снять нельзя"
-    return "Разблокировать" if app.locked else "Заблокировать (не закрывать)"
+    if app.locked:
+        return "Снять защиту от закрытия: переключить"
+    return "Защитить от закрытия"
 
 
 class RunningAppsDialog(QDialog):
@@ -634,6 +662,67 @@ class SettingsDialog(QDialog):
         self.setting_changed.emit("show_checkboxes", checked)
 
 
+class RenameDialog(QDialog):
+    """Переименование приложения: поле и кнопки «Сохранить»/«Сбросить».
+
+    Отдельного «Закрыть» нет: выйти можно крестиком окна или Esc.
+    Пустое поле при сохранении означает сброс к имени из автопоиска.
+    """
+
+    def __init__(
+        self, name: str, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Переименовать")
+        self.setModal(True)
+        self.resize(420, 150)
+        self.reset_requested = False
+
+        main = QVBoxLayout(self)
+        main.setContentsMargins(16, 16, 16, 12)
+        main.setSpacing(8)
+
+        label = QLabel("Название:")
+        main.addWidget(label)
+
+        self.name_edit = QLineEdit(name)
+        self.name_edit.selectAll()
+        main.addWidget(self.name_edit)
+
+        hint = QLabel(
+            "Очистите поле и нажмите «Сохранить», чтобы вернуть "
+            "исходное название."
+        )
+        hint.setObjectName("settingsHint")
+        hint.setWordWrap(True)
+        main.addWidget(hint)
+
+        main.addStretch(1)
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        self.reset_button = QPushButton("Сбросить")
+        self.reset_button.clicked.connect(self._reset)
+        footer.addWidget(self.reset_button)
+        self.save_button = QPushButton("Сохранить")
+        self.save_button.setDefault(True)
+        self.save_button.clicked.connect(self._save)
+        footer.addWidget(self.save_button)
+        main.addLayout(footer)
+
+    def _save(self) -> None:
+        if not self.name_edit.text().strip():
+            self.reset_requested = True
+        self.accept()
+
+    def _reset(self) -> None:
+        self.reset_requested = True
+        self.accept()
+
+    def name(self) -> str:
+        return self.name_edit.text().strip()
+
+
 class AppTableModel(QAbstractTableModel):
     """Плоская модель таблицы приложений.
 
@@ -777,6 +866,8 @@ class AppTableModel(QAbstractTableModel):
             return bool(self.controller.busy) or app.id in self.busy_ids
         if role == SELECTED_ROLE:
             return self.controller.is_selected(app.id)
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return CELL_TOOLTIPS.get(column)
 
         if column == COLUMN_CHECK:
             if role == Qt.ItemDataRole.CheckStateRole:
@@ -794,8 +885,6 @@ class AppTableModel(QAbstractTableModel):
                 return app_status_text(app, app.id in self.running_ids)
             if role == Qt.ItemDataRole.TextAlignmentRole:
                 return int(Qt.AlignmentFlag.AlignCenter)
-            if role == Qt.ItemDataRole.ToolTipRole:
-                return app_status_text(app, app.id in self.running_ids)
         elif column == COLUMN_ACTIONS:
             if role == Qt.ItemDataRole.TextAlignmentRole:
                 return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -805,17 +894,12 @@ class AppTableModel(QAbstractTableModel):
         elif column == COLUMN_PATH:
             if role == Qt.ItemDataRole.DisplayRole:
                 return app.target
-            if role == Qt.ItemDataRole.ToolTipRole:
-                return app.target
 
         if role == Qt.ItemDataRole.ForegroundRole:
             if app.protected:
                 return QColor("#8a5a00")
             if app.id in self.running_ids:
                 return QColor("#1a7f37")
-        if role == Qt.ItemDataRole.ToolTipRole and column == COLUMN_NAME:
-            source = f"Источник: {app.source}"
-            return f"{app.target}\n{source}"
         return None
 
     def flags(self, index: QModelIndex) -> Qt.ItemFlag:
@@ -963,6 +1047,8 @@ class AppItemDelegate(QStyledItemDelegate):
 
         disabled = bool(index.data(BUSY_ROLE))
         highlighted = hovered or selected
+        painter.save()
+        painter.setClipRect(option.rect)
         for action, hit in self.action_rects(index):
             active_hover = hovered and self.hover_action == action.key
 
@@ -993,6 +1079,7 @@ class AppItemDelegate(QStyledItemDelegate):
                 icons.pixmap(action.icon, color, ACTION_ICON_SIZE),
             )
             painter.restore()
+        painter.restore()
 
     def helpEvent(
         self,
@@ -1017,17 +1104,12 @@ class AppTableView(QTableView):
 
     action_triggered = Signal(str, str)  # ключ действия, id приложения
     row_toggled = Signal(str)  # id приложения: клик по строке = галочка
-    resized = Signal()  # изменился размер таблицы
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
         self.app_delegate = AppItemDelegate(self)
         self.setItemDelegate(self.app_delegate)
-
-    def resizeEvent(self, event: Any) -> None:
-        super().resizeEvent(event)
-        self.resized.emit()
 
     def _index_action(
         self, position: Any
@@ -1142,10 +1224,6 @@ class App(QMainWindow):
         self.refresh_button.clicked.connect(self._on_refresh)
         top.addWidget(self.refresh_button)
 
-        self.refresh_label = QLabel()
-        self.refresh_label.setObjectName("refreshStatus")
-        top.addWidget(self.refresh_label)
-
         self.add_button = QToolButton()
         self.add_button.setText("Добавить приложение")
         self.add_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -1202,6 +1280,7 @@ class App(QMainWindow):
         self.table.setAlternatingRowColors(False)
         self.table.setShowGrid(False)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.table.setFrameShape(QFrame.Shape.NoFrame)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(28)
         self.table.action_triggered.connect(self._on_row_action)
@@ -1213,31 +1292,23 @@ class App(QMainWindow):
         self.model.modelReset.connect(self._on_model_reset)
 
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(COLUMN_CHECK, QHeaderView.ResizeMode.Fixed)
+        # Все столбцы можно перетаскивать; стартовые ширины задаются
+        # настройками или значениями по умолчанию.
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        # Пустая колонка-заполнитель: таблица занимает всю ширину, а ширины
+        # настоящих колонок остаются такими, какими их выставил пользователь.
         header.setSectionResizeMode(
-            COLUMN_STATUS, QHeaderView.ResizeMode.Fixed
+            COLUMN_FILLER, QHeaderView.ResizeMode.Stretch
         )
-        header.setSectionResizeMode(
-            COLUMN_NAME, QHeaderView.ResizeMode.Interactive
-        )
-        header.setSectionResizeMode(COLUMN_PATH, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(
-            COLUMN_ACTIONS, QHeaderView.ResizeMode.Fixed
-        )
-        # Свободное место забирает «Приложение»: границы «Приложение/Путь»
-        # и «Путь/Действия» перетаскиваются, ширина рядов иконок вычисляется.
         header.setStretchLastSection(False)
-        self.table.setColumnWidth(COLUMN_CHECK, CHECK_COLUMN_WIDTH)
-        self.table.setColumnWidth(COLUMN_STATUS, icon_column_width(1))
-        self.table.setColumnWidth(COLUMN_ACTIONS, icon_column_width(1))
-        header.sectionResized.connect(self._on_section_resized)
-        self.table.resized.connect(self._fill_name_column)
 
         self._applying_column_widths = False
         self._column_save_timer = QTimer(self)
         self._column_save_timer.setSingleShot(True)
         self._column_save_timer.setInterval(COLUMN_WIDTH_SAVE_DELAY_MS)
         self._column_save_timer.timeout.connect(self._save_column_widths)
+        header.sectionResized.connect(self._on_section_resized)
+        self.apply_saved_column_widths()
         self.splitter.addWidget(self.table)
 
         log_box = QGroupBox("Журнал")
@@ -1259,6 +1330,9 @@ class App(QMainWindow):
         self.setCentralWidget(central)
 
         self.status_label = QLabel("Загрузка списка приложений...")
+        self.status_label.setTextFormat(Qt.TextFormat.RichText)
+        self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.statusBar().setSizeGripEnabled(False)
         self.statusBar().addWidget(self.status_label, 1)
 
         self._install_shortcuts()
@@ -1529,7 +1603,6 @@ class App(QMainWindow):
         if take_snapshot:
             self._refresh_running()
         self._sync_view_selection()
-        self._update_icon_columns()
         self._update_counts()
 
     def _sync_view_selection(self) -> None:
@@ -1543,65 +1616,94 @@ class App(QMainWindow):
 
         self.table.viewport().update()
 
-    def _update_icon_columns(self) -> None:
-        """Подогнать ширину колонок «Статусы» и «Действия» под их ряды.
+    def _column_keys(self) -> tuple[tuple[int, str], ...]:
+        return (
+            (COLUMN_CHECK, "check"),
+            (COLUMN_STATUS, "status"),
+            (COLUMN_ACTIONS, "actions"),
+            (COLUMN_NAME, "name"),
+            (COLUMN_PATH, "path"),
+        )
 
-        Ширина считается по самой длинной ячейке: столько иконок, сколько
-        реально может понадобиться в текущем списке.
-        """
+    def apply_saved_column_widths(self) -> None:
+        """Применить сохранённые ширины или стартовые значения."""
 
-        max_statuses = 0
-        max_actions = 0
-        for row, app in enumerate(self.model.apps):
-            index = self.model.index(row, COLUMN_STATUS)
-            running = bool(index.data(RUNNING_ROLE))
-            max_statuses = max(
-                max_statuses, len(app_status_actions(app, running))
-            )
-            max_actions = max(max_actions, len(app_row_actions(app, running)))
-
-        status_width = icon_column_width(max_statuses)
-        actions_width = icon_column_width(max_actions)
+        widths = self.controller.ui_settings().get("column_widths")
+        if not isinstance(widths, dict):
+            widths = {}
+        # Старые настройки знали только status/name/path. После перехода на
+        # ручные ширины всех колонок начинаем с умолчаний, а не с прежних
+        # значений, рассчитанных автоматикой.
+        if "check" not in widths or "actions" not in widths:
+            widths = {}
         self._applying_column_widths = True
         try:
-            if self.table.columnWidth(COLUMN_STATUS) != status_width:
-                self.table.setColumnWidth(COLUMN_STATUS, status_width)
-            if self.table.columnWidth(COLUMN_ACTIONS) != actions_width:
-                self.table.setColumnWidth(COLUMN_ACTIONS, actions_width)
+            for column, key in self._column_keys():
+                value = widths.get(key, COLUMN_WIDTH_DEFAULTS[key])
+                if not isinstance(value, int) or isinstance(value, bool):
+                    value = COLUMN_WIDTH_DEFAULTS[key]
+                self.table.setColumnWidth(
+                    column, max(int(value), MIN_COLUMN_WIDTH)
+                )
         finally:
             self._applying_column_widths = False
-        self._fill_name_column()
 
-    def _fill_name_column(self) -> None:
-        """Отдать «Приложению» всё место, не занятое остальными колонками."""
+    def _on_section_resized(
+        self, _section: int, _old_size: int, _new_size: int
+    ) -> None:
+        """Запомнить ширину, которую пользователь выставил перетаскиванием."""
 
         if self._applying_column_widths:
             return
-        viewport = self.table.viewport().width()
-        if viewport <= 0:
+        self._column_save_timer.start()
+
+    def _save_column_widths(self) -> None:
+        current = self.controller.ui_settings().get("column_widths")
+        stored = current if isinstance(current, dict) else {}
+        widths: dict[str, int] = {}
+        for column, key in self._column_keys():
+            if self.table.isColumnHidden(column):
+                value = stored.get(key, COLUMN_WIDTH_DEFAULTS[key])
+            else:
+                value = self.table.columnWidth(column)
+            if not isinstance(value, int) or isinstance(value, bool):
+                value = COLUMN_WIDTH_DEFAULTS[key]
+            widths[key] = max(int(value), MIN_COLUMN_WIDTH)
+        if widths == current:
             return
-        taken = 0
-        if not self.table.isColumnHidden(COLUMN_CHECK):
-            taken += self.table.columnWidth(COLUMN_CHECK)
-        taken += self.table.columnWidth(COLUMN_STATUS)
-        taken += self.table.columnWidth(COLUMN_ACTIONS)
-        if not self.table.isColumnHidden(COLUMN_PATH):
-            taken += self.table.columnWidth(COLUMN_PATH)
-        width = max(viewport - taken, MIN_NAME_WIDTH)
-        if self.table.columnWidth(COLUMN_NAME) == width:
-            return
-        self._applying_column_widths = True
-        try:
-            self.table.setColumnWidth(COLUMN_NAME, width)
-        finally:
-            self._applying_column_widths = False
+        if not self.controller.set_ui_setting("column_widths", widths):
+            self._log("Не удалось сохранить ширины колонок")
 
     def _update_counts(self) -> None:
-        self.status_label.setText(
-            f"Найдено: {len(self.controller.apps)} | "
-            f"Показано: {len(self.visible_ids)} | "
-            f"Выбрано: {self.controller.selected_count(self.visible_ids)}"
+        self._update_status_bar()
+
+    def _status_text(self) -> str:
+        """Нижняя строка: возраст кэша, число приложений и выбор."""
+
+        moment = getattr(self.controller, "last_refresh_at", None)
+        age = refresh_age_value(moment)
+        found = len(self.visible_ids)
+        selected = self.controller.selected_count(self.visible_ids)
+        label = f'<span style="color:{ICON_PRIMARY}">%s</span>'
+        value = f'<span style="color:{ICON_TEXT}">%s</span>'
+        dot = f'<span style="color:{ICON_MUTED}">•</span>'
+        return " ".join(
+            (
+                label % "Обновлено:",
+                value % age,
+                dot,
+                label % "Найдено приложений:",
+                value % found,
+                dot,
+                label % "Выбрано:",
+                value % selected,
+            )
         )
+
+    def _update_status_bar(self) -> None:
+        moment = getattr(self.controller, "last_refresh_at", None)
+        self.status_label.setText(self._status_text())
+        self.status_label.setToolTip(refresh_tooltip(moment))
 
     def _on_model_data_changed(
         self, _top: object = None, _bottom: object = None, roles: object = None
@@ -1609,13 +1711,10 @@ class App(QMainWindow):
         self._update_counts()
         if not roles or Qt.ItemDataRole.CheckStateRole in roles:
             self._sync_view_selection()
-        if not roles or RUNNING_ROLE in roles or BUSY_ROLE in roles:
-            self._update_icon_columns()
 
     def _on_model_reset(self) -> None:
         self.table.app_delegate.set_hover(-1, None)
         self._sync_view_selection()
-        self._update_icon_columns()
 
     def _on_search(self, _text: str) -> None:
         self._apply_filter()
@@ -1641,16 +1740,22 @@ class App(QMainWindow):
         self._apply_filter()
 
     def _rename_app(self, app: AppInfo) -> None:
-        title, accepted = QInputDialog.getText(
-            self, "Переименовать", "Название:", text=app.name
-        )
-        if not accepted:
+        dialog = RenameDialog(app.name, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        title = title.strip()
+
+        if dialog.reset_requested:
+            if not self.controller.reset_name(app.id):
+                QMessageBox.warning(
+                    self, "Переименовать", "Не удалось сбросить название."
+                )
+                return
+            self._log(f"Название сброшено: {app.original_name}")
+            self._apply_filter()
+            return
+
+        title = dialog.name()
         if not title:
-            QMessageBox.information(
-                self, "Переименовать", "Название не может быть пустым."
-            )
             return
         if not self.controller.rename_app(app.id, title):
             QMessageBox.warning(
@@ -1817,9 +1922,7 @@ class App(QMainWindow):
             self.status_label.setText("Обновление списка приложений...")
 
     def _update_refresh_label(self) -> None:
-        moment = getattr(self.controller, "last_refresh_at", None)
-        self.refresh_label.setText(refresh_age_text(moment))
-        self.refresh_label.setToolTip(refresh_tooltip(moment))
+        self._update_status_bar()
 
     def _on_start(self) -> None:
         if self.controller.busy:
@@ -1932,115 +2035,15 @@ class App(QMainWindow):
             self._log_sizes = self.splitter.sizes()
             self.log_box.setVisible(False)
 
-        self.table.setColumnHidden(
-            COLUMN_PATH, not bool(settings.get("show_path", False))
-        )
+        show_path = bool(settings.get("show_path", False))
+        self.table.setColumnHidden(COLUMN_PATH, not show_path)
         self.table.setColumnHidden(
             COLUMN_CHECK,
             not bool(settings.get("show_checkboxes", True)),
         )
-
-        widths = settings.get("column_widths")
-        if not isinstance(widths, dict):
-            widths = {}
-        self._applying_column_widths = True
-        try:
-            self.table.setColumnWidth(
-                COLUMN_NAME, int(widths.get("name", DEFAULT_NAME_WIDTH))
-            )
-            self.table.setColumnWidth(
-                COLUMN_PATH, int(widths.get("path", DEFAULT_PATH_WIDTH))
-            )
-        finally:
-            self._applying_column_widths = False
-        self._update_icon_columns()
-
-    def _on_section_resized(
-        self, section: int, old_size: int, new_size: int
-    ) -> None:
-        """Перетаскивание границы меняет ширину соседней колонки.
-
-        «Приложение» и «Путь» делят свободное место: сдвиг границы в одну
-        сторону на столько же меняет соседнюю колонку, поэтому таблица не
-        оставляет пустого места и не вылезает за край.
-        """
-
-        if self._applying_column_widths:
-            return
-        if section == COLUMN_NAME:
-            if self.table.isColumnHidden(COLUMN_PATH):
-                # Без пути «Приложение» просто занимает всё место.
-                self._fill_name_column()
-                return
-            self._resize_neighbor(COLUMN_NAME, COLUMN_PATH, old_size, new_size)
-        elif section == COLUMN_PATH:
-            if self.table.isColumnHidden(COLUMN_PATH):
-                return
-            self._resize_neighbor(COLUMN_PATH, COLUMN_NAME, old_size, new_size)
-        else:
-            return  # «Статусы», «Действия» и галочка вычисляются сами
-        self._column_save_timer.start()
-
-    def _resize_neighbor(
-        self, section: int, other: int, old_size: int, new_size: int
-    ) -> None:
-        """Отдать соседней колонке разницу ширин при перетаскивании."""
-
-        neighbor = self.table.columnWidth(other) - (new_size - old_size)
-        self._applying_column_widths = True
-        try:
-            if neighbor < MIN_COLUMN_WIDTH:
-                self.table.setColumnWidth(section, old_size)
-            else:
-                self.table.setColumnWidth(section, new_size)
-                self.table.setColumnWidth(other, neighbor)
-        finally:
-            self._applying_column_widths = False
-
-    def _stretched_column(self) -> int:
-        """Колонка, занимающая остаток ширины — название приложения."""
-
-        return COLUMN_NAME
-
-    def _save_column_widths(self) -> None:
-        current = self.controller.ui_settings().get("column_widths")
-        stored = current if isinstance(current, dict) else {}
-        widths = {
-            # Ширина «Статусов» вычисляется по содержимому, поэтому
-            # сохранённое значение не обновляем.
-            "status": int(stored.get("status", 148)),
-            "name": self._saved_column_width(
-                COLUMN_NAME, "name", stored, DEFAULT_NAME_WIDTH
-            ),
-            "path": self._saved_column_width(
-                COLUMN_PATH, "path", stored, DEFAULT_PATH_WIDTH
-            ),
-        }
-        if widths == current:
-            return
-        if not self.controller.set_ui_setting("column_widths", widths):
-            self._log("Не удалось сохранить ширины колонок")
-
-    def _saved_column_width(
-        self,
-        column: int,
-        key: str,
-        stored: dict,
-        default: int,
-    ) -> int:
-        """Ширина для settings.json: у растянутой колонки — прежняя."""
-
-        fallback = int(stored.get(key, default))
-        if column == self._stretched_column():
-            return fallback
-        return self._column_width(column, fallback)
-
-    def _column_width(self, column: int, fallback: int) -> int:
-        """Ширина видимой колонки; у скрытой Qt хранит 0 — берём сохранённую."""
-
-        if self.table.isColumnHidden(column):
-            return fallback
-        return self.table.columnWidth(column) or fallback
+        # Без «Пути» единственный заголовок «Приложение» не нужен: строка
+        # заголовков скрывается целиком, остаётся только список.
+        self.table.horizontalHeader().setVisible(show_path)
 
     # ------------------------------------------------------------- оформление
 

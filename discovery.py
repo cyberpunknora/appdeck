@@ -25,6 +25,7 @@ from app_control import (
     PROTECTED_PROCESSES,
     SYSTEM_PROTECTED_EXECUTABLES,
     AppInfo,
+    display_name,
 )
 
 try:
@@ -38,7 +39,7 @@ except ImportError:  # pywin32 ещё не установлен
 BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
-CACHE_VERSION = 10
+CACHE_VERSION = 12
 
 LOG = logging.getLogger(__name__)
 
@@ -345,6 +346,7 @@ SOURCE_PRIORITY = {
     "desktop": 3,
     "registry_app_paths": 4,
     "registry_uninstall": 5,
+    "portable": 6,
 }
 
 
@@ -894,6 +896,220 @@ def _discover_uninstall(
     return list(found.values())
 
 
+PORTABLE_SKIP_DIRECTORIES = {
+    "$recycle.bin",
+    "system volume information",
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "users",
+    "recovery",
+    "perflogs",
+    "config.msi",
+    "documents and settings",
+    "msocache",
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    "build",
+    "dist",
+    "target",
+    "bin",
+    "obj",
+    "temp",
+    "cache",
+    "logs",
+}
+
+# Папки с такими именами не дают полезного названия приложению.
+GENERIC_FOLDER_NAMES = {
+    "app",
+    "apps",
+    "application",
+    "bin",
+    "build",
+    "dist",
+    "game",
+    "games",
+    "program",
+    "programs",
+    "release",
+    "retail",
+    "win32",
+    "win64",
+    "x64",
+    "x86",
+}
+
+
+def _fixed_drive_roots() -> list[Path]:
+    """Корни локальных дисков. Сетевые и съёмные не сканируем."""
+
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        mask = int(kernel32.GetLogicalDrives())
+    except Exception:
+        return []
+
+    roots: list[Path] = []
+    for index in range(26):
+        if not mask & (1 << index):
+            continue
+        root = f"{chr(ord('A') + index)}:\\"
+        try:
+            if int(kernel32.GetDriveTypeW(root)) != 3:  # DRIVE_FIXED
+                continue
+        except Exception:
+            continue
+        roots.append(Path(root))
+    return roots
+
+
+def _portable_candidate_directories(root: Path) -> list[Path]:
+    """Папки первого и второго уровня, где может лежать установленная игра."""
+
+    result: list[Path] = []
+    try:
+        first_level = sorted(root.iterdir())
+    except OSError:
+        return result
+
+    for first in first_level:
+        if not first.is_dir():
+            continue
+        if first.name.casefold() in PORTABLE_SKIP_DIRECTORIES:
+            continue
+        result.append(first)
+        try:
+            second_level = sorted(first.iterdir())
+        except OSError:
+            continue
+        for second in second_level:
+            if not second.is_dir():
+                continue
+            if second.name.casefold() in PORTABLE_SKIP_DIRECTORIES:
+                continue
+            result.append(second)
+    return result
+
+
+def _has_uninstaller(folder: Path) -> bool:
+    """В папке есть Inno Setup-подобный деинсталлятор: это установка."""
+
+    try:
+        files = list(folder.iterdir())
+    except OSError:
+        return False
+    return any(
+        path.is_file()
+        and path.suffix.casefold() == ".exe"
+        and path.name.casefold().startswith("unins")
+        for path in files
+    )
+
+
+def _portable_executables(folder: Path) -> list[Path]:
+    try:
+        files = list(folder.iterdir())
+    except OSError:
+        return []
+    result: list[Path] = []
+    for path in files:
+        if path.suffix.casefold() != ".exe" or not path.is_file():
+            continue
+        if _is_installer_executable(path):
+            continue
+        if "crash" in path.name.casefold():
+            continue
+        if path.name.casefold() in PROTECTED_PROCESSES:
+            continue
+        result.append(path)
+    return result
+
+
+def _portable_exe_score(folder: Path, exe: Path) -> tuple[int, int]:
+    """Насколько имя exe похоже на имя папки; при равенстве — размер."""
+
+    folder_key = re.sub(r"[^0-9a-z]+", "", folder.name.casefold())
+    exe_key = re.sub(r"[^0-9a-z]+", "", exe.stem.casefold())
+    try:
+        size = exe.stat().st_size
+    except OSError:
+        size = 0
+    if not folder_key or not exe_key:
+        return (0, size)
+    if exe_key == folder_key:
+        return (3, size)
+    if folder_key.startswith(exe_key) or exe_key.startswith(folder_key):
+        return (2, size)
+    common = os.path.commonprefix([folder_key, exe_key])
+    if len(common) >= 3:
+        return (1, size)
+    return (0, size)
+
+
+def _discover_portable(
+    config: dict[str, Any],
+    never_close: set[str],
+    roots: list[Path] | None = None,
+) -> list[AppInfo]:
+    """Приложения в папках диска без ярлыка и записи реестра.
+
+    Ищем папки с деинсталлятором: так находятся игры и программы, которые
+    установили в произвольный каталог (например, ``D:\\GTA San Andreas``),
+    но не создали ярлык. Из exe выбирается самый похожий по имени на папку,
+    иначе — самый крупный; служебные и установочные exe отбрасываются.
+    """
+
+    found: dict[str, AppInfo] = {}
+    for root in roots if roots is not None else _fixed_drive_roots():
+        for folder in _portable_candidate_directories(root):
+            if not _has_uninstaller(folder):
+                continue
+            executables = [
+                exe
+                for exe in _portable_executables(folder)
+                if not _is_excluded(exe.stem, exe, config)
+            ]
+            if not executables:
+                continue
+            exe = max(
+                executables, key=lambda item: _portable_exe_score(folder, item)
+            )
+            process = exe.name.casefold()
+            if process in PROTECTED_PROCESSES:
+                continue
+
+            name = display_name(exe)
+            if name.casefold() == exe.stem.casefold():
+                folder_name = folder.name.strip()
+                if folder_name.casefold() not in GENERIC_FOLDER_NAMES:
+                    name = folder_name
+            if not name:
+                continue
+
+            protected, system = _application_protection(
+                name, exe, (exe.name,), never_close
+            )
+            app = AppInfo(
+                id=make_id(exe),
+                name=name,
+                target=str(exe),
+                processes=(exe.name,),
+                working_directory=str(folder),
+                source="portable",
+                protected=protected,
+                system=system,
+            )
+            found.setdefault(normalize_target(app.target), app)
+    return list(found.values())
+
+
 def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]:
     result: list[AppInfo] = []
 
@@ -953,6 +1169,30 @@ def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]
     return result
 
 
+def _manual_shadows_auto(manual: AppInfo, auto: AppInfo) -> bool:
+    """Ручная запись повторяет автопоиск и не добавляет ничего нового.
+
+    UWP-приложение может запускаться тем же exe, что и ручная запись по
+    обычному пути: Notepad из Store и notepad.exe в System32 — одно
+    приложение. Если набор процессов совпадает, ручная копия лишняя и
+    должна уступить автонайденной: иначе в списке появляются два «Notepad»,
+    один из которых удаляется как ручной.
+
+    Ручная запись с дополнительными процессами (Riot Client и его crash
+    handler) по-прежнему важнее автопоиска: она расширяет набор процессов.
+    """
+
+    if manual.args or auto.args:
+        return False
+    if not str(auto.target).casefold().startswith("shell:"):
+        return False
+    manual_processes = {name.casefold() for name in manual.processes if name}
+    auto_processes = {name.casefold() for name in auto.processes if name}
+    if not manual_processes or manual_processes != auto_processes:
+        return False
+    return normalize_target(manual.target) != normalize_target(auto.target)
+
+
 def _merge_apps(auto_apps: list[AppInfo], manual_apps: list[AppInfo]) -> list[AppInfo]:
     merged: dict[tuple[str, tuple[str, ...]], AppInfo] = {}
     for app in auto_apps:
@@ -960,8 +1200,11 @@ def _merge_apps(auto_apps: list[AppInfo], manual_apps: list[AppInfo]) -> list[Ap
         current = merged.get(key)
         if current is None or _prefer(app, current):
             merged[key] = app
-    # Ручные записи выигрывают у любого автопоиска.
+    # Ручные записи выигрывают у автопоиска, кроме случая, когда они лишь
+    # повторяют уже найденное приложение (см. _manual_shadows_auto).
     for app in manual_apps:
+        if any(_manual_shadows_auto(app, current) for current in merged.values()):
+            continue
         merged[(normalize_target(app.target), app.args)] = app
     return sorted(merged.values(), key=lambda app: app.name.casefold())
 
@@ -977,9 +1220,13 @@ def discover_apps(config: dict[str, Any] | None = None) -> list[AppInfo]:
         pythoncom.CoInitialize()
     try:
         auto_apps = _discover_shortcuts(config, never_close)
+        # Ручные записи не должны скрывать UWP-версию того же приложения:
+        # иначе добавленный вручную notepad.exe навсегда вытесняет Store-
+        # приложение Notepad из автопоиска. Дубликат затем отбросит
+        # _merge_apps(), а UWP-строка останется.
         reserved_processes = {
             process.casefold()
-            for app in [*manual_apps, *auto_apps]
+            for app in auto_apps
             for process in app.process_names
         }
         reserved_names = {app.name.casefold() for app in [*manual_apps, *auto_apps]}
@@ -987,6 +1234,14 @@ def discover_apps(config: dict[str, Any] | None = None) -> list[AppInfo]:
         uwp_apps = _discover_uwp_apps(config, reserved_processes)
         auto_apps.extend(uwp_apps)
         for app in uwp_apps:
+            reserved_processes.update(
+                process.casefold() for process in app.process_names
+            )
+            reserved_names.add(app.name.casefold())
+
+        portable_apps = _discover_portable(config, never_close)
+        auto_apps.extend(portable_apps)
+        for app in portable_apps:
             reserved_processes.update(
                 process.casefold() for process in app.process_names
             )

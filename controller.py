@@ -406,6 +406,8 @@ class AppController:
             if self.busy:
                 raise ManualAppError("Дождитесь завершения текущей операции.")
             duplicate = self._find_entry(path, arguments)
+            if duplicate is None and not arguments:
+                duplicate = self._find_same_process(str(path))
             if duplicate is not None:
                 raise ManualAppError(f"«{duplicate.name}» уже есть в списке.")
 
@@ -497,7 +499,7 @@ class AppController:
             exact = self._find_entry(target, ())
             if exact is not None:
                 return exact
-            return next(
+            installation = next(
                 (
                     app
                     for app in self.apps
@@ -505,12 +507,44 @@ class AppController:
                 ),
                 None,
             )
+            if installation is not None:
+                return installation
+            return self._find_same_process(target)
 
     def is_listed(self, target: str, args: Iterable[str] = ()) -> bool:
         """Есть ли в списке это приложение с такими же аргументами."""
 
+        arguments = tuple(args)
         with self._lock:
-            return self._find_entry(target, tuple(args)) is not None
+            if self._find_entry(target, arguments) is not None:
+                return True
+            if arguments:
+                return False
+            return self._find_same_process(target) is not None
+
+    def _find_same_process(self, target: str) -> AppInfo | None:
+        """Автопоиск мог найти UWP-версию того же exe под другим путём.
+
+        Ручная запись notepad.exe не должна дублировать Store-приложение
+        Notepad: цели разные (путь и AUMID), а процесс один. Сравниваем
+        ровно один процесс без аргументов, чтобы не склеить пресеты
+        консольных утилит и приложения с вспомогательными процессами.
+        Вызывается под `_lock`.
+        """
+
+        process = Path(str(target)).name.casefold()
+        if not process:
+            return None
+        return next(
+            (
+                app
+                for app in self.apps
+                if str(app.target).casefold().startswith("shell:")
+                and not app.args
+                and {name.casefold() for name in app.process_names} == {process}
+            ),
+            None,
+        )
 
     def _find_entry(
         self, target: str | os.PathLike[str], args: tuple[str, ...]

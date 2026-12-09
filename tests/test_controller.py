@@ -23,6 +23,7 @@ from app_control import (
 )
 from controller import AppController, ControllerEvent, ManualAppError
 from storage import (
+    COLUMN_WIDTH_DEFAULTS,
     SETTINGS_SCHEMA_VERSION,
     load_apps_config,
     load_settings,
@@ -488,6 +489,28 @@ class RunningAppsTest(ControllerTestBase):
 
         self.assertEqual(load_apps_config(self.apps_path)["manual_apps"], [])
 
+    def test_uwp_app_matches_same_process_without_duplicate(self) -> None:
+        uwp = AppInfo(
+            id="uwp-notepad",
+            name="Notepad",
+            target=(
+                r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"
+            ),
+            processes=("Notepad.exe",),
+            source="uwp",
+        )
+        controller = self.make_controller(apps=[uwp])
+        controller.load_apps()
+
+        exe = self.make_exe("notepad.exe")
+        self.assertIs(controller.find_by_target(str(exe)), controller.apps[0])
+        self.assertTrue(controller.is_listed(str(exe)))
+
+        with self.assertRaises(ManualAppError):
+            controller.add_manual_app("Блокнот", str(exe))
+
+        self.assertEqual(load_apps_config(self.apps_path)["manual_apps"], [])
+
     def test_same_exe_with_other_args_is_not_listed(self) -> None:
         exe = self.make_exe("RiotClientServices.exe")
         controller = self.make_controller()
@@ -866,11 +889,7 @@ class SettingsTest(ControllerTestBase):
                 "show_log": True,
                 "show_path": False,
                 "show_checkboxes": True,
-                "column_widths": {
-                    "status": 148,
-                    "name": 320,
-                    "path": 300,
-                },
+                "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
             },
         )
 
@@ -917,14 +936,12 @@ class SettingsTest(ControllerTestBase):
             )
         )
 
+        expected = dict(COLUMN_WIDTH_DEFAULTS)
+        expected.update(status=40, path=4000)
         raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(raw["ui"]["column_widths"], expected)
         self.assertEqual(
-            raw["ui"]["column_widths"],
-            {"status": 40, "name": 320, "path": 4000},
-        )
-        self.assertEqual(
-            self.make_controller().ui_settings()["column_widths"],
-            {"status": 40, "name": 320, "path": 4000},
+            self.make_controller().ui_settings()["column_widths"], expected
         )
 
     def test_column_widths_reject_non_dict(self) -> None:

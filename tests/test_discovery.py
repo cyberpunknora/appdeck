@@ -16,6 +16,7 @@ from app_control import AppInfo
 from discovery import (
     _collapse_same_names,
     _discover_app_paths,
+    _discover_portable,
     _discover_shortcuts,
     _discover_uninstall,
     _discover_uwp_apps,
@@ -30,6 +31,7 @@ from discovery import (
     _prefer,
     _shortcut_directories,
     _uninstall_entry_to_app,
+    discover_apps,
     is_system_component,
     is_system_target,
     load_cache,
@@ -220,6 +222,147 @@ class DiscoveryHelpersTest(unittest.TestCase):
             ("RiotClientServices.exe", "RiotClientCrashHandler.exe"),
         )
         self.assertEqual(merged[0].source, "manual")
+
+    def test_manual_copy_of_uwp_app_is_dropped(self) -> None:
+        auto = make_app(
+            "Notepad",
+            r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+            processes=("Notepad.exe",),
+            source="uwp",
+        )
+        manual = make_app(
+            "Блокнот",
+            r"C:\Windows\System32\notepad.exe",
+            processes=("notepad.exe",),
+            source="manual",
+        )
+
+        merged = _merge_apps([auto], [manual])
+
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0].name, "Notepad")
+        self.assertEqual(merged[0].source, "uwp")
+
+    def test_manual_preset_with_arguments_is_kept(self) -> None:
+        auto = make_app(
+            "Notepad",
+            r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+            processes=("Notepad.exe",),
+            source="uwp",
+        )
+        manual = make_app(
+            "Notepad preset",
+            r"C:\Windows\System32\notepad.exe",
+            args=("--open", "notes.txt"),
+            processes=("notepad.exe",),
+            source="manual",
+        )
+
+        merged = _merge_apps([auto], [manual])
+
+        self.assertEqual(len(merged), 2)
+
+    def test_manual_app_does_not_block_uwp_discovery(self) -> None:
+        manual = make_app(
+            "Блокнот",
+            r"C:\Windows\System32\notepad.exe",
+            processes=("notepad.exe",),
+            source="manual",
+        )
+        uwp = make_app(
+            "Notepad",
+            r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+            processes=("Notepad.exe",),
+            source="uwp",
+        )
+        seen_reserved: list[set[str]] = []
+
+        def discover_uwp(
+            _config: dict, reserved: set[str]
+        ) -> list[AppInfo]:
+            seen_reserved.append(set(reserved))
+            return [] if "notepad.exe" in reserved else [uwp]
+
+        with (
+            mock.patch.object(discovery_module, "load_manual_config", return_value={}),
+            mock.patch.object(discovery_module, "_never_close_names", return_value=set()),
+            mock.patch.object(
+                discovery_module, "_manual_apps", return_value=[manual]
+            ),
+            mock.patch.object(
+                discovery_module, "_discover_shortcuts", return_value=[]
+            ),
+            mock.patch.object(
+                discovery_module, "_discover_uwp_apps", side_effect=discover_uwp
+            ),
+            mock.patch.object(
+                discovery_module, "_discover_app_paths", return_value=[]
+            ),
+            mock.patch.object(
+                discovery_module, "_discover_uninstall", return_value=[]
+            ),
+            mock.patch.object(
+                discovery_module, "_discover_portable", return_value=[]
+            ),
+        ):
+            apps = discover_apps({})
+
+        self.assertEqual(seen_reserved, [set()])
+        self.assertEqual([app.name for app in apps], ["Notepad"])
+        self.assertEqual(apps[0].source, "uwp")
+
+    def test_portable_folder_with_uninstaller_is_found(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "GTA San Andreas"
+            folder.mkdir()
+            (folder / "gta_sa.exe").write_bytes(b"MZ" * 100)
+            (folder / "unins000.exe").write_bytes(b"MZ")
+
+            apps = _discover_portable({}, set(), roots=[root])
+
+        self.assertEqual(len(apps), 1)
+        self.assertEqual(apps[0].name, "GTA San Andreas")
+        self.assertEqual(Path(apps[0].target).name, "gta_sa.exe")
+        self.assertEqual(apps[0].source, "portable")
+
+    def test_portable_folder_without_uninstaller_is_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "Some Game"
+            folder.mkdir()
+            (folder / "game.exe").write_bytes(b"MZ")
+
+            apps = _discover_portable({}, set(), roots=[root])
+
+        self.assertEqual(apps, [])
+
+    def test_portable_scan_skips_crash_handler(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "Risk of Rain 2"
+            folder.mkdir()
+            (folder / "Risk of Rain 2.exe").write_bytes(b"MZ" * 10)
+            (folder / "UnityCrashHandler64.exe").write_bytes(b"MZ" * 100)
+            (folder / "unins000.exe").write_bytes(b"MZ")
+
+            apps = _discover_portable({}, set(), roots=[root])
+
+        self.assertEqual(len(apps), 1)
+        self.assertEqual(Path(apps[0].target).name, "Risk of Rain 2.exe")
+
+    def test_portable_scan_goes_one_level_deep(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "Games" / "My Game"
+            folder.mkdir(parents=True)
+            (folder / "mygame.exe").write_bytes(b"MZ")
+            (folder / "unins000.exe").write_bytes(b"MZ")
+
+            apps = _discover_portable({}, set(), roots=[root])
+
+        self.assertEqual(len(apps), 1)
+        self.assertEqual(apps[0].name, "My Game")
 
 
 def write_manifest(directory: Path, applications: dict[str, str]) -> None:

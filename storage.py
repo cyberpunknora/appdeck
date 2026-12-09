@@ -20,10 +20,11 @@ APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 
 SETTINGS_SCHEMA_VERSION = 1
 
-# Ширины перетаскиваемых колонок. Галочка остаётся фиксированной,
-# поэтому её ширина не хранится.
+# Ширины колонок: пользователь может менять каждую перетаскиванием.
 COLUMN_WIDTH_DEFAULTS: dict[str, int] = {
+    "check": 44,
     "status": 148,
+    "actions": 168,
     "name": 320,
     "path": 300,
 }
@@ -237,7 +238,14 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     for key, default in UI_DEFAULTS.items():
         value = ui.get(key, default)
         ui[key] = value if type(value) is type(default) else default
-    ui["column_widths"] = normalize_column_widths(ui.get("column_widths"))
+    raw_widths = ui.get("column_widths")
+    if isinstance(raw_widths, dict) and not {"check", "actions"} <= set(
+        raw_widths
+    ):
+        # Старая схема хранила только status/name/path; после перехода на
+        # ручные ширины всех колонок начинаем с умолчаний.
+        raw_widths = None
+    ui["column_widths"] = normalize_column_widths(raw_widths)
     normalized["ui"] = ui
 
     normalized["app_state"] = normalize_app_state(
