@@ -30,6 +30,7 @@ from app_control import (
     launch_app,
     list_running_applications,
     list_window_applications,
+    plan_actions,
     running_process_snapshot,
     same_app_family,
     same_installation,
@@ -43,6 +44,8 @@ def make_app(
     *,
     processes: tuple[str, ...] = (),
     protected: bool = False,
+    system: bool = False,
+    locked: bool = False,
     args: tuple[str, ...] = (),
 ) -> AppInfo:
     return AppInfo(
@@ -52,6 +55,8 @@ def make_app(
         args=args,
         processes=processes,
         protected=protected,
+        system=system,
+        locked=locked,
     )
 
 
@@ -81,6 +86,51 @@ class ProcessControlTest(unittest.TestCase):
     def test_is_running_uses_provided_names(self) -> None:
         self.assertTrue(is_running(NOTEPAD, {"notepad.exe"}))
         self.assertFalse(is_running(NOTEPAD, {"calc.exe"}))
+
+    def test_is_protected_uses_base_protection_and_lock_only(self) -> None:
+        self.assertFalse(NOTEPAD.is_protected)
+        self.assertFalse(
+            make_app(
+                "Блокнот", r"C:\Windows\System32\notepad.exe", system=True
+            ).is_protected
+        )
+        self.assertTrue(
+            make_app(
+                "Заблокированный", r"C:\Tools\tool.exe", locked=True
+            ).is_protected
+        )
+        self.assertTrue(
+            make_app(
+                "Защищённый", r"C:\Tools\tool.exe", protected=True
+            ).is_protected
+        )
+
+    def test_locked_app_is_refused_by_close(self) -> None:
+        app = make_app(
+            "Заблокированный", r"C:\Tools\tool.exe", locked=True
+        )
+
+        outcome = close_app(app)
+
+        self.assertEqual(outcome.matched, 0)
+        self.assertEqual(
+            outcome.errors, ["Заблокированный: приложение защищено от закрытия"]
+        )
+
+    def test_locked_app_is_protected_in_plan(self) -> None:
+        locked = make_app(
+            "Tool",
+            r"C:\Tools\tool.exe",
+            processes=("tool.exe",),
+            locked=True,
+        )
+
+        to_close, _launch, _skipped, protected = plan_actions(
+            [], [locked], running={"tool.exe"}
+        )
+
+        self.assertEqual(to_close, [])
+        self.assertEqual([app.id for app in protected], [locked.id])
 
     def test_protected_process_is_never_running(self) -> None:
         explorer = make_app(

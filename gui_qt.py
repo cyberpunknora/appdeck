@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -142,9 +143,18 @@ def refresh_tooltip(moment: datetime | None) -> str:
 def app_status_text(app: AppInfo, is_running: bool) -> str:
     """Текст колонки «Статусы» (до шага 13 — текстовый)."""
 
-    if app.protected:
-        return "запущено 🔒" if is_running else "🔒 защищено"
-    return "запущено" if is_running else "—"
+    parts: list[str] = []
+    if is_running:
+        parts.append("запущено")
+    if app.favorite:
+        parts.append("★")
+    if app.hidden:
+        parts.append("скрыто")
+    if app.is_protected:
+        parts.append("🔒")
+    if app.run_as_admin:
+        parts.append("админ")
+    return " ".join(parts) or "—"
 
 
 class RunningAppsDialog(QDialog):
@@ -653,6 +663,12 @@ class App(QMainWindow):
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(28)
+        self.table.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu
+        )
+        self.table.customContextMenuRequested.connect(
+            self._on_table_context_menu
+        )
 
         self.model = AppTableModel(self.controller, self)
         self.table.setModel(self.model)
@@ -665,6 +681,10 @@ class App(QMainWindow):
         )
         header.setSectionResizeMode(COLUMN_NAME, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(COLUMN_PATH, QHeaderView.ResizeMode.Interactive)
+        # Последняя видимая колонка приклеена к правому краю: при скрытом
+        # пути это «Приложение», при показанном — «Путь». Границы между
+        # колонками остаются перетаскиваемыми.
+        header.setStretchLastSection(True)
         self.table.setColumnWidth(COLUMN_CHECK, CHECK_COLUMN_WIDTH)
         header.sectionResized.connect(self._on_section_resized)
 
@@ -884,6 +904,110 @@ class App(QMainWindow):
 
     def _on_search(self, _text: str) -> None:
         self._apply_filter()
+
+    # ------------------------------------------------------- контекстное меню
+
+    def _context_menu(self, app: AppInfo) -> QMenu:
+        """Временное меню статусов до иконок шага 13."""
+
+        menu = QMenu(self.table)
+
+        selected = self.controller.is_selected(app.id)
+        toggle = menu.addAction("Снять галочку" if selected else "Отметить")
+        toggle.triggered.connect(lambda: self._toggle_from_menu(app.id))
+
+        menu.addSeparator()
+
+        favorite = menu.addAction(
+            "Убрать из избранного" if app.favorite else "В избранное"
+        )
+        favorite.triggered.connect(
+            lambda: self._set_app_status(
+                app.id, "favorite", not app.favorite
+            )
+        )
+
+        hidden = menu.addAction("Показать" if app.hidden else "Скрыть")
+        hidden.triggered.connect(
+            lambda: self._set_app_status(app.id, "hidden", not app.hidden)
+        )
+
+        lock = menu.addAction(
+            "Разблокировать" if app.is_protected else "Заблокировать"
+        )
+        if app.protected:
+            lock.setEnabled(False)
+            lock.setToolTip("Эту защиту снять нельзя")
+        else:
+            lock.triggered.connect(
+                lambda: self._set_app_status(
+                    app.id, "locked", not app.locked
+                )
+            )
+
+        admin = menu.addAction("Запускать от администратора")
+        admin.setCheckable(True)
+        admin.setChecked(app.run_as_admin)
+        admin.triggered.connect(
+            lambda checked: self._set_app_status(
+                app.id, "run_as_admin", bool(checked)
+            )
+        )
+
+        menu.addSeparator()
+
+        rename = menu.addAction("Переименовать…")
+        rename.triggered.connect(lambda: self._rename_app(app))
+
+        reset = menu.addAction("Сбросить название")
+        reset.setEnabled(bool(app.custom_name))
+        reset.triggered.connect(lambda: self._reset_app_name(app.id))
+
+        return menu
+
+    def _on_table_context_menu(self, position: Any) -> None:
+        if self.controller.busy:
+            return
+        index = self.table.indexAt(position)
+        if not index.isValid() or not (0 <= index.row() < len(self.model.apps)):
+            return
+        menu = self._context_menu(self.model.apps[index.row()])
+        menu.exec(self.table.viewport().mapToGlobal(position))
+
+    def _toggle_from_menu(self, app_id: str) -> None:
+        if self.controller.toggle(app_id):
+            self._apply_filter()
+
+    def _set_app_status(self, app_id: str, key: str, value: bool) -> None:
+        if self.controller.set_app_status(app_id, key, value):
+            self._apply_filter()
+        else:
+            self._log("Не удалось изменить статус приложения.")
+
+    def _rename_app(self, app: AppInfo) -> None:
+        title, accepted = QInputDialog.getText(
+            self, "Переименовать", "Название:", text=app.name
+        )
+        if not accepted:
+            return
+        title = title.strip()
+        if not title:
+            QMessageBox.information(
+                self, "Переименовать", "Название не может быть пустым."
+            )
+            return
+        if not self.controller.rename_app(app.id, title):
+            QMessageBox.warning(
+                self, "Переименовать", "Не удалось сохранить название."
+            )
+            return
+        self._log(f"Переименовано: {app.original_name} → {title}")
+        self._apply_filter()
+
+    def _reset_app_name(self, app_id: str) -> None:
+        if self.controller.reset_name(app_id):
+            self._log("Название сброшено к исходному.")
+            self._apply_filter()
 
     def _select_all_visible(self) -> None:
         if self.controller.select_all(self.visible_ids):
@@ -1112,26 +1236,49 @@ class App(QMainWindow):
             return
         if section not in (COLUMN_STATUS, COLUMN_NAME, COLUMN_PATH):
             return
+        if section == self._stretched_column():
+            return  # ширина последней колонки зависит от окна, не сохраняем
         self._column_save_timer.start()
+
+    def _stretched_column(self) -> int:
+        """Колонка, растянутая до правого края (последняя видимая)."""
+
+        if self.table.isColumnHidden(COLUMN_PATH):
+            return COLUMN_NAME
+        return COLUMN_PATH
 
     def _save_column_widths(self) -> None:
         current = self.controller.ui_settings().get("column_widths")
         stored = current if isinstance(current, dict) else {}
         widths = {
-            "status": self._column_width(
-                COLUMN_STATUS, int(stored.get("status", DEFAULT_STATUS_WIDTH))
+            "status": self._saved_column_width(
+                COLUMN_STATUS, "status", stored, DEFAULT_STATUS_WIDTH
             ),
-            "name": self._column_width(
-                COLUMN_NAME, int(stored.get("name", DEFAULT_NAME_WIDTH))
+            "name": self._saved_column_width(
+                COLUMN_NAME, "name", stored, DEFAULT_NAME_WIDTH
             ),
-            "path": self._column_width(
-                COLUMN_PATH, int(stored.get("path", DEFAULT_PATH_WIDTH))
+            "path": self._saved_column_width(
+                COLUMN_PATH, "path", stored, DEFAULT_PATH_WIDTH
             ),
         }
         if widths == current:
             return
         if not self.controller.set_ui_setting("column_widths", widths):
             self._log("Не удалось сохранить ширины колонок")
+
+    def _saved_column_width(
+        self,
+        column: int,
+        key: str,
+        stored: dict,
+        default: int,
+    ) -> int:
+        """Ширина для settings.json: у растянутой колонки — прежняя."""
+
+        fallback = int(stored.get(key, default))
+        if column == self._stretched_column():
+            return fallback
+        return self._column_width(column, fallback)
 
     def _column_width(self, column: int, fallback: int) -> int:
         """Ширина видимой колонки; у скрытой Qt хранит 0 — берём сохранённую."""

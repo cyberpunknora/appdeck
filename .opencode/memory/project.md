@@ -39,7 +39,7 @@
 - `.opencode/memory/plan.md` — дорожная карта шагов 7–19 (локальный).
 - `apps.json` — ручные записи, шаблоны исключений, `never_close_processes`.
 - Генерируются и не коммитятся: `apps_cache.json`, `settings.json`, `app.log`.
-- Кэш автопоиска: `CACHE_VERSION = 8` в `discovery.py`; повышать при
+- Кэш автопоиска: `CACHE_VERSION = 10` в `discovery.py`; повышать при
   изменении `AppInfo` или правил защиты (флаг `protected` кэшируется).
 
 ## Команды

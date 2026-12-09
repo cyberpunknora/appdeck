@@ -30,9 +30,13 @@ from discovery import (
     _prefer,
     _shortcut_directories,
     _uninstall_entry_to_app,
+    is_system_component,
+    is_system_target,
+    load_cache,
     make_id,
     normalize_target,
     parse_arguments,
+    save_cache,
 )
 
 
@@ -743,6 +747,116 @@ class RegistryDiscoveryTest(unittest.TestCase):
         merged = _merge_apps([from_registry, from_start], [])
         self.assertEqual(len(merged), 1)
         self.assertEqual(merged[0].source, "start_menu")
+
+
+class SystemDetectionTest(unittest.TestCase):
+    def test_system32_and_syswow64_are_system(self) -> None:
+        root = os.environ.get("SystemRoot", r"C:\Windows")
+        for folder in ("System32", "SysWOW64"):
+            with self.subTest(folder=folder):
+                self.assertTrue(
+                    is_system_target(os.path.join(root, folder, "tool.exe"))
+                )
+                self.assertTrue(
+                    is_system_target(
+                        os.path.join(root, folder, "sub", "tool.exe")
+                    )
+                )
+
+    def test_program_files_and_shell_targets_are_not_system(self) -> None:
+        self.assertFalse(
+            is_system_target(r"C:\Program Files\App\app.exe")
+        )
+        self.assertFalse(
+            is_system_component(
+                "Store App", "shell:AppsFolder\\Microsoft.SomeApp_123!App"
+            )
+        )
+
+    def test_protected_executable_is_system(self) -> None:
+        self.assertTrue(
+            is_system_component(
+                "Command Prompt",
+                r"C:\Tools\cmd.exe",
+                ("cmd.exe",),
+            )
+        )
+
+    def test_manual_system32_app_is_system_but_not_protected(self) -> None:
+        root = os.environ.get("SystemRoot", r"C:\Windows")
+        target = os.path.join(root, "System32", "notepad.exe")
+        config = {
+            "manual_apps": [{"name": "Блокнот", "target": target}],
+        }
+
+        apps = _manual_apps(config, set())
+
+        self.assertEqual(len(apps), 1)
+        self.assertTrue(apps[0].system)
+        self.assertFalse(apps[0].protected)
+        self.assertFalse(apps[0].is_protected)
+
+    def test_manual_protected_tool_in_system32_stays_protected(self) -> None:
+        root = os.environ.get("SystemRoot", r"C:\Windows")
+        target = os.path.join(root, "System32", "cmd.exe")
+        config = {
+            "manual_apps": [{"name": "Command Prompt", "target": target}],
+        }
+
+        apps = _manual_apps(config, set())
+
+        self.assertEqual(len(apps), 1)
+        self.assertTrue(apps[0].system)
+        self.assertTrue(apps[0].protected)
+        self.assertTrue(apps[0].is_protected)
+
+    def test_manual_app_outside_windows_is_not_system(self) -> None:
+        config = {
+            "manual_apps": [
+                {"name": "Tool", "target": r"C:\Tools\tool.exe"}
+            ],
+        }
+
+        apps = _manual_apps(config, set())
+
+        self.assertEqual(len(apps), 1)
+        self.assertFalse(apps[0].system)
+        self.assertFalse(apps[0].protected)
+
+
+class CacheAppFieldsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.cache_path = Path(temp.name) / "apps_cache.json"
+
+    def test_roundtrip_keeps_system_and_original_name(self) -> None:
+        app = AppInfo(
+            id="notepad",
+            name="Блокнот",
+            target=r"C:\Windows\System32\notepad.exe",
+            processes=("notepad.exe",),
+            protected=True,
+            system=True,
+            favorite=True,
+            locked=True,
+        )
+
+        with mock.patch.object(
+            discovery_module, "CACHE_PATH", self.cache_path
+        ):
+            save_cache([app])
+            loaded = load_cache()
+
+        self.assertIsNotNone(loaded)
+        self.assertEqual(len(loaded), 1)
+        cached = loaded[0]
+        self.assertTrue(cached.system)
+        self.assertTrue(cached.protected)
+        self.assertEqual(cached.original_name, "Блокнот")
+        # Пользовательские статусы в кэше не хранятся и не восстанавливаются.
+        self.assertFalse(cached.favorite)
+        self.assertFalse(cached.locked)
 
 
 class CacheTimestampTest(unittest.TestCase):

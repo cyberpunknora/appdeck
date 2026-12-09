@@ -16,7 +16,7 @@ import logging
 import os
 import queue
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -100,6 +100,7 @@ class AppController:
             storage.load_settings(self.settings_path)
         )
         self.selected_ids: set[str] = self._load_selection()
+        self._base_apps: list[AppInfo] = []
         self.apps: list[AppInfo] = []
         self.busy = False
         self.last_refresh_at: datetime | None = cache_time()
@@ -144,7 +145,10 @@ class AppController:
                 else self._cache_time() or datetime.now(timezone.utc)
             )
             with self._lock:
-                self.apps = list(apps)
+                self._base_apps = list(apps)
+                self.apps = [
+                    self._apply_app_state(app) for app in self._base_apps
+                ]
                 valid_ids = {app.id for app in self.apps}
                 self.selected_ids &= valid_ids
                 self.last_refresh_at = refreshed_at
@@ -208,7 +212,12 @@ class AppController:
             return sum(1 for app_id in app_ids if app_id in self.selected_ids)
 
     def visible_apps(self, query: str = "") -> list[AppInfo]:
-        """Отфильтровать список по подстроке имени (без учёта регистра)."""
+        """Отфильтровать список по новому или исходному имени.
+
+        Поиск идёт по обоим именам без учёта регистра: после переименования
+        пользователь может помнить как старое название, так и новое.
+        Скрытые приложения остаются в списке до шага 14 (группа «Скрытые»).
+        """
 
         with self._lock:
             apps = list(self.apps)
@@ -216,7 +225,110 @@ class AppController:
         normalized = (query or "").strip().casefold()
         if not normalized:
             return apps
-        return [app for app in apps if normalized in app.name.casefold()]
+        return [
+            app
+            for app in apps
+            if normalized in app.name.casefold()
+            or normalized in (app.original_name or "").casefold()
+        ]
+
+    # ------------------------------------------------------------ статусы
+
+    def set_app_status(self, app_id: str, key: str, value: bool) -> bool:
+        """Изменить статус приложения и сразу сохранить settings.json.
+
+        Допустимы только ``favorite``, ``hidden``, ``locked`` и
+        ``run_as_admin``. ``system`` и базовая защита не меняются:
+        защищённую утилиту разблокировать нельзя, а замок только добавляет
+        защиту.
+        """
+
+        if key not in storage.APP_STATUS_FIELDS:
+            return False
+        if type(value) is not bool:
+            return False
+
+        with self._lock:
+            if not any(app.id == app_id for app in self.apps):
+                return False
+            if not storage.set_app_state_value(
+                self.settings, app_id, key, value
+            ):
+                return False
+            self._remerge_apps()
+
+        saved = self.save_settings()
+        self._emit("apps", list(self.apps))
+        return saved
+
+    def rename_app(self, app_id: str, name: str) -> bool:
+        """Переименовать приложение. Пустое имя отклоняется."""
+
+        title = str(name).strip()
+        if not title:
+            return False
+        if len(title) > storage.MAX_APP_NAME_LENGTH:
+            title = title[: storage.MAX_APP_NAME_LENGTH]
+
+        with self._lock:
+            app = self._find_app(app_id)
+            if app is None:
+                return False
+            original = app.original_name or app.name
+            value = "" if title == original else title
+            if not storage.set_app_state_value(
+                self.settings, app_id, "name", value
+            ):
+                return False
+            self._remerge_apps()
+
+        saved = self.save_settings()
+        self._emit("apps", list(self.apps))
+        return saved
+
+    def reset_name(self, app_id: str) -> bool:
+        """Вернуть имя из автопоиска или apps.json."""
+
+        with self._lock:
+            if self._find_app(app_id) is None:
+                return False
+            if not storage.set_app_state_value(
+                self.settings, app_id, "name", ""
+            ):
+                return False
+            self._remerge_apps()
+
+        saved = self.save_settings()
+        self._emit("apps", list(self.apps))
+        return saved
+
+    def _apply_app_state(self, app: AppInfo) -> AppInfo:
+        """Наложить app_state на результат поиска. Вызывается под `_lock`."""
+
+        state = storage.get_app_state(self.settings, app.id)
+        original = app.original_name or app.name
+        custom = str(state["name"] or "").strip()
+        return replace(
+            app,
+            name=custom or original,
+            original_name=original,
+            custom_name=custom,
+            favorite=bool(state["favorite"]),
+            hidden=bool(state["hidden"]),
+            locked=bool(state["locked"]),
+            run_as_admin=bool(state["run_as_admin"]),
+            protected=bool(app.protected),
+        )
+
+    def _remerge_apps(self) -> None:
+        """Пересобрать список из последнего поиска. Вызывается под `_lock`."""
+
+        self.apps = [
+            self._apply_app_state(app) for app in self._base_apps
+        ]
+
+    def _find_app(self, app_id: str) -> AppInfo | None:
+        return next((app for app in self.apps if app.id == app_id), None)
 
     # -------------------------------------------------------- ручные приложения
 
@@ -286,14 +398,15 @@ class AppController:
         )
 
         with self._lock:
-            self.apps = [
+            self._base_apps = [
                 current
-                for current in self.apps
+                for current in self._base_apps
                 if (normalize_target(current.target), current.args)
                 != (normalize_target(path), arguments)
             ]
-            self.apps.append(app)
-            self.apps.sort(key=lambda item: item.name.casefold())
+            self._base_apps.append(app)
+            self._base_apps.sort(key=lambda item: item.name.casefold())
+            self._remerge_apps()
 
         self._emit("apps", list(self.apps))
         return added

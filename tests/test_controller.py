@@ -926,6 +926,206 @@ class SettingsTest(ControllerTestBase):
 
 
 
+class AppStateTest(ControllerTestBase):
+    def start_with(
+        self,
+        apps: list[AppInfo],
+        settings: dict | None = None,
+    ) -> AppController:
+        if settings:
+            save_settings(self.settings_path, settings)
+        controller = self.make_controller(apps)
+        controller.start()
+        drain(controller)
+        return controller
+
+    def saved_state(self) -> dict:
+        return json.loads(
+            self.settings_path.read_text(encoding="utf-8")
+        ).get("app_state", {})
+
+    def test_load_merges_saved_state_with_search_results(self) -> None:
+        controller = self.start_with(
+            [NOTEPAD],
+            {
+                "app_state": {
+                    "notepad": {
+                        "favorite": True,
+                        "hidden": True,
+                        "locked": True,
+                        "run_as_admin": True,
+                        "name": "Мой блокнот",
+                    }
+                }
+            },
+        )
+
+        app = controller.apps[0]
+        self.assertEqual(app.name, "Мой блокнот")
+        self.assertEqual(app.custom_name, "Мой блокнот")
+        self.assertEqual(app.original_name, "Блокнот")
+        self.assertTrue(app.favorite)
+        self.assertTrue(app.hidden)
+        self.assertTrue(app.locked)
+        self.assertTrue(app.run_as_admin)
+        self.assertFalse(app.protected)
+        self.assertTrue(app.is_protected)
+
+    def test_status_is_saved_and_remerged(self) -> None:
+        controller = self.start_with([NOTEPAD])
+
+        self.assertTrue(
+            controller.set_app_status("notepad", "favorite", True)
+        )
+        self.assertTrue(controller.apps[0].favorite)
+        self.assertTrue(self.saved_state()["notepad"]["favorite"])
+
+        self.assertTrue(
+            controller.set_app_status("notepad", "locked", True)
+        )
+        self.assertTrue(controller.apps[0].is_protected)
+
+        self.assertTrue(
+            controller.set_app_status("notepad", "locked", False)
+        )
+        self.assertFalse(controller.apps[0].is_protected)
+        self.assertNotIn("locked", self.saved_state()["notepad"])
+
+    def test_status_change_keeps_selection(self) -> None:
+        controller = self.start_with([NOTEPAD])
+        controller.toggle("notepad")
+
+        controller.set_app_status("notepad", "favorite", True)
+
+        self.assertTrue(controller.is_selected("notepad"))
+
+    def test_status_rejects_unknown_field_app_and_type(self) -> None:
+        controller = self.start_with([NOTEPAD])
+
+        self.assertFalse(
+            controller.set_app_status("notepad", "system", True)
+        )
+        self.assertFalse(
+            controller.set_app_status("missing", "favorite", True)
+        )
+        self.assertFalse(
+            controller.set_app_status("notepad", "favorite", 1)
+        )
+
+    def test_system_protection_cannot_be_removed(self) -> None:
+        system_notepad = AppInfo(
+            id="notepad",
+            name="Блокнот",
+            target=r"C:\Windows\System32\notepad.exe",
+            processes=("notepad.exe",),
+            protected=True,
+            system=True,
+        )
+        controller = self.start_with([system_notepad])
+
+        controller.set_app_status("notepad", "locked", True)
+        controller.set_app_status("notepad", "locked", False)
+
+        app = controller.apps[0]
+        self.assertTrue(app.system)
+        self.assertTrue(app.protected)
+        self.assertTrue(app.is_protected)
+
+    def test_system32_app_without_protection_can_be_locked(self) -> None:
+        notepad = AppInfo(
+            id="notepad",
+            name="Блокнот",
+            target=r"C:\Windows\System32\notepad.exe",
+            processes=("notepad.exe",),
+            system=True,
+        )
+        controller = self.start_with([notepad])
+
+        self.assertTrue(
+            controller.set_app_status("notepad", "locked", True)
+        )
+        self.assertTrue(controller.apps[0].locked)
+        self.assertFalse(controller.apps[0].protected)
+        self.assertTrue(controller.apps[0].is_protected)
+
+        self.assertTrue(
+            controller.set_app_status("notepad", "locked", False)
+        )
+        self.assertFalse(controller.apps[0].is_protected)
+
+    def test_hidden_is_stored_but_row_stays_visible_until_step_14(self) -> None:
+        controller = self.start_with([NOTEPAD])
+
+        controller.set_app_status("notepad", "hidden", True)
+
+        self.assertTrue(controller.apps[0].hidden)
+        self.assertEqual(
+            [app.id for app in controller.visible_apps()], ["notepad"]
+        )
+
+    def test_rename_updates_search_and_survives_reload(self) -> None:
+        controller = self.start_with([NOTEPAD])
+
+        self.assertTrue(controller.rename_app("notepad", "Блокнотик"))
+
+        app = controller.apps[0]
+        self.assertEqual(app.name, "Блокнотик")
+        self.assertEqual(app.custom_name, "Блокнотик")
+        self.assertEqual(app.original_name, "Блокнот")
+        self.assertEqual(
+            self.saved_state()["notepad"]["name"], "Блокнотик"
+        )
+        self.assertEqual(
+            [item.id for item in controller.visible_apps("блокнотик")],
+            ["notepad"],
+        )
+        self.assertEqual(
+            [item.id for item in controller.visible_apps("блокнот")],
+            ["notepad"],
+        )
+
+        reloaded = self.make_controller([NOTEPAD])
+        reloaded.start()
+
+        self.assertEqual(reloaded.apps[0].name, "Блокнотик")
+
+    def test_rename_rejects_empty_name(self) -> None:
+        controller = self.start_with([NOTEPAD])
+
+        self.assertFalse(controller.rename_app("notepad", "   "))
+        self.assertFalse(controller.rename_app("missing", "Новое"))
+        self.assertEqual(controller.apps[0].name, "Блокнот")
+
+    def test_reset_name_returns_original(self) -> None:
+        controller = self.start_with([NOTEPAD])
+        controller.rename_app("notepad", "Блокнотик")
+
+        self.assertTrue(controller.reset_name("notepad"))
+
+        app = controller.apps[0]
+        self.assertEqual(app.name, "Блокнот")
+        self.assertEqual(app.custom_name, "")
+        self.assertEqual(app.original_name, "Блокнот")
+        self.assertNotIn("name", self.saved_state().get("notepad", {}))
+
+    def test_rename_to_original_clears_custom_name(self) -> None:
+        controller = self.start_with([NOTEPAD])
+        controller.rename_app("notepad", "Блокнотик")
+
+        self.assertTrue(controller.rename_app("notepad", "Блокнот"))
+
+        self.assertEqual(controller.apps[0].custom_name, "")
+        self.assertNotIn("notepad", self.saved_state())
+
+    def test_state_for_unknown_app_is_ignored(self) -> None:
+        controller = self.start_with(
+            [NOTEPAD], {"app_state": {"ghost": {"favorite": True}}}
+        )
+
+        self.assertEqual(len(controller.apps), 1)
+        self.assertEqual(controller.apps[0].name, "Блокнот")
+
+
 class ArchitectureTest(unittest.TestCase):
     def test_controller_does_not_depend_on_tkinter(self) -> None:
         source = Path(controller_module.__file__).read_text(encoding="utf-8")

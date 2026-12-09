@@ -39,6 +39,18 @@ UI_DEFAULTS: dict[str, Any] = {
     "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
 }
 
+# Пользовательские статусы приложений. Хранятся в settings.json → app_state
+# по стабильному AppInfo.id, а не в apps.json и не в кэше автопоиска.
+APP_STATE_DEFAULTS: dict[str, Any] = {
+    "favorite": False,
+    "hidden": False,
+    "locked": False,
+    "run_as_admin": False,
+    "name": "",
+}
+APP_STATUS_FIELDS = ("favorite", "hidden", "locked", "run_as_admin")
+MAX_APP_NAME_LENGTH = 200
+
 DEFAULT_APPS_CONFIG: dict[str, Any] = {
     "manual_apps": [],
     "never_close_processes": [],
@@ -126,13 +138,95 @@ def normalize_column_widths(value: Any) -> dict[str, int]:
     return widths
 
 
+def normalize_app_state(value: Any) -> dict[str, dict[str, Any]]:
+    """Состояние приложений: известные поля, правильные типы, без мусора.
+
+    Запись приложения хранит только значения, отличные от умолчаний.
+    Пустые записи, незнакомые поля и значения неверного типа отбрасываются:
+    файл настроек может быть испорчен вручную.
+    """
+
+    result: dict[str, dict[str, Any]] = {}
+    if not isinstance(value, dict):
+        return result
+
+    for raw_id, raw_state in value.items():
+        app_id = str(raw_id).strip()
+        if not app_id or not isinstance(raw_state, dict):
+            continue
+
+        state: dict[str, Any] = {}
+        for key, default in APP_STATE_DEFAULTS.items():
+            item = raw_state.get(key, default)
+            if type(item) is not type(default):
+                item = default
+            elif isinstance(item, str):
+                item = item.strip()[:MAX_APP_NAME_LENGTH]
+            if item != default:
+                state[key] = item
+        if state:
+            result[app_id] = state
+    return result
+
+
+def get_app_state(settings: dict[str, Any], app_id: str) -> dict[str, Any]:
+    """Полное состояние приложения с умолчаниями для отсутствующих полей."""
+
+    state = dict(APP_STATE_DEFAULTS)
+    raw_state = settings.get("app_state")
+    if not isinstance(raw_state, dict):
+        return state
+    saved = raw_state.get(str(app_id))
+    if not isinstance(saved, dict):
+        return state
+    for key, default in APP_STATE_DEFAULTS.items():
+        item = saved.get(key, default)
+        if type(item) is type(default):
+            state[key] = item
+    return state
+
+
+def set_app_state_value(
+    settings: dict[str, Any], app_id: str, key: str, value: Any
+) -> bool:
+    """Изменить одно поле состояния приложения прямо в settings.
+
+    False — неизвестное поле, неверный тип или пустой id. Запись с одними
+    умолчаниями удаляется, чтобы файл не разрастался.
+    """
+
+    if key not in APP_STATE_DEFAULTS:
+        return False
+    if type(value) is not type(APP_STATE_DEFAULTS[key]):
+        return False
+    app_id = str(app_id).strip()
+    if not app_id:
+        return False
+
+    state = get_app_state(settings, app_id)
+    state[key] = value
+    raw_state = settings.get("app_state")
+    states = dict(raw_state) if isinstance(raw_state, dict) else {}
+    compact = {
+        field: item
+        for field, item in state.items()
+        if item != APP_STATE_DEFAULTS[field]
+    }
+    if compact:
+        states[app_id] = compact
+    else:
+        states.pop(app_id, None)
+    settings["app_state"] = normalize_app_state(states)
+    return True
+
+
 def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     """Привести настройки к текущей схеме, не теряя незнакомые ключи.
 
     Секция ``ui`` получает недостающие умолчания, значения неверного типа
-    заменяются умолчаниями. Ключи, которых эта версия ещё не знает,
-    сохраняются: файл может быть записан более новой версией приложения.
-    ``schema_version`` не понижается.
+    заменяются умолчаниями. ``app_state`` нормализуется по приложениям.
+    Ключи, которых эта версия ещё не знает, сохраняются: файл может быть
+    записан более новой версией приложения. ``schema_version`` не понижается.
     """
 
     normalized = dict(data)
@@ -144,6 +238,10 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         ui[key] = value if type(value) is type(default) else default
     ui["column_widths"] = normalize_column_widths(ui.get("column_widths"))
     normalized["ui"] = ui
+
+    normalized["app_state"] = normalize_app_state(
+        normalized.get("app_state")
+    )
 
     version = normalized.get("schema_version")
     if (

@@ -38,7 +38,7 @@ except ImportError:  # pywin32 ещё не установлен
 BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
-CACHE_VERSION = 8
+CACHE_VERSION = 10
 
 LOG = logging.getLogger(__name__)
 
@@ -209,6 +209,64 @@ def is_system_protected(
 _is_system_protected = is_system_protected
 
 
+def _system_directories() -> tuple[str, ...]:
+    """Папки системных компонентов: System32 и SysWOW64."""
+
+    root = os.environ.get("SystemRoot", r"C:\Windows").strip() or r"C:\Windows"
+    directories: list[str] = []
+    for name in ("System32", "SysWOW64"):
+        directory = os.path.normcase(os.path.normpath(os.path.join(root, name)))
+        if directory not in directories:
+            directories.append(directory)
+    return tuple(directories)
+
+
+def is_system_target(target: str | os.PathLike[str]) -> bool:
+    """Приложение лежит в System32 или SysWOW64."""
+
+    if _is_shell_target(target):
+        return False
+    directory = os.path.normcase(os.path.normpath(str(Path(str(target)).parent)))
+    return any(
+        directory == system
+        or directory.startswith(system + os.sep)
+        for system in _system_directories()
+    )
+
+
+def is_system_component(
+    name: str,
+    target: str | os.PathLike[str],
+    processes: tuple[str, ...] = (),
+) -> bool:
+    """Системный ли компонент: путь System32/SysWOW64 или защищённое имя."""
+
+    return is_system_target(target) or is_system_protected(
+        name, target, processes
+    )
+
+
+def _application_protection(
+    name: str,
+    target: str | os.PathLike[str],
+    processes: tuple[str, ...],
+    never_close: set[str],
+) -> tuple[bool, bool]:
+    """(protected, system) для результата поиска.
+
+    ``system`` — компонент Windows (System32/SysWOW64 или защищённое имя),
+    ``protected`` — его нельзя закрывать. Это разные вещи: Блокнот лежит в
+    System32, но закрывается; cmd.exe защищён всегда.
+    """
+
+    inherent = is_system_protected(name, target, processes)
+    system = is_system_target(target) or inherent
+    protected = inherent or any(
+        process.casefold() in never_close for process in processes if process
+    )
+    return protected, system
+
+
 def _is_excluded(
     name: str, target: str | os.PathLike[str], config: dict[str, Any]
 ) -> bool:
@@ -358,6 +416,9 @@ def _discover_shortcuts(
 
                 arguments = parse_arguments(shortcut.Arguments)
                 working_directory = (shortcut.WorkingDirectory or "").strip()
+                protected, system = _application_protection(
+                    name, target, (target.name,), never_close
+                )
                 app = AppInfo(
                     id=make_id(target, arguments),
                     name=name,
@@ -366,10 +427,8 @@ def _discover_shortcuts(
                     processes=(target.name,),
                     working_directory=working_directory or str(target.parent),
                     source=source,
-                    protected=(
-                        process_name in never_close
-                        or _is_system_protected(name, target, (target.name,))
-                    ),
+                    protected=protected,
+                    system=system,
                 )
 
                 key = (normalize_target(target), arguments)
@@ -529,6 +588,9 @@ def _discover_uwp_apps(
 
         target = f"{SHELL_APPS_FOLDER}{aumid}"
         seen_names.add(name.casefold())
+        protected, system = _application_protection(
+            name, target, (process,), set()
+        )
         found.append(
             AppInfo(
                 id=make_id(target),
@@ -537,7 +599,8 @@ def _discover_uwp_apps(
                 processes=(process,),
                 working_directory="",
                 source="uwp",
-                protected=_is_system_protected(name, target, (process,)),
+                protected=protected,
+                system=system,
             )
         )
 
@@ -717,6 +780,9 @@ def _registry_app(
     if _is_excluded(name, exe, config):
         return None
 
+    protected, system = _application_protection(
+        name, exe, (process,), never_close
+    )
     return AppInfo(
         id=make_id(exe),
         name=name,
@@ -724,10 +790,8 @@ def _registry_app(
         processes=(process,),
         working_directory=str(exe.parent),
         source=source,
-        protected=(
-            process_folded in never_close
-            or _is_system_protected(name, exe, (process,))
-        ),
+        protected=protected,
+        system=system,
     )
 
 
@@ -869,6 +933,9 @@ def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]
         args = tuple(str(argument) for argument in raw_args)
 
         working_directory = str(item.get("working_directory", "")).strip()
+        protected, system = _application_protection(
+            name, target, processes, never_close
+        )
         result.append(
             AppInfo(
                 id=make_id(target, args),
@@ -878,9 +945,8 @@ def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]
                 processes=processes,
                 working_directory=working_directory or str(target.parent),
                 source="manual",
-                protected=bool(
-                    {process.casefold() for process in processes} & never_close
-                ),
+                protected=protected,
+                system=system,
             )
         )
 
@@ -988,6 +1054,8 @@ def load_cache() -> list[AppInfo] | None:
                     working_directory=str(item.get("working_directory", "")),
                     source=str(item.get("source", "cache")),
                     protected=bool(item.get("protected", False)),
+                    system=bool(item.get("system", False)),
+                    original_name=str(item.get("original_name", "")),
                 )
             )
         except (KeyError, TypeError):

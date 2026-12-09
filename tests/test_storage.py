@@ -9,8 +9,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from storage import (
+    APP_STATE_DEFAULTS,
+    APP_STATUS_FIELDS,
     COLUMN_WIDTH_DEFAULTS,
     DEFAULT_APPS_CONFIG,
+    MAX_APP_NAME_LENGTH,
     MAX_COLUMN_WIDTH,
     MIN_COLUMN_WIDTH,
     SETTINGS_SCHEMA_VERSION,
@@ -18,12 +21,15 @@ from storage import (
     UI_DEFAULTS,
     add_manual_app,
     entry_key,
+    get_app_state,
     load_apps_config,
     load_settings,
+    normalize_app_state,
     normalize_column_widths,
     normalize_settings,
     save_apps_config,
     save_settings,
+    set_app_state_value,
 )
 
 
@@ -192,6 +198,104 @@ class NormalizeColumnWidthsTest(unittest.TestCase):
             COLUMN_WIDTH_DEFAULTS["status"],
         )
 
+
+
+class AppStateTest(unittest.TestCase):
+    def test_defaults_are_complete(self) -> None:
+        self.assertEqual(
+            set(APP_STATE_DEFAULTS),
+            {"favorite", "hidden", "locked", "run_as_admin", "name"},
+        )
+        self.assertEqual(
+            set(APP_STATUS_FIELDS),
+            {"favorite", "hidden", "locked", "run_as_admin"},
+        )
+
+    def test_normalize_keeps_only_valid_non_default_fields(self) -> None:
+        raw = {
+            "good": {
+                "favorite": True,
+                "hidden": False,
+                "locked": "yes",
+                "run_as_admin": 1,
+                "name": "  Мой блокнот  ",
+                "bogus": True,
+            },
+            "empty": {"favorite": False, "name": "   "},
+            "broken": "text",
+            "": {"favorite": True},
+        }
+
+        self.assertEqual(
+            normalize_app_state(raw),
+            {"good": {"favorite": True, "name": "Мой блокнот"}},
+        )
+
+    def test_normalize_truncates_long_name(self) -> None:
+        normalized = normalize_app_state(
+            {"a": {"name": "я" * (MAX_APP_NAME_LENGTH + 20)}}
+        )
+
+        self.assertEqual(
+            len(normalized["a"]["name"]), MAX_APP_NAME_LENGTH
+        )
+
+    def test_bool_is_not_a_name_and_string_is_not_a_flag(self) -> None:
+        normalized = normalize_app_state(
+            {"a": {"favorite": "да", "hidden": True, "name": True}}
+        )
+
+        self.assertEqual(normalized, {"a": {"hidden": True}})
+
+    def test_non_dict_gives_empty_state(self) -> None:
+        for raw in (None, "state", [1, 2], 5):
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_app_state(raw), {})
+
+    def test_get_app_state_fills_defaults(self) -> None:
+        settings = {"app_state": {"a": {"favorite": True, "locked": "x"}}}
+
+        state = get_app_state(settings, "a")
+
+        self.assertEqual(state, {**APP_STATE_DEFAULTS, "favorite": True})
+        self.assertEqual(
+            get_app_state(settings, "missing"), dict(APP_STATE_DEFAULTS)
+        )
+        self.assertEqual(
+            get_app_state({"app_state": "broken"}, "a"),
+            dict(APP_STATE_DEFAULTS),
+        )
+
+    def test_set_value_compacts_defaults(self) -> None:
+        settings: dict = {}
+
+        self.assertTrue(
+            set_app_state_value(settings, "a", "favorite", True)
+        )
+        self.assertEqual(settings["app_state"], {"a": {"favorite": True}})
+
+        self.assertTrue(
+            set_app_state_value(settings, "a", "favorite", False)
+        )
+        self.assertNotIn("a", settings["app_state"])
+
+    def test_set_value_rejects_unknown_field_and_bad_type(self) -> None:
+        settings: dict = {}
+
+        self.assertFalse(set_app_state_value(settings, "a", "system", True))
+        self.assertFalse(set_app_state_value(settings, "a", "favorite", 1))
+        self.assertFalse(set_app_state_value(settings, "", "favorite", True))
+        self.assertNotIn("app_state", settings)
+
+    def test_normalize_settings_adds_empty_app_state(self) -> None:
+        self.assertEqual(normalize_settings({})["app_state"], {})
+
+    def test_normalize_settings_cleans_app_state(self) -> None:
+        normalized = normalize_settings(
+            {"app_state": {"a": {"locked": True, "secret": 1}}}
+        )
+
+        self.assertEqual(normalized["app_state"], {"a": {"locked": True}})
 
 
 class AppsConfigTest(StorageTestBase):

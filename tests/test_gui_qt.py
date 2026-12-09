@@ -19,7 +19,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtGui import QKeySequence  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QDialog,
+    QHeaderView,
+    QLineEdit,
+)
 
 from app_control import (  # noqa: E402
     AppInfo,
@@ -37,6 +42,7 @@ from gui_qt import (  # noqa: E402
     AppTableModel,
     RunningAppsDialog,
     SettingsDialog,
+    app_status_text,
     refresh_age_text,
     refresh_tooltip,
 )
@@ -55,6 +61,9 @@ class FakeController:
         self.manual_adds: list[tuple[str, str]] = []
         self.running: list[RunningApplication] = []
         self.last_refresh_at: datetime | None = None
+        self.status_changes: list[tuple[str, str, bool]] = []
+        self.renames: list[tuple[str, str]] = []
+        self.reset_names: list[str] = []
 
     def start(self) -> bool:
         return False
@@ -63,7 +72,24 @@ class FakeController:
         normalized = (query or "").strip().casefold()
         if not normalized:
             return list(self.apps)
-        return [app for app in self.apps if normalized in app.name.casefold()]
+        return [
+            app
+            for app in self.apps
+            if normalized in app.name.casefold()
+            or normalized in (app.original_name or "").casefold()
+        ]
+
+    def set_app_status(self, app_id: str, key: str, value: bool) -> bool:
+        self.status_changes.append((app_id, key, value))
+        return True
+
+    def rename_app(self, app_id: str, name: str) -> bool:
+        self.renames.append((app_id, name))
+        return True
+
+    def reset_name(self, app_id: str) -> bool:
+        self.reset_names.append(app_id)
+        return True
 
     def is_selected(self, app_id: str) -> bool:
         return app_id in self.selected_ids
@@ -347,6 +373,158 @@ class GuiQtTest(unittest.TestCase):
             model.data(model.index(1, COLUMN_STATUS)), "запущено 🔒"
         )
 
+    def test_status_text_shows_all_user_statuses(self) -> None:
+        app = AppInfo(
+            id="statuses",
+            name="App",
+            target=r"C:\Tools\app.exe",
+            favorite=True,
+            hidden=True,
+            locked=True,
+            run_as_admin=True,
+        )
+
+        self.assertEqual(
+            app_status_text(app, True), "запущено ★ скрыто 🔒 админ"
+        )
+        self.assertEqual(
+            app_status_text(app, False), "★ скрыто 🔒 админ"
+        )
+        self.assertEqual(
+            app_status_text(APPS[0], False), "—"
+        )
+
+    def test_table_has_context_menu_policy(self) -> None:
+        self.assertEqual(
+            self.window.table.contextMenuPolicy(),
+            Qt.ContextMenuPolicy.CustomContextMenu,
+        )
+
+    def test_context_menu_actions_change_statuses(self) -> None:
+        menu = self.window._context_menu(APPS[0])
+        actions = {
+            action.text(): action
+            for action in menu.actions()
+            if not action.isSeparator()
+        }
+
+        self.assertIn("Отметить", actions)
+        self.assertIn("В избранное", actions)
+        self.assertIn("Скрыть", actions)
+        self.assertIn("Заблокировать", actions)
+        self.assertIn("Запускать от администратора", actions)
+        self.assertIn("Переименовать…", actions)
+        self.assertIn("Сбросить название", actions)
+        self.assertFalse(actions["Сбросить название"].isEnabled())
+
+        actions["В избранное"].trigger()
+        actions["Скрыть"].trigger()
+        actions["Заблокировать"].trigger()
+        actions["Запускать от администратора"].trigger()
+
+        self.assertEqual(
+            self.controller.status_changes,
+            [
+                ("one", "favorite", True),
+                ("one", "hidden", True),
+                ("one", "locked", True),
+                ("one", "run_as_admin", True),
+            ],
+        )
+
+    def test_context_menu_marks_active_statuses(self) -> None:
+        app = AppInfo(
+            id="active",
+            name="App",
+            target=r"C:\Tools\app.exe",
+            favorite=True,
+            hidden=True,
+            locked=True,
+            run_as_admin=True,
+        )
+
+        menu = self.window._context_menu(app)
+        actions = {
+            action.text(): action
+            for action in menu.actions()
+            if not action.isSeparator()
+        }
+
+        self.assertIn("Убрать из избранного", actions)
+        self.assertIn("Показать", actions)
+        self.assertIn("Разблокировать", actions)
+        self.assertTrue(actions["Разблокировать"].isEnabled())
+        self.assertTrue(
+            actions["Запускать от администратора"].isChecked()
+        )
+
+    def test_protected_app_shows_disabled_unlock(self) -> None:
+        app = AppInfo(
+            id="system",
+            name="Системный",
+            target=r"C:\Windows\System32\cmd.exe",
+            system=True,
+            protected=True,
+        )
+
+        menu = self.window._context_menu(app)
+        lock = next(
+            action
+            for action in menu.actions()
+            if action.text() == "Разблокировать"
+        )
+
+        self.assertFalse(lock.isEnabled())
+        self.assertEqual(lock.toolTip(), "Эту защиту снять нельзя")
+
+    def test_system32_app_without_protection_can_be_locked(self) -> None:
+        app = AppInfo(
+            id="notepad",
+            name="Блокнот",
+            target=r"C:\Windows\System32\notepad.exe",
+            system=True,
+        )
+
+        menu = self.window._context_menu(app)
+        lock = next(
+            action
+            for action in menu.actions()
+            if action.text() == "Заблокировать"
+        )
+
+        self.assertTrue(lock.isEnabled())
+        lock.trigger()
+
+        self.assertEqual(
+            self.controller.status_changes,
+            [("notepad", "locked", True)],
+        )
+
+    def test_context_menu_rename_goes_through_controller(self) -> None:
+        with patch(
+            "gui_qt.QInputDialog.getText",
+            return_value=("Новое имя", True),
+        ):
+            self.window._rename_app(APPS[0])
+
+        self.assertEqual(
+            self.controller.renames, [("one", "Новое имя")]
+        )
+
+    def test_context_menu_rename_cancel_does_nothing(self) -> None:
+        with patch(
+            "gui_qt.QInputDialog.getText",
+            return_value=("", False),
+        ):
+            self.window._rename_app(APPS[0])
+
+        self.assertEqual(self.controller.renames, [])
+
+    def test_context_menu_reset_name_goes_through_controller(self) -> None:
+        self.window._reset_app_name("one")
+
+        self.assertEqual(self.controller.reset_names, ["one"])
+
     def test_busy_disables_checkboxes(self) -> None:
         model: AppTableModel = self.window.model
         model.set_apps(APPS)
@@ -512,32 +690,55 @@ class GuiQtTest(unittest.TestCase):
         window = App(self.controller)  # type: ignore[arg-type]
         self.addCleanup(window.deleteLater)
 
+        header = window.table.horizontalHeader()
         self.assertEqual(window.table.columnWidth(COLUMN_STATUS), 150)
         self.assertEqual(window.table.columnWidth(COLUMN_NAME), 260)
-        self.assertEqual(window.table.columnWidth(COLUMN_PATH), 420)
+        self.assertTrue(header.stretchLastSection())
+        self.assertEqual(
+            header.sectionResizeMode(COLUMN_PATH),
+            QHeaderView.ResizeMode.Interactive,
+        )
         self.assertFalse(window.table.isColumnHidden(COLUMN_PATH))
+
+    def test_last_visible_column_fills_table_width(self) -> None:
+        self.window.show()
+        self.application.processEvents()
+        header = self.window.table.horizontalHeader()
+        viewport = self.window.table.viewport()
+
+        self.assertTrue(header.stretchLastSection())
+        self.assertEqual(header.length(), viewport.width())
+
+        self.window._on_setting_changed("show_path", True)
+        self.application.processEvents()
+
+        self.assertEqual(header.length(), viewport.width())
 
     def test_column_resize_is_saved(self) -> None:
         self.window.table.setColumnWidth(COLUMN_STATUS, 160)
+        # «Приложение» — последняя видимая колонка и растягивается окном,
+        # поэтому её ширина не сохраняется.
         self.window.table.setColumnWidth(COLUMN_NAME, 280)
         self.window._column_save_timer.stop()
         self.window._save_column_widths()
 
         widths = self.controller.ui_settings()["column_widths"]
         self.assertEqual(widths["status"], 160)
-        self.assertEqual(widths["name"], 280)
+        self.assertEqual(widths["name"], 320)
         self.assertEqual(widths["path"], 300)
 
     def test_hidden_path_width_is_not_lost_on_status_resize(self) -> None:
-        self.window._on_setting_changed("show_path", True)
-        self.window.table.setColumnWidth(COLUMN_PATH, 380)
-        self.window._column_save_timer.stop()
-        self.window._save_column_widths()
+        self.controller.settings["ui"] = {
+            "show_path": True,
+            "column_widths": {"status": 110, "name": 320, "path": 380},
+        }
+        window = App(self.controller)  # type: ignore[arg-type]
+        self.addCleanup(window.deleteLater)
 
-        self.window._on_setting_changed("show_path", False)
-        self.window.table.setColumnWidth(COLUMN_STATUS, 140)
-        self.window._column_save_timer.stop()
-        self.window._save_column_widths()
+        window._on_setting_changed("show_path", False)
+        window.table.setColumnWidth(COLUMN_STATUS, 140)
+        window._column_save_timer.stop()
+        window._save_column_widths()
 
         widths = self.controller.ui_settings()["column_widths"]
         self.assertEqual(widths["status"], 140)

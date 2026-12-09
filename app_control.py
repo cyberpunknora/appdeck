@@ -72,7 +72,16 @@ SYSTEM_PROTECTED_EXECUTABLES = {
 
 @dataclass(frozen=True)
 class AppInfo:
-    """Одно приложение, которым управляет утилита."""
+    """Одно приложение, которым управляет утилита.
+
+    ``name`` — эффективное имя (пользовательское, если есть);
+    ``original_name`` — имя из автопоиска или apps.json; ``custom_name`` —
+    пользовательское имя или пустая строка. ``protected`` — базовая защита
+    (защищённые утилиты и never_close_processes), ``locked`` —
+    пользовательский замок, ``system`` — компонент Windows (System32,
+    SysWOW64 или защищённое имя). Расположение в System32 само по себе
+    защитой не является: Блокнот можно закрыть, cmd.exe — нельзя.
+    """
 
     id: str
     name: str
@@ -82,6 +91,23 @@ class AppInfo:
     working_directory: str = ""
     source: str = "start_menu"
     protected: bool = False
+    system: bool = False
+    favorite: bool = False
+    hidden: bool = False
+    locked: bool = False
+    run_as_admin: bool = False
+    custom_name: str = ""
+    original_name: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.original_name:
+            object.__setattr__(self, "original_name", self.name)
+
+    @property
+    def is_protected(self) -> bool:
+        """Эффективная защита: базовая защита или пользовательский замок."""
+
+        return bool(self.protected or self.locked)
 
     @property
     def process_names(self) -> set[str]:
@@ -1104,7 +1130,7 @@ def close_app(
         outcome.errors.append(f"{app.name}: процесс входит в защищённый список")
         return outcome
 
-    if app.protected or (app.process_names & NEVER_CLOSE_PROCESSES):
+    if app.is_protected or (app.process_names & NEVER_CLOSE_PROCESSES):
         outcome.errors.append(f"{app.name}: приложение защищено от закрытия")
         return outcome
 
@@ -1282,11 +1308,14 @@ def plan_actions(
 
             skipped.extend(chosen)
         elif running_now:
-            if all(app.protected for app in group):
+            if all(app.is_protected for app in group):
                 protected_skipped.extend(group)
             else:
                 to_close.append(
-                    next((app for app in group if not app.protected), group[0])
+                    next(
+                        (app for app in group if not app.is_protected),
+                        group[0],
+                    )
                 )
 
     return to_close, to_launch, skipped, protected_skipped
