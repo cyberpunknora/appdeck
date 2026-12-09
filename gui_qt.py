@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import queue
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -22,6 +22,7 @@ from PySide6.QtCore import (
     QAbstractTableModel,
     QEvent,
     QModelIndex,
+    QPoint,
     QRect,
     QSize,
     Qt,
@@ -55,7 +56,9 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QStyle,
     QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableView,
     QTableWidget,
     QTableWidgetItem,
@@ -83,7 +86,7 @@ COLUMN_NAME = 3
 COLUMN_PATH = 4
 COLUMN_FILLER = 5
 
-HEADERS = ("", "", "", "Приложение", "Путь", "")
+HEADERS = ("Выбор", "Статусы", "Действия", "Приложение", "Путь", "")
 ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
 REFRESH_STATUS_INTERVAL_MS = 30_000
 CHECK_COLUMN_WIDTH = 44
@@ -106,8 +109,8 @@ CELL_TOOLTIPS = {
 
 # Две колонки-ряда иконок. «Статусы» — только активные статусы по центру,
 # «Действия» — доступные действия слева. Оба ряда видны всегда, ширина
-# каждой колонки подстраивается под самую длинную ячейку. Заголовки у этих
-# колонок пустые: смысл иконок понятен из tooltip.
+# каждой колонки подстраивается под самую длинную ячейку. Заголовки названы,
+# поэтому колонки понятны и без tooltip.
 ACTION_ICON_SIZE = 18
 ACTION_SPACING = 2
 ACTION_CELL_PADDING = 4
@@ -136,9 +139,12 @@ ICON_LOCK = "#8a5a00"
 ICON_ADMIN = "#0969da"
 ICON_RUNNING = "#1a7f37"
 ICON_DANGER = "#cf222e"
+ICON_RENAME = "#0969da"
 ICON_HOVER_BG = "#e8edf2"
 SELECTION_BG = "#eaf4ff"
 HOVER_ROW_BG = "#f4f7f9"
+GRID_LINE = "#e6eaef"
+NAME_EDITOR_OBJECT = "inlineRenameEditor"
 
 
 def _plural(count: int, one: str, few: str, many: str) -> str:
@@ -248,8 +254,11 @@ class RowAction:
 def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
     """Активные статусы строки — то, что показывается в колонке «Статусы».
 
-    Порядок: стоп, избранное/скрытое, защита, админ. Избранное и скрытие
-    взаимоисключающие, поэтому одновременно в ряду не встречаются.
+    Порядок: стоп, избранное/скрытое, защита, админ, переименование.
+    Избранное и скрытие взаимоисключающие, поэтому одновременно в ряду не
+    встречаются. Карандаш в конце ряда означает, что у приложения есть
+    пользовательское имя; нажатие снова открывает редактор, а исчезает он
+    только после сброса имени.
     """
 
     statuses: list[RowAction] = []
@@ -305,6 +314,15 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
                 color=ICON_ADMIN,
             )
         )
+    if app.custom_name:
+        statuses.append(
+            RowAction(
+                "rename",
+                "pencil",
+                f"Изменить название: «{app.name}»",
+                color=ICON_RENAME,
+            )
+        )
     return statuses
 
 
@@ -334,7 +352,9 @@ def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
     Порядок: старт, избранное, скрытие, защита, админ, расположение файла,
     переименование, удаление. Активированный статус из ряда исчезает и
     появляется в колонке «Статусы»; нажатие там возвращает его обратно.
-    Корзина есть только у ручных незащищённых записей.
+    Карандаш есть только у приложения без пользовательского имени: после
+    переименования он переезжает в «Статусы». Корзина есть только у ручных
+    незащищённых записей.
     """
 
     actions: list[RowAction] = []
@@ -356,7 +376,8 @@ def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
         actions.append(
             RowAction("open_location", "folder", "Открыть расположение файла")
         )
-    actions.append(RowAction("rename", "pencil", "Переименовать"))
+    if not app.custom_name:
+        actions.append(RowAction("rename", "pencil", "Переименовать"))
 
     if app.source == "manual" and not app.is_protected:
         actions.append(
@@ -600,7 +621,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Настройки")
         self.setModal(True)
-        self.resize(460, 240)
+        self.resize(480, 280)
 
         main = QVBoxLayout(self)
         main.setContentsMargins(16, 16, 16, 12)
@@ -633,11 +654,23 @@ class SettingsDialog(QDialog):
         )
         main.addWidget(self.show_checkboxes_checkbox)
 
+        self.context_actions_checkbox = QCheckBox(
+            "Действия через контекстное меню (ПКМ)"
+        )
+        self.context_actions_checkbox.setChecked(
+            bool(settings.get("actions_in_context_menu", False))
+        )
+        self.context_actions_checkbox.toggled.connect(
+            self._on_context_actions_toggled
+        )
+        main.addWidget(self.context_actions_checkbox)
+
         hint = QLabel(
             "Журнал остаётся в памяти и не теряется: после включения "
             "видны события текущего сеанса. Строку можно выбирать нажатием; "
-            "колонка галочек только дублирует выбор. Ширины колонок "
-            "сохраняются сами."
+            "колонка галочек только дублирует выбор. Действия по ПКМ "
+            "доступны всегда, переключатель только скрывает колонку "
+            "«Действия». Ширины колонок сохраняются сами."
         )
         hint.setObjectName("settingsHint")
         hint.setWordWrap(True)
@@ -661,66 +694,8 @@ class SettingsDialog(QDialog):
     def _on_show_checkboxes_toggled(self, checked: bool) -> None:
         self.setting_changed.emit("show_checkboxes", checked)
 
-
-class RenameDialog(QDialog):
-    """Переименование приложения: поле и кнопки «Сохранить»/«Сбросить».
-
-    Отдельного «Закрыть» нет: выйти можно крестиком окна или Esc.
-    Пустое поле при сохранении означает сброс к имени из автопоиска.
-    """
-
-    def __init__(
-        self, name: str, parent: QWidget | None = None
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Переименовать")
-        self.setModal(True)
-        self.resize(420, 150)
-        self.reset_requested = False
-
-        main = QVBoxLayout(self)
-        main.setContentsMargins(16, 16, 16, 12)
-        main.setSpacing(8)
-
-        label = QLabel("Название:")
-        main.addWidget(label)
-
-        self.name_edit = QLineEdit(name)
-        self.name_edit.selectAll()
-        main.addWidget(self.name_edit)
-
-        hint = QLabel(
-            "Очистите поле и нажмите «Сохранить», чтобы вернуть "
-            "исходное название."
-        )
-        hint.setObjectName("settingsHint")
-        hint.setWordWrap(True)
-        main.addWidget(hint)
-
-        main.addStretch(1)
-
-        footer = QHBoxLayout()
-        footer.addStretch(1)
-        self.reset_button = QPushButton("Сбросить")
-        self.reset_button.clicked.connect(self._reset)
-        footer.addWidget(self.reset_button)
-        self.save_button = QPushButton("Сохранить")
-        self.save_button.setDefault(True)
-        self.save_button.clicked.connect(self._save)
-        footer.addWidget(self.save_button)
-        main.addLayout(footer)
-
-    def _save(self) -> None:
-        if not self.name_edit.text().strip():
-            self.reset_requested = True
-        self.accept()
-
-    def _reset(self) -> None:
-        self.reset_requested = True
-        self.accept()
-
-    def name(self) -> str:
-        return self.name_edit.text().strip()
+    def _on_context_actions_toggled(self, checked: bool) -> None:
+        self.setting_changed.emit("actions_in_context_menu", checked)
 
 
 class AppTableModel(QAbstractTableModel):
@@ -730,6 +705,8 @@ class AppTableModel(QAbstractTableModel):
     меняется через setData. Статус «запущено» приходит из снимка процессов
     и не является частью AppInfo.
     """
+
+    rename_finished = Signal(str, str, str, bool)  # id, было, стало, сброс
 
     def __init__(
         self,
@@ -889,7 +866,10 @@ class AppTableModel(QAbstractTableModel):
             if role == Qt.ItemDataRole.TextAlignmentRole:
                 return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         elif column == COLUMN_NAME:
-            if role == Qt.ItemDataRole.DisplayRole:
+            if role in (
+                Qt.ItemDataRole.DisplayRole,
+                Qt.ItemDataRole.EditRole,
+            ):
                 return app.name
         elif column == COLUMN_PATH:
             if role == Qt.ItemDataRole.DisplayRole:
@@ -906,8 +886,12 @@ class AppTableModel(QAbstractTableModel):
         if not index.isValid():
             return Qt.ItemFlag.NoItemFlags
         flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        app = self.apps[index.row()]
+        busy = bool(self.controller.busy) or app.id in self.busy_ids
         if index.column() == COLUMN_CHECK and not self.controller.busy:
             flags |= Qt.ItemFlag.ItemIsUserCheckable
+        if index.column() == COLUMN_NAME and not busy:
+            flags |= Qt.ItemFlag.ItemIsEditable
         return flags
 
     def setData(
@@ -916,9 +900,15 @@ class AppTableModel(QAbstractTableModel):
         value: Any,
         role: int = Qt.ItemDataRole.EditRole,
     ) -> bool:
+        if not index.isValid():
+            return False
         if (
-            not index.isValid()
-            or index.column() != COLUMN_CHECK
+            index.column() == COLUMN_NAME
+            and role == Qt.ItemDataRole.EditRole
+        ):
+            return self._set_name(index, value)
+        if (
+            index.column() != COLUMN_CHECK
             or role != Qt.ItemDataRole.CheckStateRole
         ):
             return False
@@ -934,6 +924,57 @@ class AppTableModel(QAbstractTableModel):
             index, index, [Qt.ItemDataRole.CheckStateRole]
         )
         return True
+
+    def _set_name(self, index: QModelIndex, value: Any) -> bool:
+        """Сохранить имя из встроенного редактора; пустое — сброс.
+
+        Строка обновляется сразу, не дожидаясь события контроллера: иначе
+        после Enter ячейка на мгновение показывала бы старое имя. Событие
+        ``apps`` затем принесёт окончательное состояние (с учётом поиска).
+        """
+
+        app = self.apps[index.row()]
+        if self.controller.busy or app.id in self.busy_ids:
+            return False
+
+        title = str(value or "").strip()
+        original = app.original_name or app.name
+        if not title:
+            if not app.custom_name:
+                return True
+            if not self.controller.reset_name(app.id):
+                return False
+            self.apps[index.row()] = replace(
+                app, name=original, custom_name=""
+            )
+            self._emit_name_changed(index, app.original_name, original, True)
+            return True
+
+        custom = "" if title == original else title
+        if custom == app.custom_name:
+            return True
+        if not self.controller.rename_app(app.id, title):
+            return False
+        self.apps[index.row()] = replace(
+            app, name=custom or original, custom_name=custom
+        )
+        self._emit_name_changed(index, app.name, custom or original, False)
+        return True
+
+    def _emit_name_changed(
+        self,
+        index: QModelIndex,
+        old_name: str,
+        new_name: str,
+        reset: bool,
+    ) -> None:
+        row = index.row()
+        self.dataChanged.emit(
+            self.index(row, 0), self.index(row, len(HEADERS) - 1), []
+        )
+        self.rename_finished.emit(
+            self.apps[row].id, old_name, new_name, reset
+        )
 
 
 class AppItemDelegate(QStyledItemDelegate):
@@ -1026,6 +1067,104 @@ class AppItemDelegate(QStyledItemDelegate):
                 return action
         return None
 
+    def sizeHint(self, option: Any, index: QModelIndex) -> QSize:
+        """Ширина ячейки для двойного щелчка по границе заголовка.
+
+        Обычный делегат меряет только текст, поэтому у колонок с иконками
+        и галочкой «подгонка по содержимому» давала почти нулевую ширину.
+        Здесь возвращается реальная ширина ряда: у статусов и действий —
+        по числу иконок, у галочки — не меньше штатной.
+        """
+
+        base = super().sizeHint(option, index)
+        if index.column() == COLUMN_CHECK:
+            return QSize(
+                max(CHECK_COLUMN_WIDTH, base.width()), base.height()
+            )
+        if index.column() in (COLUMN_STATUS, COLUMN_ACTIONS):
+            count = len(self.row_actions(index))
+            return QSize(icon_column_width(count), base.height())
+        return base
+
+    def createEditor(
+        self, parent: QWidget, option: Any, index: QModelIndex
+    ) -> QWidget | None:
+        """Редактор имени — прямо в ячейке, без отдельного окна."""
+
+        if index.column() == COLUMN_NAME:
+            editor = QLineEdit(parent)
+            editor.setObjectName(NAME_EDITOR_OBJECT)
+            editor.setFrame(False)
+            return editor
+        return super().createEditor(parent, option, index)
+
+    def setEditorData(self, editor: QWidget, index: QModelIndex) -> None:
+        super().setEditorData(editor, index)
+        if index.column() == COLUMN_NAME and isinstance(editor, QLineEdit):
+            editor.selectAll()
+
+    def _paint_check_indicator(
+        self, painter: QPainter, option: Any, index: QModelIndex
+    ) -> None:
+        """Галочка по центру ячейки.
+
+        Штатный QStyledItemDelegate прижимает индикатор влево. Рисуем его
+        сами в квадрате по центру, сохраняя оформление QSS и состояние.
+        """
+
+        size = self.view.style().pixelMetric(
+            QStyle.PixelMetric.PM_IndicatorWidth, None, self.view
+        )
+        box = QRect(0, 0, size, size)
+        box.moveCenter(option.rect.center())
+
+        opt = QStyleOptionViewItem(option)
+        opt.rect = box
+        opt.state |= QStyle.StateFlag.State_Enabled
+        checked = (
+            index.data(Qt.ItemDataRole.CheckStateRole)
+            == Qt.CheckState.Checked
+        )
+        opt.state |= (
+            QStyle.StateFlag.State_On
+            if checked
+            else QStyle.StateFlag.State_Off
+        )
+        self.view.style().drawPrimitive(
+            QStyle.PrimitiveElement.PE_IndicatorItemViewItemCheck,
+            opt,
+            painter,
+            self.view,
+        )
+
+    def _last_visible_column(self) -> int:
+        """Последняя видимая реальная колонка перед заполнителем."""
+
+        for column in range(COLUMN_FILLER - 1, -1, -1):
+            if not self.view.isColumnHidden(column):
+                return column
+        return COLUMN_FILLER
+
+    def _paint_separator(
+        self, painter: QPainter, option: Any, index: QModelIndex
+    ) -> None:
+        """Бледная граница справа от ячейки: столбцы визуально разделены.
+
+        У последней видимой колонки линии в строках нет: дальше идёт
+        колонка-заполнитель, и граница выглядела бы обрывом таблицы. В
+        заголовке она остаётся, чтобы ширину всё ещё можно было тянуть.
+        """
+
+        if index.column() >= COLUMN_FILLER:
+            return
+        if index.column() == self._last_visible_column():
+            return
+        painter.save()
+        painter.setPen(QColor(GRID_LINE))
+        x = option.rect.right()
+        painter.drawLine(x, option.rect.top(), x, option.rect.bottom())
+        painter.restore()
+
     def paint(
         self, painter: QPainter, option: Any, index: QModelIndex
     ) -> None:
@@ -1039,10 +1178,15 @@ class AppItemDelegate(QStyledItemDelegate):
         elif hovered:
             painter.fillRect(option.rect, QColor(HOVER_ROW_BG))
 
+        if index.column() == COLUMN_CHECK:
+            self._paint_check_indicator(painter, option, index)
+            self._paint_separator(painter, option, index)
+            return
         if index.column() not in (COLUMN_STATUS, COLUMN_ACTIONS) or not isinstance(
             app, AppInfo
         ):
             super().paint(painter, option, index)
+            self._paint_separator(painter, option, index)
             return
 
         disabled = bool(index.data(BUSY_ROLE))
@@ -1080,6 +1224,7 @@ class AppItemDelegate(QStyledItemDelegate):
             )
             painter.restore()
         painter.restore()
+        self._paint_separator(painter, option, index)
 
     def helpEvent(
         self,
@@ -1104,12 +1249,15 @@ class AppTableView(QTableView):
 
     action_triggered = Signal(str, str)  # ключ действия, id приложения
     row_toggled = Signal(str)  # id приложения: клик по строке = галочка
+    row_menu_requested = Signal(str, QPoint)  # id приложения, точка экрана
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
         self.app_delegate = AppItemDelegate(self)
         self.setItemDelegate(self.app_delegate)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._on_context_menu)
 
     def _index_action(
         self, position: Any
@@ -1134,7 +1282,23 @@ class AppTableView(QTableView):
         self.app_delegate.set_hover(-1, None)
         super().leaveEvent(event)
 
+    def _on_context_menu(self, position: QPoint) -> None:
+        """ПКМ по строке: меню действий этой строки строит окно."""
+
+        index = self.indexAt(position)
+        app = index.data(APP_ROLE) if index.isValid() else None
+        if not isinstance(app, AppInfo) or index.data(BUSY_ROLE):
+            return
+        self.row_menu_requested.emit(
+            app.id, self.viewport().mapToGlobal(position)
+        )
+
     def mousePressEvent(self, event: Any) -> None:
+        # Пока открыт редактор имени, клик только завершает редактирование:
+        # иначе он ещё и переключал бы выбор строки.
+        if self.state() == QAbstractItemView.State.EditingState:
+            super().mousePressEvent(event)
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             index, action = self._index_action(event.position().toPoint())
             app = index.data(APP_ROLE) if index.isValid() else None
@@ -1285,11 +1449,13 @@ class App(QMainWindow):
         self.table.verticalHeader().setDefaultSectionSize(28)
         self.table.action_triggered.connect(self._on_row_action)
         self.table.row_toggled.connect(self._on_row_toggled)
+        self.table.row_menu_requested.connect(self._on_row_menu)
 
         self.model = AppTableModel(self.controller, self)
         self.table.setModel(self.model)
         self.model.dataChanged.connect(self._on_model_data_changed)
         self.model.modelReset.connect(self._on_model_reset)
+        self.model.rename_finished.connect(self._on_rename_finished)
 
         header = self.table.horizontalHeader()
         # Все столбцы можно перетаскивать; стартовые ширины задаются
@@ -1365,7 +1531,7 @@ class App(QMainWindow):
     def _shortcut_rename(self) -> None:
         app = self._current_app()
         if app is not None:
-            self._rename_app(app)
+            self._start_rename(app)
 
     def _shortcut_launch(self) -> None:
         app = self._current_app()
@@ -1419,6 +1585,12 @@ class App(QMainWindow):
             }
             QLineEdit:focus {
                 border-color: #0969da;
+            }
+            QLineEdit#inlineRenameEditor {
+                border: 1px solid #0969da;
+                border-radius: 2px;
+                padding: 0 4px;
+                min-height: 0;
             }
             QPushButton, QToolButton {
                 background: #ffffff;
@@ -1499,6 +1671,7 @@ class App(QMainWindow):
             QHeaderView::section {
                 background: #f6f8fa;
                 border: none;
+                border-right: 1px solid #e6eaef;
                 border-bottom: 1px solid #d8dee4;
                 padding: 4px 6px;
                 color: #57606a;
@@ -1739,33 +1912,83 @@ class App(QMainWindow):
             return
         self._apply_filter()
 
-    def _rename_app(self, app: AppInfo) -> None:
-        dialog = RenameDialog(app.name, self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
+    def _start_rename(self, app: AppInfo) -> None:
+        """Начать переименование прямо в ячейке «Приложение».
 
-        if dialog.reset_requested:
-            if not self.controller.reset_name(app.id):
-                QMessageBox.warning(
-                    self, "Переименовать", "Не удалось сбросить название."
-                )
-                return
-            self._log(f"Название сброшено: {app.original_name}")
-            self._apply_filter()
-            return
+        Enter или уход из ячейки сохраняют введённое; пустое поле вернёт
+        исходное название. Отдельного окна больше нет.
+        """
 
-        title = dialog.name()
-        if not title:
+        if self.controller.busy or app.id in self.model.busy_ids:
             return
-        if not self.controller.rename_app(app.id, title):
-            QMessageBox.warning(
-                self, "Переименовать", "Не удалось сохранить название."
-            )
+        row = next(
+            (
+                number
+                for number, item in enumerate(self.model.apps)
+                if item.id == app.id
+            ),
+            None,
+        )
+        if row is None:
             return
-        self._log(f"Переименовано: {app.original_name} → {title}")
-        self._apply_filter()
+        index = self.model.index(row, COLUMN_NAME)
+        self.table.setCurrentIndex(index)
+        self.table.scrollTo(index)
+        self.table.edit(index)
+
+    def _on_rename_finished(
+        self, _app_id: str, old_name: str, new_name: str, reset: bool
+    ) -> None:
+        if reset:
+            self._log(f"Название сброшено: {new_name}")
+        else:
+            self._log(f"Переименовано: {old_name} → {new_name}")
 
     # ------------------------------------------------- быстрые действия
+
+    def _row_menu(self, app: AppInfo) -> QMenu:
+        """Меню ПКМ: те же действия, что и в колонке «Действия»."""
+
+        menu = QMenu(self.table)
+        for action in app_row_actions(
+            app, app.id in self.model.running_ids
+        ):
+            if action.destructive and menu.actions():
+                menu.addSeparator()
+            color = action.color or (
+                ICON_DANGER if action.destructive else ICON_TEXT
+            )
+            entry = menu.addAction(
+                icons.icon(action.icon, color), action.tooltip
+            )
+            entry.setData(action.key)
+            entry.setEnabled(action.enabled)
+
+            def trigger(
+                _checked: bool = False,
+                key: str = action.key,
+                app_id: str = app.id,
+            ) -> None:
+                self._on_row_action(key, app_id)
+
+            entry.triggered.connect(trigger)
+        return menu
+
+    def _on_row_menu(self, app_id: str, global_pos: QPoint) -> None:
+        app = next(
+            (item for item in self.model.apps if item.id == app_id), None
+        )
+        if (
+            app is None
+            or self.controller.busy
+            or app.id in self.model.busy_ids
+        ):
+            return
+        menu = self._row_menu(app)
+        try:
+            menu.exec(global_pos)
+        finally:
+            menu.deleteLater()
 
     def _on_row_action(self, action: str, app_id: str) -> None:
         app = next(
@@ -1792,7 +2015,7 @@ class App(QMainWindow):
         elif action == "close":
             self._close_app(app)
         elif action == "rename":
-            self._rename_app(app)
+            self._start_rename(app)
         elif action == "remove":
             self._remove_app(app)
         elif action == "open_location":
@@ -2041,9 +2264,14 @@ class App(QMainWindow):
             COLUMN_CHECK,
             not bool(settings.get("show_checkboxes", True)),
         )
-        # Без «Пути» единственный заголовок «Приложение» не нужен: строка
-        # заголовков скрывается целиком, остаётся только список.
-        self.table.horizontalHeader().setVisible(show_path)
+        # Действия можно держать в колонке или вызывать только по ПКМ.
+        self.table.setColumnHidden(
+            COLUMN_ACTIONS,
+            bool(settings.get("actions_in_context_menu", False)),
+        )
+        # Заголовки названы и видны всегда: по ним же двойной щелчок
+        # подгоняет ширину колонки под содержимое.
+        self.table.horizontalHeader().setVisible(True)
 
     # ------------------------------------------------------------- оформление
 

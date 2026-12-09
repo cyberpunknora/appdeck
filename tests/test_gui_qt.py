@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QHeaderView,
     QLineEdit,
     QMessageBox,
+    QStyleOptionViewItem,
 )
 
 from app_control import (  # noqa: E402
@@ -44,6 +45,7 @@ from gui_qt import (  # noqa: E402
     COLUMN_NAME,
     COLUMN_PATH,
     COLUMN_STATUS,
+    GRID_LINE,
     HEADERS,
     RUNNING_ROLE,
     SELECTED_ROLE,
@@ -53,7 +55,6 @@ from gui_qt import (  # noqa: E402
     App,
     AppTableModel,
     AppTableView,
-    RenameDialog,
     RunningAppsDialog,
     SettingsDialog,
     action_icon_color,
@@ -198,6 +199,9 @@ class FakeController:
             "show_log": ui.get("show_log", True),
             "show_path": ui.get("show_path", False),
             "show_checkboxes": ui.get("show_checkboxes", True),
+            "actions_in_context_menu": ui.get(
+                "actions_in_context_menu", False
+            ),
             "column_widths": {
                 "check": widths.get("check", 44),
                 "status": widths.get("status", 148),
@@ -208,7 +212,12 @@ class FakeController:
         }
 
     def set_ui_setting(self, key: str, value: Any) -> bool:
-        if key in ("show_log", "show_path", "show_checkboxes"):
+        if key in (
+            "show_log",
+            "show_path",
+            "show_checkboxes",
+            "actions_in_context_menu",
+        ):
             if not isinstance(value, bool):
                 return False
         elif key == "column_widths":
@@ -465,12 +474,46 @@ class GuiQtTest(unittest.TestCase):
             app_status_text(APPS[0], False), "—"
         )
 
-    def test_table_has_no_custom_context_menu(self) -> None:
+    def test_table_uses_custom_context_menu(self) -> None:
         self.assertEqual(
             self.window.table.contextMenuPolicy(),
-            Qt.ContextMenuPolicy.DefaultContextMenu,
+            Qt.ContextMenuPolicy.CustomContextMenu,
         )
-        self.assertFalse(hasattr(self.window, "_context_menu"))
+
+    def test_right_click_emits_row_menu_request(self) -> None:
+        self.window._apply_filter()
+        self.window.show()
+        self.application.processEvents()
+        captured: list[tuple[str, QPoint]] = []
+        self.window.table.row_menu_requested.disconnect(
+            self.window._on_row_menu
+        )
+        self.window.table.row_menu_requested.connect(
+            lambda app_id, position: captured.append((app_id, position))
+        )
+
+        index = self.window.model.index(0, COLUMN_NAME)
+        point = self.window.table.visualRect(index).center()
+        self.window.table._on_context_menu(point)
+
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][0], "one")
+        self.assertIsInstance(captured[0][1], QPoint)
+
+    def test_busy_row_does_not_open_context_menu(self) -> None:
+        self.window._apply_filter()
+        self.window.model.set_app_busy("one", True)
+        captured: list[str] = []
+        self.window.table.row_menu_requested.connect(
+            lambda app_id, _position: captured.append(app_id)
+        )
+
+        index = self.window.model.index(0, COLUMN_NAME)
+        self.window.table._on_context_menu(
+            self.window.table.visualRect(index).center()
+        )
+
+        self.assertEqual(captured, [])
 
     def test_row_actions_change_statuses(self) -> None:
         self.window._apply_filter()
@@ -529,55 +572,94 @@ class GuiQtTest(unittest.TestCase):
         self.assertIn("locked", actions)
         self.assertTrue(actions["locked"].enabled)
 
-    def test_rename_goes_through_controller(self) -> None:
-        def accept(dialog: RenameDialog) -> int:
-            dialog.name_edit.setText("Новое имя")
-            return QDialog.DialogCode.Accepted
+    def _start_inline_rename(self) -> QLineEdit:
+        self.window._apply_filter()
+        self.window.show()
+        self.application.processEvents()
+        self.window._start_rename(APPS[0])
+        self.application.processEvents()
+        editor = self.window.table.viewport().findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        assert editor is not None
+        return editor
 
-        with patch.object(RenameDialog, "exec", accept):
-            self.window._rename_app(APPS[0])
+    def test_inline_rename_saves_on_enter(self) -> None:
+        editor = self._start_inline_rename()
+        self.assertTrue(editor.isVisible())
 
+        editor.setText("Новое имя")
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        self.application.processEvents()
+
+        self.assertEqual(self.controller.renames, [("one", "Новое имя")])
         self.assertEqual(
-            self.controller.renames, [("one", "Новое имя")]
+            self.window.model.data(
+                self.window.model.index(0, COLUMN_NAME)
+            ),
+            "Новое имя",
         )
 
-    def test_rename_cancel_does_nothing(self) -> None:
-        with patch.object(
-            RenameDialog, "exec", return_value=QDialog.DialogCode.Rejected
-        ):
-            self.window._rename_app(APPS[0])
+    def test_inline_rename_saves_on_focus_lost(self) -> None:
+        editor = self._start_inline_rename()
+        editor.setText("Другое имя")
+
+        self.window.search_edit.setFocus()
+        self.application.processEvents()
+
+        self.assertEqual(self.controller.renames, [("one", "Другое имя")])
+
+    def test_inline_rename_escape_keeps_name(self) -> None:
+        editor = self._start_inline_rename()
+        editor.setText("Не сохранять")
+
+        QTest.keyClick(editor, Qt.Key.Key_Escape)
+        self.application.processEvents()
 
         self.assertEqual(self.controller.renames, [])
 
-    def test_empty_rename_saves_as_reset(self) -> None:
-        def clear_and_save(dialog: RenameDialog) -> int:
-            dialog.name_edit.clear()
-            dialog._save()
-            return QDialog.DialogCode.Accepted
+    def test_empty_inline_rename_resets_custom_name(self) -> None:
+        app = AppInfo(
+            id="custom",
+            name="Своё имя",
+            target=EXISTING_TARGET,
+            custom_name="Своё имя",
+            original_name="Исходное",
+        )
+        self.controller = FakeController([app])
+        self.window.close()
+        self.window.deleteLater()
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window._apply_filter()
+        self.window.show()
+        self.application.processEvents()
 
-        with patch.object(RenameDialog, "exec", clear_and_save):
-            self.window._rename_app(APPS[0])
+        self.window._start_rename(app)
+        self.application.processEvents()
+        editor = self.window.table.viewport().findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        assert editor is not None
+        editor.clear()
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        self.application.processEvents()
 
         self.assertEqual(self.controller.renames, [])
-        self.assertEqual(self.controller.reset_names, ["one"])
-
-    def test_rename_dialog_has_save_and_reset_only(self) -> None:
-        dialog = RenameDialog("Имя", self.window)
-        self.addCleanup(dialog.deleteLater)
-
-        self.assertEqual(dialog.save_button.text(), "Сохранить")
-        self.assertEqual(dialog.reset_button.text(), "Сбросить")
-        self.assertFalse(
-            any(
-                button.text() == "Закрыть"
-                for button in dialog.findChildren(type(dialog.save_button))
-            )
+        self.assertEqual(self.controller.reset_names, ["custom"])
+        self.assertEqual(
+            self.window.model.data(
+                self.window.model.index(0, COLUMN_NAME)
+            ),
+            "Исходное",
         )
 
-        dialog._reset()
+    def test_empty_inline_rename_without_custom_name_is_noop(self) -> None:
+        editor = self._start_inline_rename()
+        editor.clear()
 
-        self.assertTrue(dialog.reset_requested)
-        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        self.application.processEvents()
+
+        self.assertEqual(self.controller.renames, [])
+        self.assertEqual(self.controller.reset_names, [])
 
     def test_busy_disables_checkboxes(self) -> None:
         model: AppTableModel = self.window.model
@@ -856,29 +938,45 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual(saved["name"], 444)
         self.assertEqual(saved["path"], 350)
 
-    def test_icon_columns_have_no_headers(self) -> None:
+    def test_all_columns_have_headers(self) -> None:
         model = self.window.model
 
-        self.assertEqual(model.headerData(COLUMN_CHECK, Qt.Orientation.Horizontal), "")
-        self.assertEqual(model.headerData(COLUMN_STATUS, Qt.Orientation.Horizontal), "")
-        self.assertEqual(model.headerData(COLUMN_ACTIONS, Qt.Orientation.Horizontal), "")
-        self.assertEqual(
-            model.headerData(COLUMN_NAME, Qt.Orientation.Horizontal),
-            "Приложение",
-        )
-        self.assertEqual(
-            model.headerData(COLUMN_PATH, Qt.Orientation.Horizontal), "Путь"
-        )
+        expected = {
+            COLUMN_CHECK: "Выбор",
+            COLUMN_STATUS: "Статусы",
+            COLUMN_ACTIONS: "Действия",
+            COLUMN_NAME: "Приложение",
+            COLUMN_PATH: "Путь",
+        }
+        for column, title in expected.items():
+            with self.subTest(column=column):
+                self.assertEqual(
+                    model.headerData(column, Qt.Orientation.Horizontal),
+                    title,
+                )
 
-    def test_header_row_is_hidden_without_path(self) -> None:
+    def test_header_row_is_always_visible(self) -> None:
         header = self.window.table.horizontalHeader()
-        self.assertTrue(header.isHidden())
 
+        self.assertFalse(header.isHidden())
         self.window._on_setting_changed("show_path", True)
         self.assertFalse(header.isHidden())
-
         self.window._on_setting_changed("show_path", False)
-        self.assertTrue(header.isHidden())
+        self.assertFalse(header.isHidden())
+
+    def test_context_actions_setting_hides_actions_column(self) -> None:
+        self.assertFalse(self.window.table.isColumnHidden(COLUMN_ACTIONS))
+
+        self.window._on_setting_changed("actions_in_context_menu", True)
+
+        self.assertTrue(self.window.table.isColumnHidden(COLUMN_ACTIONS))
+        self.assertTrue(
+            self.controller.ui_settings()["actions_in_context_menu"]
+        )
+
+        self.window._on_setting_changed("actions_in_context_menu", False)
+
+        self.assertFalse(self.window.table.isColumnHidden(COLUMN_ACTIONS))
 
     def test_path_column_has_full_target_and_fixed_tooltip(self) -> None:
         model = self.window.model
@@ -930,6 +1028,33 @@ class GuiQtTest(unittest.TestCase):
 
         self.assertEqual(emitted, [("show_path", False)])
 
+    def test_settings_dialog_emits_context_actions_toggle(self) -> None:
+        dialog = SettingsDialog({"actions_in_context_menu": True}, self.window)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertTrue(dialog.context_actions_checkbox.isChecked())
+
+        emitted: list[tuple[str, bool]] = []
+        dialog.setting_changed.connect(
+            lambda key, value: emitted.append((key, value))
+        )
+        dialog.context_actions_checkbox.setChecked(False)
+
+        self.assertEqual(emitted, [("actions_in_context_menu", False)])
+
+    def test_row_menu_matches_actions_column(self) -> None:
+        self.window._apply_filter()
+        menu = self.window._row_menu(APPS[0])
+        self.addCleanup(menu.deleteLater)
+
+        keys = [
+            action.data()
+            for action in menu.actions()
+            if not action.isSeparator()
+        ]
+        self.assertEqual(
+            keys, [item.key for item in app_row_actions(APPS[0], False)]
+        )
 
 
 class RowActionsTest(unittest.TestCase):
@@ -1015,6 +1140,23 @@ class RowActionsTest(unittest.TestCase):
         self.assertNotIn("favorite", keys)
         self.assertNotIn("run_as_admin", keys)
         self.assertIn("hidden", keys)
+
+    def test_custom_name_moves_pencil_to_statuses(self) -> None:
+        app = AppInfo(
+            id="renamed",
+            name="Своё имя",
+            target=EXISTING_TARGET,
+            custom_name="Своё имя",
+            original_name="Исходное",
+        )
+
+        statuses = app_status_actions(app, False)
+        actions = [item.key for item in app_row_actions(app, False)]
+
+        self.assertEqual(statuses[-1].key, "rename")
+        self.assertEqual(statuses[-1].icon, "pencil")
+        self.assertIsNotNone(statuses[-1].color)
+        self.assertNotIn("rename", actions)
 
     def test_launch_and_close_are_mutually_exclusive(self) -> None:
         stopped = [item.key for item in app_row_actions(APPS[0], False)]
@@ -1449,28 +1591,36 @@ class RowActionInteractionTest(unittest.TestCase):
 
         self.assertEqual(self.controller.removed, [])
 
-    def test_f2_shortcut_starts_rename(self) -> None:
+    def test_f2_shortcut_starts_inline_rename(self) -> None:
         self.window.table.setCurrentIndex(self._index(COLUMN_STATUS))
         self.window.table.setFocus()
 
-        def accept(dialog: RenameDialog) -> int:
-            dialog.name_edit.setText("Новое имя")
-            return QDialog.DialogCode.Accepted
+        QTest.keyClick(self.window.table, Qt.Key.Key_F2)
+        self.application.processEvents()
 
-        with patch.object(RenameDialog, "exec", accept):
-            QTest.keyClick(self.window.table, Qt.Key.Key_F2)
-            self.application.processEvents()
+        editor = self.window.table.viewport().findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        assert editor is not None
+        self.assertTrue(editor.isVisible())
+
+        editor.setText("Новое имя")
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        self.application.processEvents()
 
         self.assertEqual(self.controller.renames, [("one", "Новое имя")])
 
-    def test_escape_from_rename_keeps_name(self) -> None:
+    def test_escape_from_inline_rename_keeps_name(self) -> None:
         self.window.table.setCurrentIndex(self._index(COLUMN_STATUS))
+        self.window.table.setFocus()
 
-        with patch.object(
-            RenameDialog, "exec", return_value=QDialog.DialogCode.Rejected
-        ):
-            QTest.keyClick(self.window.table, Qt.Key.Key_F2)
-            self.application.processEvents()
+        QTest.keyClick(self.window.table, Qt.Key.Key_F2)
+        self.application.processEvents()
+        editor = self.window.table.viewport().findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        assert editor is not None
+        editor.setText("Не сохранять")
+        QTest.keyClick(editor, Qt.Key.Key_Escape)
+        self.application.processEvents()
 
         self.assertEqual(self.controller.renames, [])
 
@@ -1663,6 +1813,165 @@ class RowActionInteractionTest(unittest.TestCase):
         rects = self.window.table.app_delegate.action_rects(index)
         cell = self.window.table.visualRect(index)
         self.assertLessEqual(rects[-1][1].right(), cell.right())
+
+    def test_pencil_click_opens_inline_editor(self) -> None:
+        self._click("rename")
+
+        editor = self.window.table.viewport().findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        assert editor is not None
+        self.assertTrue(editor.isVisible())
+
+        editor.setText("Из ячейки")
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        self.application.processEvents()
+
+        self.assertEqual(
+            self.controller.renames, [("one", "Из ячейки")]
+        )
+
+    def test_active_pencil_reopens_editor_and_resets_when_empty(self) -> None:
+        app = AppInfo(
+            id="custom",
+            name="Своё",
+            target=EXISTING_TARGET,
+            custom_name="Своё",
+            original_name="Исходное",
+        )
+        self._open([app])
+
+        self._click("rename")
+
+        editor = self.window.table.viewport().findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        assert editor is not None
+        self.assertTrue(editor.isVisible())
+        self.assertEqual(self.controller.renames, [])
+        self.assertEqual(self.controller.reset_names, [])
+
+        editor.clear()
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        self.application.processEvents()
+
+        self.assertEqual(self.controller.reset_names, ["custom"])
+        delegate = self.window.table.app_delegate
+        status_keys = [
+            action.key
+            for action, _rect in delegate.action_rects(
+                self._index(COLUMN_STATUS)
+            )
+        ]
+        action_keys = [
+            action.key
+            for action, _rect in delegate.action_rects(
+                self._index(COLUMN_ACTIONS)
+            )
+        ]
+        self.assertNotIn("rename", status_keys)
+        self.assertIn("rename", action_keys)
+
+    def test_size_hint_matches_icon_rows(self) -> None:
+        option = QStyleOptionViewItem()
+        delegate = self.window.table.app_delegate
+        model = self.window.model
+        actions = app_row_actions(APPS[0], False)
+
+        hint = delegate.sizeHint(option, model.index(0, COLUMN_ACTIONS))
+
+        self.assertEqual(hint.width(), icon_column_width(len(actions)))
+        self.assertGreaterEqual(
+            delegate.sizeHint(option, model.index(0, COLUMN_CHECK)).width(),
+            44,
+        )
+
+    def test_double_click_header_fits_icon_columns(self) -> None:
+        app = AppInfo(
+            id="active",
+            name="Active",
+            target=EXISTING_TARGET,
+            favorite=True,
+            locked=True,
+            run_as_admin=True,
+        )
+        self._open([app])
+        table = self.window.table
+        header = table.horizontalHeader()
+        for column in (COLUMN_STATUS, COLUMN_ACTIONS):
+            table.setColumnWidth(column, 50)
+
+        for column in (COLUMN_STATUS, COLUMN_ACTIONS):
+            x = (
+                header.sectionViewportPosition(column)
+                + header.sectionSize(column)
+                - 1
+            )
+            QTest.mouseDClick(
+                header.viewport(),
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                QPoint(x, header.height() // 2),
+            )
+            self.application.processEvents()
+
+        expected = {
+            COLUMN_STATUS: len(app_status_actions(app, False)),
+            COLUMN_ACTIONS: len(app_row_actions(app, False)),
+        }
+        for column, count in expected.items():
+            self.assertGreaterEqual(
+                table.columnWidth(column),
+                icon_column_width(count),
+                column,
+            )
+
+    def test_columns_have_faint_separators(self) -> None:
+        self.window.table.app_delegate.set_hover(-1, None)
+        self.application.processEvents()
+
+        image = self.window.table.viewport().grab().toImage()
+        cell = self.window.table.visualRect(self._index(COLUMN_STATUS))
+        color = image.pixelColor(cell.right(), cell.center().y())
+
+        self.assertEqual(color.name(), GRID_LINE)
+
+    def test_last_visible_column_has_no_body_separator(self) -> None:
+        self.window.table.app_delegate.set_hover(-1, None)
+        self.application.processEvents()
+
+        for column in (COLUMN_NAME, COLUMN_PATH):
+            if column == COLUMN_PATH:
+                self.window._on_setting_changed("show_path", True)
+                self.application.processEvents()
+            with self.subTest(column=column):
+                image = self.window.table.viewport().grab().toImage()
+                cell = self.window.table.visualRect(self._index(column))
+                color = image.pixelColor(
+                    cell.right(), cell.center().y()
+                )
+                self.assertNotEqual(color.name(), GRID_LINE)
+
+    def test_checkbox_is_centered_in_cell(self) -> None:
+        self.window.table.app_delegate.set_hover(-1, None)
+        self.application.processEvents()
+
+        cell = self.window.table.visualRect(self._index(COLUMN_CHECK))
+        image = self.window.table.viewport().grab().toImage()
+        background = {"#ffffff", "#f4f7f9", GRID_LINE}
+        xs: list[int] = []
+        ys: list[int] = []
+        for y in range(cell.top(), cell.bottom() + 1):
+            for x in range(cell.left(), cell.right() + 1):
+                if image.pixelColor(x, y).name() not in background:
+                    xs.append(x)
+                    ys.append(y)
+
+        self.assertTrue(xs)
+        self.assertLessEqual(
+            abs((min(xs) + max(xs)) / 2 - cell.center().x()), 1.5
+        )
+        self.assertLessEqual(
+            abs((min(ys) + max(ys)) / 2 - cell.center().y()), 1.5
+        )
 
     def _selected_rows(self) -> set[int]:
         model = self.window.model
