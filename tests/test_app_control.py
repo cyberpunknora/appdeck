@@ -12,6 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app_control import (
     ALREADY_RUNNING,
+    PLAN_CLOSE,
+    PLAN_LAUNCH,
+    PLAN_RUNNING,
     AppInfo,
     CloseOutcome,
     ProcessSnapshot,
@@ -33,6 +36,8 @@ from app_control import (
     list_window_applications,
     plan_actions,
     plan_close_actions,
+    plan_rows,
+    plan_stop_rows,
     running_process_snapshot,
     same_app_family,
     same_installation,
@@ -119,7 +124,7 @@ class ProcessControlTest(unittest.TestCase):
             outcome.errors, ["Заблокированный: приложение защищено от закрытия"]
         )
 
-    def test_locked_app_is_protected_in_plan(self) -> None:
+    def test_locked_app_is_left_alone_by_start(self) -> None:
         locked = make_app(
             "Tool",
             r"C:\Tools\tool.exe",
@@ -132,7 +137,7 @@ class ProcessControlTest(unittest.TestCase):
         )
 
         self.assertEqual(to_close, [])
-        self.assertEqual([app.id for app in protected], [locked.id])
+        self.assertEqual(protected, [])
 
     def test_protected_process_is_never_running(self) -> None:
         explorer = make_app(
@@ -142,14 +147,14 @@ class ProcessControlTest(unittest.TestCase):
         )
         self.assertFalse(is_running(explorer, {"explorer.exe"}))
 
-    def test_dry_run_closes_unselected_running_app(self) -> None:
+    def test_dry_run_leaves_unselected_running_app(self) -> None:
         result = apply_actions(
             selected_ids=[],
             apps=[NOTEPAD, CALC],
             dry_run=True,
             running={"notepad.exe"},
         )
-        self.assertEqual(result.planned_close, ["Блокнот"])
+        self.assertEqual(result.planned_close, [])
         self.assertEqual(result.planned_launch, [])
         self.assertEqual(result.closed, [])
         self.assertTrue(result.dry_run)
@@ -161,7 +166,7 @@ class ProcessControlTest(unittest.TestCase):
             dry_run=True,
             running={"notepad.exe"},
         )
-        self.assertEqual(result.planned_close, ["Блокнот"])
+        self.assertEqual(result.planned_close, [])
         self.assertEqual(result.planned_launch, ["Калькулятор"])
 
     def test_selected_running_app_is_skipped(self) -> None:
@@ -195,15 +200,15 @@ class ProcessControlTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("защищённый", error)
 
-    def test_running_protected_app_is_not_closed(self) -> None:
+    def test_running_protected_app_is_not_touched(self) -> None:
         result = apply_actions(
             selected_ids=[],
             apps=[NOTEPAD, OPENCODE],
             dry_run=True,
             running={"notepad.exe", "opencode.exe"},
         )
-        self.assertEqual(result.planned_close, ["Блокнот"])
-        self.assertEqual(result.protected_skipped, ["OpenCode"])
+        self.assertEqual(result.planned_close, [])
+        self.assertEqual(result.protected_skipped, [])
 
     def test_protected_app_chosen_to_launch_is_not_closed(self) -> None:
         result = apply_actions(
@@ -229,7 +234,7 @@ class ProcessControlTest(unittest.TestCase):
             running={"windowsterminal.exe"},
         )
         self.assertEqual(result.planned_close, [])
-        self.assertEqual(result.protected_skipped, ["Terminal"])
+        self.assertEqual(result.protected_skipped, [])
 
     def test_selected_running_terminal_is_not_relaunched(self) -> None:
         terminal = make_app(
@@ -316,13 +321,13 @@ class UniversalMatchingTest(unittest.TestCase):
         )
         self.assertFalse(ProcessSnapshot(names={"explorer.exe"}).matches(explorer))
 
-    def test_plan_closes_app_when_only_helper_is_running(self) -> None:
+    def test_plan_does_not_close_unselected_running_app(self) -> None:
         snapshot = ProcessSnapshot(
             names={"riotclientcrashhandler.exe"},
             by_dir={_norm_dir(RIOT_DIR): ("riotclientcrashhandler.exe",)},
         )
         result = apply_actions([], [RIOT], dry_run=True, running=snapshot)
-        self.assertEqual(result.planned_close, ["Riot Client"])
+        self.assertEqual(result.planned_close, [])
 
     def test_plan_keeps_selected_app_when_only_helper_is_running(self) -> None:
         snapshot = ProcessSnapshot(
@@ -332,6 +337,131 @@ class UniversalMatchingTest(unittest.TestCase):
         result = apply_actions([RIOT.id], [RIOT], dry_run=True, running=snapshot)
         self.assertEqual(result.skipped, ["Riot Client"])
         self.assertEqual(result.planned_launch, [])
+
+
+class LivePlanTest(unittest.TestCase):
+    """Живой план ПУСКА: секции и фильтр защищённых."""
+
+    @staticmethod
+    def sections(overview) -> dict[str, list[str]]:
+        result = {PLAN_RUNNING: [], PLAN_LAUNCH: [], PLAN_CLOSE: []}
+        for row in overview.rows:
+            result[row.section].append(row.name)
+        return result
+
+    def test_plan_launches_only_selected(self) -> None:
+        overview = plan_rows(
+            [CALC.id], [NOTEPAD, CALC], running={"notepad.exe"}
+        )
+
+        self.assertEqual(
+            self.sections(overview),
+            {
+                PLAN_RUNNING: [],
+                PLAN_LAUNCH: ["Калькулятор"],
+                PLAN_CLOSE: [],
+            },
+        )
+        self.assertFalse(overview.empty_selection)
+
+    def test_selected_running_app_is_in_running_section(self) -> None:
+        overview = plan_rows(
+            [NOTEPAD.id], [NOTEPAD, CALC], running={"notepad.exe"}
+        )
+
+        self.assertEqual(self.sections(overview)[PLAN_RUNNING], ["Блокнот"])
+        self.assertEqual(self.sections(overview)[PLAN_LAUNCH], [])
+        self.assertEqual(self.sections(overview)[PLAN_CLOSE], [])
+
+    def test_unselected_protected_app_is_not_in_plan(self) -> None:
+        overview = plan_rows(
+            [],
+            [NOTEPAD, OPENCODE],
+            running={"notepad.exe", "opencode.exe"},
+        )
+
+        self.assertEqual(self.sections(overview)[PLAN_CLOSE], [])
+        self.assertEqual(overview.rows, [])
+        self.assertEqual(overview.protected_skipped, [])
+
+    def test_empty_selection_is_reported(self) -> None:
+        overview = plan_rows([], [NOTEPAD], running={"notepad.exe"})
+
+        self.assertTrue(overview.empty_selection)
+        self.assertEqual(self.sections(overview)[PLAN_CLOSE], [])
+
+    def test_non_empty_selection_has_no_warning(self) -> None:
+        overview = plan_rows([NOTEPAD.id], [NOTEPAD], running=set())
+
+        self.assertFalse(overview.empty_selection)
+
+    def test_empty_list_has_no_warning(self) -> None:
+        overview = plan_rows([], [], running=set())
+
+        self.assertFalse(overview.empty_selection)
+        self.assertEqual(overview.rows, [])
+
+    def test_launcher_preset_is_shown_as_launching(self) -> None:
+        overview = plan_rows([LEAGUE.id], RIOT_GROUP, running=RIOT_RUNNING)
+
+        self.assertEqual(
+            self.sections(overview)[PLAN_LAUNCH], ["League of Legends"]
+        )
+        self.assertEqual(self.sections(overview)[PLAN_CLOSE], [])
+
+    def test_apply_actions_fills_plan_rows(self) -> None:
+        result = apply_actions(
+            [CALC.id], [NOTEPAD, CALC], dry_run=True, running={"notepad.exe"}
+        )
+
+        self.assertEqual(
+            [(row.name, row.section) for row in result.plan_rows],
+            [("Калькулятор", PLAN_LAUNCH)],
+        )
+
+    def test_stop_plan_has_only_selected_running(self) -> None:
+        overview = plan_stop_rows(
+            [NOTEPAD.id], [NOTEPAD, CALC], running={"notepad.exe"}
+        )
+        self.assertEqual(
+            [app.name for app in overview.to_close], ["Блокнот"]
+        )
+        self.assertEqual(overview.not_running, [])
+
+    def test_stop_plan_reports_selected_stopped_app(self) -> None:
+        overview = plan_stop_rows(
+            [CALC.id], [NOTEPAD, CALC], running={"notepad.exe"}
+        )
+        self.assertEqual(overview.to_close, [])
+        self.assertEqual(
+            [app.name for app in overview.not_running], ["Калькулятор"]
+        )
+
+    def test_stop_plan_skips_protected(self) -> None:
+        overview = plan_stop_rows(
+            [OPENCODE.id],
+            [OPENCODE],
+            running={"opencode.exe"},
+        )
+        self.assertEqual(overview.to_close, [])
+        self.assertEqual(
+            [app.name for app in overview.protected_skipped], ["OpenCode"]
+        )
+
+    def test_stop_plan_keeps_launcher_with_dependent_app(self) -> None:
+        with mock.patch(
+            "app_control._running_dependent", return_value=NOTEPAD
+        ):
+            overview = plan_stop_rows(
+                [RIOT.id],
+                [NOTEPAD, RIOT],
+                running={"notepad.exe", "riotclientservices.exe"},
+            )
+
+        self.assertEqual(overview.to_close, [])
+        self.assertTrue(
+            any("зависит Блокнот" in note for note in overview.notes)
+        )
 
 
 class RunningApplicationsTest(unittest.TestCase):
@@ -832,10 +962,11 @@ class LauncherGroupTest(unittest.TestCase):
         self.assertEqual(result.planned_close, [])
         self.assertEqual(result.skipped, [])
 
-    def test_running_group_is_closed_once_when_nothing_selected(self) -> None:
+    def test_running_group_is_left_alone_when_nothing_selected(self) -> None:
         result = apply_actions([], RIOT_GROUP, dry_run=True, running=RIOT_RUNNING)
-        self.assertEqual(result.planned_close, ["Riot Client"])
+        self.assertEqual(result.planned_close, [])
         self.assertEqual(result.planned_launch, [])
+        self.assertEqual(result.skipped, [])
 
     def test_selected_launcher_is_not_closed_while_running(self) -> None:
         result = apply_actions(
@@ -966,7 +1097,9 @@ class LauncherDependencyTest(unittest.TestCase):
         with mock.patch(
             "app_control._running_dependent", return_value=game
         ), mock.patch("app_control.close_app") as close:
-            result = apply_actions([game.id], [steam, game], running=snapshot)
+            result = apply_close_actions(
+                [steam.id], [steam, game], running=snapshot
+            )
 
         close.assert_not_called()
         self.assertEqual(result.planned_close, [])
@@ -1223,7 +1356,9 @@ class ErrorIsolationTest(unittest.TestCase):
         snapshot = ProcessSnapshot(names={"a.exe", "b.exe"})
 
         with mock.patch("app_control.close_app", side_effect=RuntimeError("boom")):
-            result = apply_actions([], [first, second], running=snapshot)
+            result = apply_close_actions(
+                [first.id, second.id], [first, second], running=snapshot
+            )
 
         self.assertEqual(result.errors, ["Первый: boom", "Второй: boom"])
 
@@ -1297,7 +1432,7 @@ class EscalationTest(unittest.TestCase):
         with mock.patch("app_control.close_app", side_effect=fake_close), mock.patch(
             "app_control.close_elevated", side_effect=fake_elevated
         ):
-            result = apply_actions([], [REVO, CALC], running=ProcessSnapshot(names={"revounin.exe", "calculatorapp.exe"}))
+            result = apply_close_actions([REVO.id, CALC.id], [REVO, CALC], running=ProcessSnapshot(names={"revounin.exe", "calculatorapp.exe"}))
 
         self.assertEqual(len(calls), 1)
         self.assertEqual(len(calls[0]), 2)
@@ -1317,7 +1452,7 @@ class EscalationTest(unittest.TestCase):
         with mock.patch("app_control.close_app", side_effect=fake_close), mock.patch(
             "app_control.close_elevated", side_effect=fake_elevated
         ):
-            result = apply_actions([], [REVO], running=REVO_RUNNING)
+            result = apply_close_actions([REVO.id], [REVO], running=REVO_RUNNING)
 
         self.assertTrue(result.elevated)
         self.assertEqual(result.errors, ["запуск отменён в окне UAC"])
@@ -1335,7 +1470,7 @@ class EscalationTest(unittest.TestCase):
         with mock.patch("app_control.close_app", side_effect=fake_close), mock.patch(
             "app_control.close_elevated", side_effect=fake_elevated
         ):
-            result = apply_actions([], [REVO], running=REVO_RUNNING)
+            result = apply_close_actions([REVO.id], [REVO], running=REVO_RUNNING)
 
         self.assertEqual(
             result.errors,
@@ -1350,7 +1485,7 @@ class EscalationTest(unittest.TestCase):
         with mock.patch("app_control.close_app", side_effect=fake_close), mock.patch(
             "app_control.close_elevated", side_effect=RuntimeError("boom")
         ):
-            result = apply_actions([], [REVO], running=REVO_RUNNING)
+            result = apply_close_actions([REVO.id], [REVO], running=REVO_RUNNING)
 
         self.assertEqual(len(result.errors), 1)
         self.assertIn("boom", result.errors[0])
@@ -1360,7 +1495,7 @@ class EscalationTest(unittest.TestCase):
             "app_control.close_app",
             return_value=CloseOutcome(matched=1, graceful_closed=True),
         ), mock.patch("app_control.close_elevated") as elevation:
-            result = apply_actions([], [REVO], running=REVO_RUNNING)
+            result = apply_close_actions([REVO.id], [REVO], running=REVO_RUNNING)
 
         elevation.assert_not_called()
         self.assertFalse(result.elevated)
@@ -1369,7 +1504,9 @@ class EscalationTest(unittest.TestCase):
         with mock.patch("app_control.close_app") as close, mock.patch(
             "app_control.close_elevated"
         ) as elevation:
-            result = apply_actions([], [REVO], dry_run=True, running=REVO_RUNNING)
+            result = apply_close_actions(
+                [REVO.id], [REVO], dry_run=True, running=REVO_RUNNING
+            )
 
         close.assert_not_called()
         elevation.assert_not_called()
@@ -1468,13 +1605,13 @@ class GracefulCloseTest(unittest.TestCase):
         self.assertFalse(outcome.forced_closed)
         process.terminate.assert_not_called()
 
-    def test_apply_actions_passes_close_tray_option(self) -> None:
+    def test_close_actions_pass_close_tray_option(self) -> None:
         with mock.patch(
             "app_control.close_app",
             return_value=CloseOutcome(matched=1, forced_closed=True),
         ) as close:
-            apply_actions(
-                [],
+            apply_close_actions(
+                [self.app.id],
                 [self.app],
                 running=self.snapshot,
                 close_tray_apps=False,
@@ -1539,35 +1676,41 @@ class GracefulCloseTest(unittest.TestCase):
         self.assertTrue(outcome.forced_closed)
         self.assertFalse(outcome.awaiting_user)
 
-    def test_apply_actions_reports_awaiting_user(self) -> None:
+    def test_close_actions_report_awaiting_user(self) -> None:
         with mock.patch(
             "app_control.close_app",
             return_value=CloseOutcome(matched=1, awaiting_user=True),
         ):
-            result = apply_actions([], [self.app], running=self.snapshot)
+            result = apply_close_actions(
+                [self.app.id], [self.app], running=self.snapshot
+            )
 
         self.assertEqual(result.awaiting_user, [self.app.name])
         self.assertEqual(result.closed, [])
         self.assertEqual(result.graceful_closed, [])
         self.assertEqual(result.forced_closed, [])
 
-    def test_apply_actions_reports_forced_close(self) -> None:
+    def test_close_actions_report_forced_close(self) -> None:
         with mock.patch(
             "app_control.close_app",
             return_value=CloseOutcome(matched=1, forced_closed=True),
         ):
-            result = apply_actions([], [self.app], running=self.snapshot)
+            result = apply_close_actions(
+                [self.app.id], [self.app], running=self.snapshot
+            )
 
         self.assertEqual(result.forced_closed, [self.app.name])
         self.assertEqual(result.closed, [self.app.name])
         self.assertEqual(result.graceful_closed, [])
 
-    def test_apply_actions_reports_graceful_close(self) -> None:
+    def test_close_actions_report_graceful_close(self) -> None:
         with mock.patch(
             "app_control.close_app",
             return_value=CloseOutcome(matched=1, graceful_closed=True),
         ):
-            result = apply_actions([], [self.app], running=self.snapshot)
+            result = apply_close_actions(
+                [self.app.id], [self.app], running=self.snapshot
+            )
 
         self.assertEqual(result.graceful_closed, [self.app.name])
         self.assertEqual(result.closed, [self.app.name])
@@ -1577,17 +1720,19 @@ class GracefulCloseTest(unittest.TestCase):
             "app_control.close_app",
             return_value=CloseOutcome(matched=2, graceful_closed=True, forced_closed=True),
         ):
-            result = apply_actions([], [self.app], running=self.snapshot)
+            result = apply_close_actions(
+                [self.app.id], [self.app], running=self.snapshot
+            )
 
         self.assertEqual(result.graceful_closed, [self.app.name])
         self.assertEqual(result.forced_closed, [])
 
-    def test_dry_run_sends_no_wm_close(self) -> None:
+    def test_close_dry_run_sends_no_wm_close(self) -> None:
         with mock.patch("app_control.close_app") as close, mock.patch(
             "app_control._post_wm_close"
         ) as post:
-            result = apply_actions(
-                [], [self.app], dry_run=True, running=self.snapshot
+            result = apply_close_actions(
+                [self.app.id], [self.app], dry_run=True, running=self.snapshot
             )
 
         close.assert_not_called()

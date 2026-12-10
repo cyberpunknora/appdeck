@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import html
 import logging
 import queue
 import sys
@@ -40,6 +41,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QPainter,
     QShortcut,
+    QTextOption,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -66,6 +68,7 @@ from PySide6.QtWidgets import (
     QTableView,
     QTableWidget,
     QTableWidgetItem,
+    QTextBrowser,
     QToolButton,
     QToolTip,
     QVBoxLayout,
@@ -75,6 +78,8 @@ from PySide6.QtWidgets import (
 from app_control import (
     AppInfo,
     OperationResult,
+    PlanPreview,
+    ProcessSnapshot,
     RunningApplication,
     display_name,
 )
@@ -200,6 +205,18 @@ BATCH_STATUS_BUTTONS = (
 # Сколько шагов истории статусов хранится для кнопок «Назад»/«Вперёд».
 HISTORY_LIMIT = 50
 
+# Живой план справа от таблицы. Правая колонка — два равных окна:
+# «Проверка» сверху и «Журнал» снизу. Пересчёт после выбора/статуса —
+# с задержкой, чтобы серия кликов не запускала несколько расчётов;
+# запущенность берётся из общего снимка процессов раз в 3 секунды.
+PLAN_UPDATE_DELAY_MS = 275
+PLAN_PANEL_TITLE = "Проверка"
+PLAN_EMPTY_SELECTION_WARNING = (
+    "Ничего не выбрано: запускать нечего."
+)
+BODY_DEFAULT_SIZES = (600, 260)
+SIDE_DEFAULT_SIZES = (220, 220)
+
 
 def status_aggregate(apps: Iterable[AppInfo], key: str) -> str:
     """Агрегат статуса по выбранным приложениям: all, partial или none.
@@ -227,6 +244,67 @@ def _plural(count: int, one: str, few: str, many: str) -> str:
     if 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14:
         return few
     return many
+
+
+def _plan_names(names: Iterable[str]) -> str:
+    """Список названий для панели проверки; пусто — тихое «ничего»."""
+
+    items = [name for name in names]
+    if not items:
+        return (
+            '<p style="color:#8c959f;font-size:9pt;'
+            'margin:0 0 4px 16px;">ничего</p>'
+        )
+    rows = "".join(
+        f'<li style="margin:1px 0;">{html.escape(name)}</li>'
+        for name in items
+    )
+    return f'<ul style="margin:0 0 4px 0;">{rows}</ul>'
+
+
+def plan_preview_html(preview: PlanPreview) -> str:
+    """HTML панели «Проверка»: сценарии ПУСК и СТОП с названиями."""
+
+    start = preview.start
+    stop = preview.stop
+    warning = (
+        '<p style="color:#9a6700;font-size:9pt;margin:2px 0 6px 0;">'
+        f"{html.escape(PLAN_EMPTY_SELECTION_WARNING)}</p>"
+        if start.empty_selection
+        else ""
+    )
+    section = (
+        '<p style="font-size:9pt;font-weight:600;color:#57606a;'
+        'margin:8px 0 2px 0;">'
+    )
+    action = (
+        '<p style="font-size:10.5pt;font-weight:700;color:#1f2328;'
+        'margin:2px 0 6px 0;">'
+    )
+    count = '<span style="color:#0969da;font-weight:600;">'
+
+    return "".join(
+        (
+            action,
+            "При нажатии на ПУСК</p>",
+            warning,
+            section,
+            "Откроется: ",
+            count,
+            str(len(start.to_launch)),
+            "</span></p>",
+            _plan_names(app.name for app in start.to_launch),
+            '<hr style="color:#e1e4e8;">',
+            action,
+            "При нажатии на СТОП</p>",
+            section,
+            "Закроется: ",
+            count,
+            str(len(stop.to_close)),
+            "</span></p>",
+            _plan_names(app.name for app in stop.to_close),
+        )
+    )
 
 
 def refresh_age_text(
@@ -751,7 +829,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Настройки")
         self.setModal(True)
-        self.resize(480, 280)
+        self.resize(480, 320)
 
         main = QVBoxLayout(self)
         main.setContentsMargins(16, 16, 16, 12)
@@ -760,6 +838,13 @@ class SettingsDialog(QDialog):
         heading = QLabel("Интерфейс")
         heading.setObjectName("settingsHeading")
         main.addWidget(heading)
+
+        self.show_plan_checkbox = QCheckBox("Показывать панель проверки")
+        self.show_plan_checkbox.setChecked(
+            bool(settings.get("show_plan", True))
+        )
+        self.show_plan_checkbox.toggled.connect(self._on_show_plan_toggled)
+        main.addWidget(self.show_plan_checkbox)
 
         self.show_log_checkbox = QCheckBox("Показывать журнал событий")
         self.show_log_checkbox.setChecked(bool(settings.get("show_log", True)))
@@ -786,10 +871,11 @@ class SettingsDialog(QDialog):
 
         hint = QLabel(
             "Журнал остаётся в памяти и не теряется: после включения "
-            "видны события текущего сеанса. Строку можно выбирать нажатием; "
-            "колонка галочек только дублирует выбор. Действия приложения "
-            "открываются кнопкой «⋯» в строке и по правому клику. Ширины "
-            "колонок сохраняются сами."
+            "видны события текущего сеанса. Если одна из правых панелей "
+            "выключена, вторая занимает всю высоту колонки. Строку можно "
+            "выбирать нажатием; колонка галочек только дублирует выбор. "
+            "Действия приложения открываются кнопкой «⋯» в строке и по "
+            "правому клику. Ширины колонок сохраняются сами."
         )
         hint.setObjectName("settingsHint")
         hint.setWordWrap(True)
@@ -803,6 +889,9 @@ class SettingsDialog(QDialog):
         self.close_button.clicked.connect(self.accept)
         footer.addWidget(self.close_button)
         main.addLayout(footer)
+
+    def _on_show_plan_toggled(self, checked: bool) -> None:
+        self.setting_changed.emit("show_plan", checked)
 
     def _on_show_log_toggled(self, checked: bool) -> None:
         self.setting_changed.emit("show_log", checked)
@@ -2029,6 +2118,7 @@ class App(QMainWindow):
         self.collapsed_groups: set[str] = set()
         self._undo_stack: list[StatusSnapshot] = []
         self._redo_stack: list[StatusSnapshot] = []
+        self._last_snapshot: ProcessSnapshot | None = None
 
         self.setWindowTitle("App Opener")
         self.resize(880, 700)
@@ -2044,6 +2134,7 @@ class App(QMainWindow):
         if self.controller.start():
             self.refresh_label.setText("Обновление списка приложений...")
         self._set_busy(self.controller.busy)
+        self._update_plan_panel()
 
         self.event_timer = QTimer(self)
         self.event_timer.setInterval(100)
@@ -2205,8 +2296,8 @@ class App(QMainWindow):
         actions.addStretch(1)
         layout.addLayout(actions)
 
-        self.splitter = QSplitter(Qt.Orientation.Vertical)
-        self.splitter.setChildrenCollapsible(False)
+        self.body_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.body_splitter.setChildrenCollapsible(False)
 
         self.table = AppTableView()
         # Выделение рисует delegate по состоянию контроллера: собственное
@@ -2257,9 +2348,16 @@ class App(QMainWindow):
         self._column_save_timer.timeout.connect(self._save_column_widths)
         header.sectionResized.connect(self._on_section_resized)
         self.apply_saved_column_widths()
-        self.splitter.addWidget(self.table)
+
+        # Правая колонка: сверху «Проверка», снизу «Журнал», равные по
+        # высоте. Обе границы (таблица / колонка и проверка / журнал)
+        # перетаскиваются; соотношения запоминаются в settings.json.
+        self.side_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.side_splitter.setChildrenCollapsible(False)
+        self.side_splitter.addWidget(self._build_plan_panel())
 
         log_box = QGroupBox("Журнал")
+        log_box.setObjectName("logBox")
         log_layout = QVBoxLayout(log_box)
         log_layout.setContentsMargins(8, 8, 8, 8)
         self.log_text = QPlainTextEdit()
@@ -2267,17 +2365,58 @@ class App(QMainWindow):
         self.log_text.setMaximumBlockCount(2000)
         log_layout.addWidget(self.log_text)
         self.log_box = log_box
-        self._log_sizes: list[int] | None = None
-        self.splitter.addWidget(log_box)
+        self._side_sizes: list[int] | None = None
+        self._side_width: int | None = None
+        self.side_splitter.addWidget(log_box)
+        self.side_splitter.setStretchFactor(0, 1)
+        self.side_splitter.setStretchFactor(1, 1)
+        self.side_splitter.setSizes(list(SIDE_DEFAULT_SIZES))
 
-        self.splitter.setStretchFactor(0, 1)
-        self.splitter.setStretchFactor(1, 0)
-        self.splitter.setSizes([420, 160])
-        layout.addWidget(self.splitter, 1)
+        self.body_splitter.addWidget(self.table)
+        self.body_splitter.addWidget(self.side_splitter)
+        self.body_splitter.setStretchFactor(0, 1)
+        self.body_splitter.setStretchFactor(1, 0)
+        self.body_splitter.setSizes(list(BODY_DEFAULT_SIZES))
+        layout.addWidget(self.body_splitter, 1)
 
         self.setCentralWidget(central)
 
         self._install_shortcuts()
+
+        self.plan_timer = QTimer(self)
+        self.plan_timer.setSingleShot(True)
+        self.plan_timer.setInterval(PLAN_UPDATE_DELAY_MS)
+        self.plan_timer.timeout.connect(self._update_plan_panel)
+
+    def _build_plan_panel(self) -> QGroupBox:
+        """Панель «Проверка»: сценарии ПУСК и СТОП одним прокручиваемым текстом."""
+
+        box = QGroupBox(PLAN_PANEL_TITLE)
+        box.setObjectName("planBox")
+        box.setToolTip(
+            "Что произойдёт при ПУСКЕ и СТОПЕ: защищённые приложения "
+            "не закрываются"
+        )
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(8, 6, 8, 8)
+        layout.setSpacing(0)
+
+        self.plan_view = QTextBrowser()
+        self.plan_view.setObjectName("planView")
+        self.plan_view.setFrameShape(QFrame.Shape.NoFrame)
+        self.plan_view.setOpenExternalLinks(False)
+        self.plan_view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.plan_view.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.plan_view.setWordWrapMode(
+            QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere
+        )
+        layout.addWidget(self.plan_view)
+
+        box.setMinimumWidth(180)
+        self.plan_box = box
+        return box
 
     def _install_shortcuts(self) -> None:
         """Клавиатурные дубли быстрых действий для выделенной строки."""
@@ -2499,6 +2638,16 @@ class App(QMainWindow):
                 subcontrol-origin: margin;
                 left: 2px;
                 padding: 0 2px;
+            }
+            QGroupBox#planBox, QGroupBox#logBox {
+                background: #ffffff;
+                border: 1px solid #d8dee4;
+                border-radius: 6px;
+            }
+            QTextBrowser#planView {
+                background: transparent;
+                border: none;
+                selection-background-color: #ddf4ff;
             }
             QPlainTextEdit {
                 background: #ffffff;
@@ -2761,6 +2910,35 @@ class App(QMainWindow):
         )
         self._update_status_panel()
         self._update_stop_button()
+        self._schedule_plan_update()
+
+    # ------------------------------------------------------------ живой план
+
+    def _schedule_plan_update(self) -> None:
+        """Пересчитать план после серии кликов, но не чаще раза в ~275 мс."""
+
+        timer = getattr(self, "plan_timer", None)
+        if timer is None or self.controller.busy:
+            return
+        timer.start()
+
+    def _update_plan_panel(self) -> None:
+        """Показать сценарии ПУСК/СТОП; при busy состояние заморожено."""
+
+        if self.controller.busy:
+            return
+        try:
+            preview = self.controller.plan_preview(self._last_snapshot)
+        except Exception:
+            LOG.exception("Ошибка живого плана")
+            return
+        if preview is None:
+            return
+
+        scrollbar = self.plan_view.verticalScrollBar()
+        scroll = scrollbar.value()
+        self.plan_view.setHtml(plan_preview_html(preview))
+        scrollbar.setValue(scroll)
 
     # --------------------------------------------------------- кнопка СТОП
 
@@ -3263,25 +3441,12 @@ class App(QMainWindow):
             return
 
         if not self.controller.selected_ids:
-            answer = QMessageBox.question(
+            QMessageBox.information(
                 self,
-                "Ничего не выбрано",
-                "Закрыть все приложения из списка?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
+                "ПУСК",
+                "Ничего не выбрано. Отметьте приложения для запуска.",
             )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-
-        if self.controller.needs_warning():
-            QMessageBox.warning(
-                self,
-                "Внимание",
-                "ПУСК закрывает невыбранные приложения из списка без "
-                "дополнительного подтверждения.\n\n"
-                "Несохранённые данные могут быть потеряны.",
-            )
-            self.controller.acknowledge_warning()
+            return
 
         if self.controller.run():
             self.selected_label.setText("Выполняется...")
@@ -3378,15 +3543,9 @@ class App(QMainWindow):
             # Первый запуск: свёрнуты только «Скрытые».
             self.collapsed_groups = {"hidden"}
 
+        show_plan = bool(settings.get("show_plan", True))
         show_log = bool(settings.get("show_log", True))
-        if show_log:
-            if self.log_box.isHidden():
-                self.log_box.setVisible(True)
-                if self._log_sizes:
-                    self.splitter.setSizes(self._log_sizes)
-        elif not self.log_box.isHidden():
-            self._log_sizes = self.splitter.sizes()
-            self.log_box.setVisible(False)
+        self._apply_panel_visibility(show_plan, show_log)
 
         show_path = bool(settings.get("show_path", False))
         self.table.setColumnHidden(COLUMN_PATH, not show_path)
@@ -3398,6 +3557,53 @@ class App(QMainWindow):
         # подгоняет ширину колонки под содержимое.
         self.table.horizontalHeader().setVisible(True)
 
+    def _apply_panel_visibility(self, show_plan: bool, show_log: bool) -> None:
+        """Показать правые панели; оставшаяся занимает всю колонку.
+
+        Пропорции «проверка / журнал» запоминаются, пока видны обе панели.
+        Если скрыть одну, вторая растягивается на всю высоту. Если скрыть
+        обе, исчезает вся правая колонка и таблица занимает ширину окна.
+        """
+
+        both_visible = (
+            not self.plan_box.isHidden() and not self.log_box.isHidden()
+        )
+        side_was_hidden = self.side_splitter.isHidden()
+        if not side_was_hidden:
+            body_sizes = self.body_splitter.sizes()
+            if len(body_sizes) == 2 and body_sizes[1] > 0:
+                self._side_width = body_sizes[1]
+            if both_visible:
+                sizes = self.side_splitter.sizes()
+                if len(sizes) == 2 and all(size > 0 for size in sizes):
+                    self._side_sizes = sizes
+
+        self.plan_box.setVisible(show_plan)
+        self.log_box.setVisible(show_log)
+        right_visible = show_plan or show_log
+        self.side_splitter.setVisible(right_visible)
+        if not right_visible:
+            return
+
+        if side_was_hidden:
+            self._restore_side_width()
+        if show_plan and show_log:
+            if self._side_sizes:
+                self.side_splitter.setSizes(self._side_sizes)
+            else:
+                half = max(self.side_splitter.height() // 2, 1)
+                self.side_splitter.setSizes([half, half])
+
+    def _restore_side_width(self) -> None:
+        """Вернуть правой колонке прежнюю ширину после скрытия обеих панелей."""
+
+        total = sum(self.body_splitter.sizes())
+        if total <= 0:
+            total = max(self.body_splitter.width(), 1)
+        width = self._side_width or BODY_DEFAULT_SIZES[1]
+        width = min(width, max(total - 160, 1))
+        self.body_splitter.setSizes([max(total - width, 1), width])
+
     # ------------------------------------------------------------- оформление
 
     def _refresh_running(self, *, regroup: bool = True) -> None:
@@ -3408,6 +3614,7 @@ class App(QMainWindow):
         except Exception:
             LOG.exception("Ошибка снимка процессов")
             return
+        self._last_snapshot = snapshot
         changed = self.model.set_running(
             {
                 app.id
@@ -3419,6 +3626,7 @@ class App(QMainWindow):
             # Запущенность входит в правило групп: строка могла переехать
             # из «Пользовательских» в «Запущенные» и обратно.
             self._apply_filter()
+        self._schedule_plan_update()
 
     def _refresh_statuses(self) -> None:
         self._refresh_running()
@@ -3434,6 +3642,8 @@ class App(QMainWindow):
         self._update_status_panel(busy)
         self._update_stop_button(busy)
         self._update_history_buttons()
+        if not busy:
+            self._schedule_plan_update()
 
     def _log(self, message: str) -> None:
         timestamp = datetime.now().strftime("%H:%M:%S")
@@ -3441,7 +3651,7 @@ class App(QMainWindow):
         LOG.info(message)
 
     def _restore_geometry(self) -> None:
-        """Вернуть размер и положение окна, размеры таблицы и журнала."""
+        """Вернуть размер окна и пропорции таблицы, проверки и журнала."""
 
         settings = self.controller.ui_settings()
         geometry = settings.get("geometry")
@@ -3449,32 +3659,64 @@ class App(QMainWindow):
             self.restoreGeometry(
                 QByteArray.fromBase64(geometry.encode("ascii"))
             )
-        sizes = settings.get("splitter_sizes")
+
+        body_sizes = settings.get("body_splitter_sizes")
         if (
-            isinstance(sizes, list)
-            and len(sizes) == 2
+            isinstance(body_sizes, list)
+            and len(body_sizes) == 2
             and all(
                 isinstance(size, int) and not isinstance(size, bool)
-                for size in sizes
+                for size in body_sizes
             )
         ):
-            self.splitter.setSizes([int(size) for size in sizes])
+            self.body_splitter.setSizes([int(size) for size in body_sizes])
+
+        side_sizes = settings.get("side_splitter_sizes")
+        if (
+            isinstance(side_sizes, list)
+            and len(side_sizes) == 2
+            and all(
+                isinstance(size, int) and not isinstance(size, bool)
+                for size in side_sizes
+            )
+        ):
+            self.side_splitter.setSizes([int(size) for size in side_sizes])
 
     def _save_geometry(self) -> None:
-        """Запомнить геометрию окна и размеры сплиттера в settings.json."""
+        """Запомнить геометрию окна и пропорции обоих сплиттеров."""
 
         geometry = bytes(self.saveGeometry().toBase64()).decode("ascii")
         if not self.controller.set_ui_setting("geometry", geometry):
             LOG.warning("Не удалось сохранить геометрию окна")
-        # При скрытом журнале сплиттер отдаёт нулевую высоту: сохраняем
-        # прежние размеры, иначе после показа журнал останется схлопнутым.
-        sizes = self.splitter.sizes()
-        if self.log_box.isHidden() and self._log_sizes:
-            sizes = list(self._log_sizes)
+
+        body_sizes = self.body_splitter.sizes()
+        if self.side_splitter.isHidden():
+            # Правая колонка скрыта целиком: сохраняем её прежнюю ширину,
+            # чтобы после включения панели она вернулась.
+            total = sum(body_sizes) or (
+                BODY_DEFAULT_SIZES[0] + BODY_DEFAULT_SIZES[1]
+            )
+            width = self._side_width or BODY_DEFAULT_SIZES[1]
+            body_sizes = [max(total - width, 1), width]
         if not self.controller.set_ui_setting(
-            "splitter_sizes", [int(size) for size in sizes[:2]]
+            "body_splitter_sizes", [int(size) for size in body_sizes[:2]]
         ):
-            LOG.warning("Не удалось сохранить размеры сплиттера")
+            LOG.warning("Не удалось сохранить ширину правой колонки")
+
+        # Если одна из панелей скрыта, текущие размеры содержат ноль:
+        # сохраняем последние пропорции обеих видимых панелей.
+        if (
+            self.plan_box.isHidden()
+            or self.log_box.isHidden()
+            or self.side_splitter.isHidden()
+        ):
+            side_sizes = list(self._side_sizes or SIDE_DEFAULT_SIZES)
+        else:
+            side_sizes = self.side_splitter.sizes()
+        if not self.controller.set_ui_setting(
+            "side_splitter_sizes", [int(size) for size in side_sizes[:2]]
+        ):
+            LOG.warning("Не удалось сохранить пропорции проверки и журнала")
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._column_save_timer.isActive():

@@ -236,6 +236,25 @@ class ProcessSnapshot:
         return any(name.startswith(prefix) for name in siblings)
 
 
+PLAN_RUNNING = "running"
+PLAN_LAUNCH = "launch"
+PLAN_CLOSE = "close"
+
+
+@dataclass(frozen=True)
+class PlannedAction:
+    """Одна строка живого плана: что произойдёт с приложением.
+
+    ``section`` — ``running`` (уже запущено), ``launch`` (запустится) или
+    ``close`` (закроется). Строка хранит только стабильные поля, чтобы GUI
+    мог рисовать панель без обращения к бизнес-логике.
+    """
+
+    app_id: str
+    name: str
+    section: str
+
+
 @dataclass
 class OperationResult:
     """Результат пробного или реального прогона."""
@@ -254,6 +273,7 @@ class OperationResult:
     forced_closed: list[str] = field(default_factory=list)
     awaiting_user: list[str] = field(default_factory=list)
     close_only: bool = False
+    plan_rows: list[PlannedAction] = field(default_factory=list)
 
 
 DEFAULT_GRACEFUL_TIMEOUT = 5.0
@@ -1269,8 +1289,13 @@ def plan_actions(
     apps: Iterable[AppInfo],
     running: ProcessSnapshot | set[str] | None = None,
 ) -> tuple[list[AppInfo], list[AppInfo], list[AppInfo], list[AppInfo]]:
-    """Вернуть четыре списка: закрыть, запустить, уже запущено и выбрано,
-    а также запущено, но защищено от закрытия."""
+    """Вернуть четыре списка: закрыть, запустить, уже запущено и защищено.
+
+    ПУСК теперь только запускает выбранное: ``to_close`` и
+    ``protected_skipped`` всегда пусты. Списки сохранены в сигнатуре для
+    совместимости с прежними вызовами и историей результата. Закрытие
+    невыбранных живёт только в режиме СТОП (``plan_close_actions``).
+    """
 
     selected = set(selected_ids)
     snapshot = _as_snapshot(running)
@@ -1281,45 +1306,33 @@ def plan_actions(
     for app in apps:
         groups.setdefault(app_group_key(app), []).append(app)
 
-    to_close: list[AppInfo] = []
     to_launch: list[AppInfo] = []
     skipped: list[AppInfo] = []
-    protected_skipped: list[AppInfo] = []
 
     for group in groups.values():
         chosen = [app for app in group if app.id in selected]
-        running_now = any(snapshot.matches(app) for app in group)
+        if not chosen:
+            continue
 
-        if chosen:
-            if not running_now:
-                # Запускаем только один вариант: самый конкретный (с аргументами).
-                # При равенстве остаётся первый по порядку списка.
-                to_launch.append(max(chosen, key=lambda app: len(app.args)))
+        if not any(snapshot.matches(app) for app in group):
+            # Запускаем только один вариант: самый конкретный (с аргументами).
+            # При равенстве остаётся первый по порядку списка.
+            to_launch.append(max(chosen, key=lambda app: len(app.args)))
+            continue
+
+        # Группа уже работает. Если это лаунчер с несколькими режимами
+        # (Riot: клиент, League, TFT), выбранный режим нужно передать
+        # работающему лаунчеру — он сам откроет игру.
+        variants = {app.args for app in group}
+        if len(variants) > 1:
+            presets = [app for app in chosen if app.args]
+            if presets:
+                to_launch.append(max(presets, key=lambda app: len(app.args)))
                 continue
 
-            # Группа уже работает. Если это лаунчер с несколькими режимами
-            # (Riot: клиент, League, TFT), выбранный режим нужно передать
-            # работающему лаунчеру — он сам откроет игру.
-            variants = {app.args for app in group}
-            if len(variants) > 1:
-                presets = [app for app in chosen if app.args]
-                if presets:
-                    to_launch.append(max(presets, key=lambda app: len(app.args)))
-                    continue
+        skipped.extend(chosen)
 
-            skipped.extend(chosen)
-        elif running_now:
-            if all(app.is_protected for app in group):
-                protected_skipped.extend(group)
-            else:
-                to_close.append(
-                    next(
-                        (app for app in group if not app.is_protected),
-                        group[0],
-                    )
-                )
-
-    return to_close, to_launch, skipped, protected_skipped
+    return [], to_launch, skipped, []
 
 
 def _close_allowed(app: AppInfo) -> bool:
@@ -1331,6 +1344,85 @@ def _close_allowed(app: AppInfo) -> bool:
         or names & NEVER_CLOSE_PROCESSES
         or names & PROTECTED_PROCESSES
         or names & SYSTEM_PROTECTED_EXECUTABLES
+    )
+
+
+@dataclass
+class PlanOverview:
+    """План ПУСКА для живой панели.
+
+    ПУСК только запускает выбранные приложения, поэтому ``to_close``
+    всегда пуст. ``to_launch`` / ``skipped`` — что запустится и что уже
+    работает. ``empty_selection`` — подсказка GUI: ничего не отмечено.
+    """
+
+    to_close: list[AppInfo] = field(default_factory=list)
+    to_launch: list[AppInfo] = field(default_factory=list)
+    skipped: list[AppInfo] = field(default_factory=list)
+    protected_skipped: list[AppInfo] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    rows: list[PlannedAction] = field(default_factory=list)
+    empty_selection: bool = False
+
+
+@dataclass
+class StopOverview:
+    """План режима СТОП для живой панели.
+
+    ``to_close`` — выбранные запущенные незащищённые приложения, которые
+    действительно закроются (с учётом зависимости лаунчеров).
+    """
+
+    to_close: list[AppInfo] = field(default_factory=list)
+    not_running: list[AppInfo] = field(default_factory=list)
+    protected_skipped: list[AppInfo] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PlanPreview:
+    """Оба сценария для панели проверки: ПУСК и СТОП."""
+
+    start: PlanOverview = field(default_factory=PlanOverview)
+    stop: StopOverview = field(default_factory=StopOverview)
+
+
+def plan_rows(
+    selected_ids: Iterable[str],
+    apps: Iterable[AppInfo],
+    running: ProcessSnapshot | set[str] | None = None,
+) -> PlanOverview:
+    """Собрать живой план ПУСКА без выполнения.
+
+    ПУСК запускает только выбранные приложения: секция «Закроется» для
+    него всегда пуста. ``plan_actions`` — общий источник истины с реальным
+    прогоном; защищённые и невыбранные приложения не трогаются.
+    """
+
+    selected = set(selected_ids)
+    apps_list = list(apps)
+    to_close, to_launch, skipped, protected_skipped = plan_actions(
+        selected, apps_list, running=running
+    )
+
+    rows = [
+        PlannedAction(app.id, app.name, PLAN_CLOSE) for app in to_close
+    ]
+    rows.extend(
+        PlannedAction(app.id, app.name, PLAN_LAUNCH) for app in to_launch
+    )
+    rows.extend(
+        PlannedAction(app.id, app.name, PLAN_RUNNING) for app in skipped
+    )
+
+    return PlanOverview(
+        to_close=to_close,
+        to_launch=to_launch,
+        skipped=skipped,
+        protected_skipped=protected_skipped,
+        notes=[],
+        rows=rows,
+        empty_selection=not selected and bool(apps_list),
     )
 
 
@@ -1374,6 +1466,57 @@ def plan_close_actions(
         to_close.append(closable[0])
 
     return to_close, not_running, protected_skipped
+
+
+def plan_stop_rows(
+    selected_ids: Iterable[str],
+    apps: Iterable[AppInfo],
+    running: ProcessSnapshot | set[str] | None = None,
+) -> StopOverview:
+    """Собрать план СТОПа без выполнения.
+
+    Закрываются только выбранные запущенные незащищённые приложения.
+    Лаунчер, от которого зависит оставленное открытым приложение, не
+    показывается закрытым — ровно как в ``apply_close_actions``.
+    """
+
+    apps_list = list(apps)
+    snapshot = _as_snapshot(running)
+    if snapshot is None:
+        snapshot = running_process_snapshot()
+
+    to_close, not_running, protected_skipped = plan_close_actions(
+        selected_ids, apps_list, running=snapshot
+    )
+
+    closing_ids = {app.id for app in to_close}
+    closing_groups = {app_group_key(app) for app in to_close}
+    stay_open = [
+        app
+        for app in apps_list
+        if app.id not in closing_ids
+        and app_group_key(app) not in closing_groups
+        and snapshot.matches(app)
+    ]
+
+    notes: list[str] = []
+    # Если открытых невыбранных приложений нет, зависимого лаунчера быть
+    # не может: не тратим проход psutil на каждую цель СТОПа.
+    if stay_open:
+        for app in list(to_close):
+            dependent = _running_dependent(app, stay_open)
+            if dependent is not None:
+                to_close.remove(app)
+                notes.append(
+                    f"{app.name} не закрыт: от него зависит {dependent.name}"
+                )
+
+    return StopOverview(
+        to_close=to_close,
+        not_running=not_running,
+        protected_skipped=protected_skipped,
+        notes=notes,
+    )
 
 
 def _close_denied(
@@ -1456,35 +1599,29 @@ def apply_actions(
     force_after_timeout: bool = False,
     close_tray_apps: bool = True,
 ) -> OperationResult:
-    """Закрыть невыбранные приложения и запустить выбранные.
+    """ПУСК: запустить выбранные приложения, ничего не закрывая.
 
-    Процессы от администратора собираются в один запрос: UAC показывается
-    не чаще одного раза за прогон.
+    Невыбранные приложения остаются открытыми. Аргументы закрытия
+    сохранены в сигнатуре для совместимости с прежними вызовами, но
+    закрывать теперь нечего; закрытие живёт в ``apply_close_actions``.
     """
 
     apps_list = list(apps)
-    to_close, to_launch, skipped, protected_skipped = plan_actions(
-        selected_ids, apps_list, running=running
-    )
+    overview = plan_rows(selected_ids, apps_list, running=running)
+    to_close = overview.to_close
+    to_launch = overview.to_launch
 
     result = OperationResult(
         planned_close=[app.name for app in to_close],
         planned_launch=[app.name for app in to_launch],
-        skipped=[app.name for app in skipped],
-        protected_skipped=[app.name for app in protected_skipped],
+        skipped=[app.name for app in overview.skipped],
+        protected_skipped=[app.name for app in overview.protected_skipped],
         dry_run=dry_run,
+        plan_rows=list(overview.rows),
     )
-
-    # Не закрываем лаунчер, внутри которого работает выбранное приложение:
+    # Лаунчер, внутри которого работает выбранное приложение, не закрывается:
     # иначе игра закроется вместе с ним. Это не ошибка, а объяснимая ситуация.
-    for app in list(to_close):
-        dependent = _running_dependent(app, skipped)
-        if dependent is not None:
-            to_close.remove(app)
-            result.notes.append(
-                f"{app.name} не закрыт: от него зависит {dependent.name}"
-            )
-    result.planned_close = [app.name for app in to_close]
+    result.notes.extend(overview.notes)
 
     if dry_run:
         return result
@@ -1551,36 +1688,17 @@ def apply_close_actions(
     if snapshot is None:
         snapshot = running_process_snapshot()
 
-    to_close, not_running, protected_skipped = plan_close_actions(
-        selected_ids, apps_list, running=snapshot
-    )
+    overview = plan_stop_rows(selected_ids, apps_list, running=snapshot)
+    to_close = overview.to_close
 
     result = OperationResult(
         planned_close=[app.name for app in to_close],
-        skipped=[app.name for app in not_running],
-        protected_skipped=[app.name for app in protected_skipped],
+        skipped=[app.name for app in overview.not_running],
+        protected_skipped=[app.name for app in overview.protected_skipped],
         dry_run=dry_run,
         close_only=True,
     )
-
-    closing_ids = {app.id for app in to_close}
-    closing_groups = {app_group_key(app) for app in to_close}
-    stay_open = [
-        app
-        for app in apps_list
-        if app.id not in closing_ids
-        and app_group_key(app) not in closing_groups
-        and snapshot.matches(app)
-    ]
-
-    for app in list(to_close):
-        dependent = _running_dependent(app, stay_open)
-        if dependent is not None:
-            to_close.remove(app)
-            result.notes.append(
-                f"{app.name} не закрыт: от него зависит {dependent.name}"
-            )
-    result.planned_close = [app.name for app in to_close]
+    result.notes.extend(overview.notes)
 
     if dry_run:
         return result

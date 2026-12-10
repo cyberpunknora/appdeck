@@ -30,6 +30,7 @@ from app_control import (
     AppInfo,
     CloseOutcome,
     OperationResult,
+    PlanPreview,
     ProcessSnapshot,
     RunningApplication,
     apply_actions,
@@ -39,6 +40,8 @@ from app_control import (
     launch_app,
     list_running_applications,
     list_window_applications,
+    plan_rows,
+    plan_stop_rows,
     running_process_snapshot,
     same_app_family,
     same_installation,
@@ -1008,6 +1011,29 @@ class AppController:
             running=self._snapshot(),
         )
 
+    def plan_preview(
+        self,
+        running: ProcessSnapshot | set[str] | None = None,
+    ) -> PlanPreview | None:
+        """План обоих сценариев без выполнения: ПУСК и СТОП.
+
+        ``running`` — снимок, который представление уже получило для
+        статусов: панель не делает лишний проход psutil на каждый клик.
+        ``None`` — взять свежий снимок. ``None`` в ответе означает, что
+        идёт операция и план нужно заморозить.
+        """
+
+        with self._lock:
+            if self.busy:
+                return None
+            selected = set(self.selected_ids)
+            apps = list(self.apps)
+        snapshot = running if running is not None else self._snapshot()
+        return PlanPreview(
+            start=plan_rows(selected, apps, running=snapshot),
+            stop=plan_stop_rows(selected, apps, running=snapshot),
+        )
+
     def run(self) -> bool:
         """Реальный ПУСК в фоне. False — сейчас занято."""
 
@@ -1116,7 +1142,9 @@ class AppController:
             value = storage.normalize_collapsed_groups(value)
         elif key == "geometry":
             value = storage.normalize_geometry(value)
-        elif key == "splitter_sizes":
+        elif key == "body_splitter_sizes":
+            value = storage.normalize_splitter_sizes(value)
+        elif key == "side_splitter_sizes":
             value = storage.normalize_splitter_sizes(value)
 
         with self._lock:

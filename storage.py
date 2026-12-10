@@ -52,15 +52,17 @@ COLLAPSED_GROUP_DEFAULTS: dict[str, bool] = {
 # старые файлы без секции ui получают умолчания при загрузке.
 UI_DEFAULTS: dict[str, Any] = {
     "show_log": True,
+    "show_plan": True,
     "show_path": False,
     "show_checkboxes": True,
     "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
     "collapsed_groups": dict(COLLAPSED_GROUP_DEFAULTS),
     # Геометрия окна (base64 от QMainWindow.saveGeometry) и размеры частей
-    # сплиттера «таблица / журнал». Пустые значения — использовать
-    # стартовые размеры из gui_qt.
+    # сплиттеров: «таблица / правая колонка» (ширины) и «проверка / журнал»
+    # (высоты). Пустые значения — использовать стартовые размеры из gui_qt.
     "geometry": "",
-    "splitter_sizes": [],
+    "body_splitter_sizes": [],
+    "side_splitter_sizes": [],
 }
 
 MAX_GEOMETRY_LENGTH = 4096
@@ -312,6 +314,11 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     # Настройка шага 14.5a: колонка «Действия» заменена кнопкой «⋯»,
     # переключатель больше не нужен. Старое значение убираем из файла.
     ui.pop("actions_in_context_menu", None)
+    # До переделки раскладки существовали вертикальный «таблица / журнал»
+    # и горизонтальный «таблица / план». Теперь это body/side — старые
+    # размеры неприменимы и только путали бы восстановление.
+    ui.pop("splitter_sizes", None)
+    ui.pop("plan_splitter_sizes", None)
     for key, default in UI_DEFAULTS.items():
         value = ui.get(key, default)
         ui[key] = value if type(value) is type(default) else default
@@ -325,7 +332,12 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         ui.get("collapsed_groups")
     )
     ui["geometry"] = normalize_geometry(ui.get("geometry"))
-    ui["splitter_sizes"] = normalize_splitter_sizes(ui.get("splitter_sizes"))
+    ui["body_splitter_sizes"] = normalize_splitter_sizes(
+        ui.get("body_splitter_sizes")
+    )
+    ui["side_splitter_sizes"] = normalize_splitter_sizes(
+        ui.get("side_splitter_sizes")
+    )
     normalized["ui"] = ui
 
     normalized["app_state"] = normalize_app_state(

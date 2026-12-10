@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import controller as controller_module
 from app_control import (
     ALREADY_RUNNING,
+    PLAN_LAUNCH,
     AppInfo,
     CloseOutcome,
     OperationResult,
@@ -792,7 +793,7 @@ class PlanTest(ControllerTestBase):
             result = controller.plan()
 
         self.assertIsNotNone(result)
-        self.assertEqual(result.planned_close, ["Блокнот"])
+        self.assertEqual(result.planned_close, [])
         self.assertEqual(result.planned_launch, ["Калькулятор"])
         self.assertTrue(result.dry_run)
         close.assert_not_called()
@@ -812,6 +813,65 @@ class PlanTest(ControllerTestBase):
         controller.plan()
 
         self.assertEqual(len(calls), 1)
+
+    def test_plan_preview_returns_rows(self) -> None:
+        controller = self.make_controller(
+            [NOTEPAD, CALC],
+            snapshot=lambda: NOTEPAD_RUNNING,
+        )
+        controller.start()
+        controller.select_all([CALC.id])
+
+        overview = controller.plan_preview()
+
+        self.assertIsNotNone(overview)
+        self.assertEqual(
+            [(row.name, row.section) for row in overview.start.rows],
+            [("Калькулятор", PLAN_LAUNCH)],
+        )
+        self.assertFalse(overview.start.empty_selection)
+
+    def test_plan_preview_has_stop_scenario(self) -> None:
+        controller = self.make_controller(
+            [NOTEPAD, CALC],
+            snapshot=lambda: NOTEPAD_RUNNING,
+        )
+        controller.start()
+        controller.select_all([NOTEPAD.id])
+
+        preview = controller.plan_preview()
+
+        self.assertIsNotNone(preview)
+        self.assertEqual(
+            [app.name for app in preview.stop.to_close], ["Блокнот"]
+        )
+        self.assertEqual(
+            [app.name for app in preview.stop.not_running], []
+        )
+
+    def test_plan_preview_uses_given_snapshot(self) -> None:
+        calls: list[int] = []
+
+        def snapshot() -> ProcessSnapshot:
+            calls.append(1)
+            return ProcessSnapshot()
+
+        controller = self.make_controller([NOTEPAD], snapshot=snapshot)
+        controller.start()
+        calls.clear()
+
+        overview = controller.plan_preview(ProcessSnapshot())
+
+        self.assertEqual(calls, [])
+        self.assertIsNotNone(overview)
+        self.assertEqual(overview.start.rows, [])
+        self.assertEqual(overview.stop.to_close, [])
+
+    def test_plan_preview_is_frozen_while_busy(self) -> None:
+        controller = self.make_controller([NOTEPAD])
+        controller.busy = True
+
+        self.assertIsNone(controller.plan_preview(ProcessSnapshot()))
 
 
 class RunTest(ControllerTestBase):
@@ -1015,12 +1075,14 @@ class SettingsTest(ControllerTestBase):
             controller.ui_settings(),
             {
                 "show_log": True,
+                "show_plan": True,
                 "show_path": False,
                 "show_checkboxes": True,
                 "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
                 "collapsed_groups": dict(COLLAPSED_GROUP_DEFAULTS),
                 "geometry": "",
-                "splitter_sizes": [],
+                "body_splitter_sizes": [],
+                "side_splitter_sizes": [],
             },
         )
 

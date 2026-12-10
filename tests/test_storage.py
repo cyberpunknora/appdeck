@@ -289,28 +289,68 @@ class NormalizeSettingsTest(StorageTestBase):
             "QUJD",
         )
 
-    def test_splitter_sizes_are_validated_and_clamped(self) -> None:
-        self.assertEqual(normalize_settings({})["ui"]["splitter_sizes"], [])
+    def test_body_splitter_sizes_are_validated_and_clamped(self) -> None:
         self.assertEqual(
-            normalize_settings(
-                {"ui": {"splitter_sizes": [420, 160]}}
-            )["ui"]["splitter_sizes"],
-            [420, 160],
+            normalize_settings({})["ui"]["body_splitter_sizes"], []
         )
         self.assertEqual(
             normalize_settings(
-                {"ui": {"splitter_sizes": [-5, 20_000]}}
-            )["ui"]["splitter_sizes"],
+                {"ui": {"body_splitter_sizes": [600, 260]}}
+            )["ui"]["body_splitter_sizes"],
+            [600, 260],
+        )
+        self.assertEqual(
+            normalize_settings(
+                {"ui": {"body_splitter_sizes": [-5, 20_000]}}
+            )["ui"]["body_splitter_sizes"],
             [0, 10_000],
         )
-        for raw in (None, "420,160", [420], [420, "160"], [True, 160]):
+        for raw in (None, "600,260", [600], [600, "260"], [True, 260]):
             with self.subTest(raw=raw):
                 self.assertEqual(
-                    normalize_settings({"ui": {"splitter_sizes": raw}})["ui"][
-                        "splitter_sizes"
-                    ],
+                    normalize_settings(
+                        {"ui": {"body_splitter_sizes": raw}}
+                    )["ui"]["body_splitter_sizes"],
                     [],
                 )
+
+    def test_side_splitter_sizes_are_normalized(self) -> None:
+        self.assertEqual(
+            normalize_settings({})["ui"]["side_splitter_sizes"], []
+        )
+        self.assertEqual(
+            normalize_settings(
+                {"ui": {"side_splitter_sizes": [220, 220]}}
+            )["ui"]["side_splitter_sizes"],
+            [220, 220],
+        )
+        self.assertEqual(
+            normalize_settings(
+                {"ui": {"side_splitter_sizes": [-1, 20_000]}}
+            )["ui"]["side_splitter_sizes"],
+            [0, 10_000],
+        )
+        self.assertEqual(
+            normalize_settings(
+                {"ui": {"side_splitter_sizes": [220]}}
+            )["ui"]["side_splitter_sizes"],
+            [],
+        )
+
+    def test_old_splitter_keys_are_dropped(self) -> None:
+        normalized = normalize_settings(
+            {
+                "ui": {
+                    "splitter_sizes": [420, 160],
+                    "plan_splitter_sizes": [620, 240],
+                    "show_log": False,
+                }
+            }
+        )
+
+        self.assertNotIn("splitter_sizes", normalized["ui"])
+        self.assertNotIn("plan_splitter_sizes", normalized["ui"])
+        self.assertIs(normalized["ui"]["show_log"], False)
 
 
 class NormalizeColumnWidthsTest(unittest.TestCase):

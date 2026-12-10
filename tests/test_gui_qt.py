@@ -32,8 +32,12 @@ from PySide6.QtWidgets import (  # noqa: E402
 from app_control import (  # noqa: E402
     AppInfo,
     OperationResult,
+    PlanOverview,
+    PlanPreview,
+    PlannedAction,
     ProcessSnapshot,
     RunningApplication,
+    StopOverview,
 )
 from controller import (  # noqa: E402
     AppController,
@@ -72,6 +76,7 @@ from gui_qt import (  # noqa: E402
     app_status_actions,
     app_status_text,
     icon_column_width,
+    plan_preview_html,
     refresh_age_text,
     refresh_tooltip,
     status_aggregate,
@@ -102,6 +107,7 @@ class FakeController:
         self.actions_busy: set[str] = set()
         self.runs = 0
         self.stops = 0
+        self.plan = PlanPreview()
 
     def start(self) -> bool:
         return False
@@ -279,6 +285,11 @@ class FakeController:
     def refresh_snapshot(self) -> ProcessSnapshot:
         return ProcessSnapshot()
 
+    def plan_preview(self, _running: object = None) -> PlanPreview | None:
+        if self.busy:
+            return None
+        return self.plan
+
     def run(self) -> bool:
         self.runs += 1
         return False
@@ -300,6 +311,7 @@ class FakeController:
         widths = dict(widths) if isinstance(widths, dict) else {}
         return {
             "show_log": ui.get("show_log", True),
+            "show_plan": ui.get("show_plan", True),
             "show_path": ui.get("show_path", False),
             "show_checkboxes": ui.get("show_checkboxes", True),
             "column_widths": {
@@ -324,12 +336,18 @@ class FakeController:
                 )
             },
             "geometry": ui.get("geometry", ""),
-            "splitter_sizes": list(ui.get("splitter_sizes") or []),
+            "body_splitter_sizes": list(
+                ui.get("body_splitter_sizes") or []
+            ),
+            "side_splitter_sizes": list(
+                ui.get("side_splitter_sizes") or []
+            ),
         }
 
     def set_ui_setting(self, key: str, value: Any) -> bool:
         if key in (
             "show_log",
+            "show_plan",
             "show_path",
             "show_checkboxes",
         ):
@@ -341,7 +359,7 @@ class FakeController:
         elif key == "geometry":
             if not isinstance(value, str):
                 return False
-        elif key == "splitter_sizes":
+        elif key in ("body_splitter_sizes", "side_splitter_sizes"):
             if not isinstance(value, list):
                 return False
         else:
@@ -545,6 +563,16 @@ class GuiQtTest(unittest.TestCase):
             self.window.table.editTriggers(),
             self.window.table.EditTrigger.NoEditTriggers,
         )
+
+    def test_start_without_selection_shows_info_and_does_nothing(self) -> None:
+        self.controller.apps = list(APPS)
+        self.controller.selected_ids.clear()
+
+        with patch.object(QMessageBox, "information") as info:
+            self.window._on_start()
+
+        info.assert_called_once()
+        self.assertEqual(self.controller.runs, 0)
 
     def test_start_receives_clicked_selection(self) -> None:
         calls: list[tuple[set[str], set[str]]] = []
@@ -952,6 +980,58 @@ class GuiQtTest(unittest.TestCase):
         self.assertFalse(self.window.log_box.isHidden())
         self.assertTrue(self.controller.ui_settings()["show_log"])
 
+    def test_show_plan_setting_hides_panel_and_log_fills(self) -> None:
+        self.window.show()
+        self.window._apply_filter()
+        self.application.processEvents()
+
+        self.window._on_setting_changed("show_plan", False)
+        self.application.processEvents()
+
+        self.assertTrue(self.window.plan_box.isHidden())
+        self.assertFalse(self.window.log_box.isHidden())
+        self.assertFalse(self.window.side_splitter.isHidden())
+        self.assertEqual(self.window.side_splitter.sizes()[0], 0)
+
+        self.window._on_setting_changed("show_plan", True)
+        self.application.processEvents()
+
+        self.assertFalse(self.window.plan_box.isHidden())
+        self.assertFalse(self.window.log_box.isHidden())
+        self.assertGreater(self.window.side_splitter.sizes()[0], 0)
+
+    def test_show_log_false_makes_plan_fill(self) -> None:
+        self.window.show()
+        self.window._apply_filter()
+        self.application.processEvents()
+
+        self.window._on_setting_changed("show_log", False)
+        self.application.processEvents()
+
+        self.assertFalse(self.window.plan_box.isHidden())
+        self.assertTrue(self.window.log_box.isHidden())
+        self.assertFalse(self.window.side_splitter.isHidden())
+        self.assertEqual(self.window.side_splitter.sizes()[1], 0)
+
+    def test_both_panels_hidden_collapses_side_column(self) -> None:
+        self.window.show()
+        self.window._apply_filter()
+        self.application.processEvents()
+
+        self.window._on_setting_changed("show_plan", False)
+        self.window._on_setting_changed("show_log", False)
+        self.application.processEvents()
+
+        self.assertTrue(self.window.side_splitter.isHidden())
+        table_width = self.window.table.width()
+
+        self.window._on_setting_changed("show_plan", True)
+        self.application.processEvents()
+
+        self.assertFalse(self.window.side_splitter.isHidden())
+        self.assertGreater(self.window.side_splitter.width(), 0)
+        self.assertLess(self.window.table.width(), table_width)
+
     def test_failed_setting_change_is_logged(self) -> None:
         with patch.object(
             self.controller, "set_ui_setting", return_value=False
@@ -1021,6 +1101,18 @@ class GuiQtTest(unittest.TestCase):
 
         self.assertEqual(emitted, [("show_checkboxes", False)])
 
+    def test_settings_dialog_emits_plan_toggle(self) -> None:
+        dialog = SettingsDialog({"show_plan": True}, self.window)
+        self.addCleanup(dialog.deleteLater)
+
+        emitted: list[tuple[str, bool]] = []
+        dialog.setting_changed.connect(
+            lambda key, value: emitted.append((key, value))
+        )
+        dialog.show_plan_checkbox.setChecked(False)
+
+        self.assertEqual(emitted, [("show_plan", False)])
+
     def test_table_fills_window_and_all_columns_are_resizable(self) -> None:
         self.window.show()
         self.window._apply_filter()
@@ -1043,14 +1135,17 @@ class GuiQtTest(unittest.TestCase):
         )
 
         table = self.window.table
-        self.assertEqual(table.width(), self.window.splitter.width())
+        body = self.window.body_splitter
+        # Таблица занимает всю ширину окна за вычетом правой колонки.
+        self.assertEqual(table.width(), body.sizes()[0])
+        self.assertGreater(self.window.side_splitter.width(), 0)
         width = table.width()
 
         self.window.resize(1200, 500)
         self.application.processEvents()
 
         self.assertGreater(table.width(), width)
-        self.assertEqual(table.width(), self.window.splitter.width())
+        self.assertEqual(table.width(), body.sizes()[0])
 
     def test_columns_have_starting_widths(self) -> None:
         self.window._on_setting_changed("show_path", True)
@@ -1493,22 +1588,27 @@ class StatusPanelTest(unittest.TestCase):
 
     def test_geometry_and_splitter_sizes_are_saved_on_close(self) -> None:
         self.window.resize(912, 640)
-        self.window.splitter.setSizes([333, 177])
+        self.window.body_splitter.setSizes([520, 340])
+        self.window.side_splitter.setSizes([250, 250])
         self.application.processEvents()
-        expected = self.window.splitter.sizes()
+        expected_body = self.window.body_splitter.sizes()
+        expected_side = self.window.side_splitter.sizes()
 
         self.window.close()
 
         ui = self.controller.settings["ui"]
         self.assertTrue(ui["geometry"])
-        self.assertEqual(ui["splitter_sizes"], expected)
+        self.assertEqual(ui["body_splitter_sizes"], expected_body)
+        self.assertEqual(ui["side_splitter_sizes"], expected_side)
 
     def test_saved_geometry_is_restored(self) -> None:
         # Offscreen-экран 800×600: окно шире него Qt подрежет при восстановлении.
         self.window.resize(760, 560)
-        self.window.splitter.setSizes([333, 177])
+        self.window.body_splitter.setSizes([480, 260])
+        self.window.side_splitter.setSizes([180, 180])
         self.application.processEvents()
-        expected_sizes = self.window.splitter.sizes()
+        expected_body = self.window.body_splitter.sizes()
+        expected_side = self.window.side_splitter.sizes()
         self.window.close()
         saved = dict(self.controller.settings["ui"])
 
@@ -1518,10 +1618,14 @@ class StatusPanelTest(unittest.TestCase):
         self.application.processEvents()
 
         self.assertEqual(second.size().width(), 760)
-        # Высоту журнала сплиттер сохраняет точно, а лишнее место отдаёт
-        # таблице при показе окна.
-        self.assertEqual(second.splitter.sizes()[1], expected_sizes[1])
-        self.assertEqual(saved["splitter_sizes"], expected_sizes)
+        # Ширина правой колонки сохраняется точно, таблица забирает
+        # остальное место. Пропорция «проверка / журнал» сохраняется,
+        # а не пиксели: сплиттер пересчитывает её под высоту окна.
+        self.assertEqual(second.body_splitter.sizes()[1], expected_body[1])
+        plan_height, log_height = second.side_splitter.sizes()
+        self.assertEqual(plan_height, log_height)
+        self.assertEqual(saved["body_splitter_sizes"], expected_body)
+        self.assertEqual(saved["side_splitter_sizes"], expected_side)
         second.close()
         second.deleteLater()
 
@@ -1534,6 +1638,165 @@ class StatusPanelTest(unittest.TestCase):
         self.assertEqual(
             status_aggregate([APPS[0], APPS[1]], "favorite"), "none"
         )
+
+
+class PlanPanelTest(unittest.TestCase):
+    """Правая панель «При следующем ПУСКЕ»."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.controller = FakeController(
+            [
+                AppInfo(id="a", name="Альфа", target=EXISTING_TARGET),
+                AppInfo(id="b", name="Бета", target=EXISTING_TARGET),
+            ]
+        )
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window.resize(1000, 620)
+        self.window._apply_filter()
+        self.window.show()
+        self.application.processEvents()
+
+    def tearDown(self) -> None:
+        self.window.close()
+        self.window.deleteLater()
+
+    def _preview(self, *, empty: bool = False) -> PlanPreview:
+        alpha = self.controller.apps[0]
+        return PlanPreview(
+            start=PlanOverview(
+                to_launch=[alpha],
+                rows=[
+                    PlannedAction(alpha.id, alpha.name, "launch"),
+                ],
+                empty_selection=empty,
+            ),
+            stop=StopOverview(to_close=[alpha]),
+        )
+
+    def _text(self) -> str:
+        return self.window.plan_view.toPlainText()
+
+    def test_panel_has_title_and_empty_selection_warning(self) -> None:
+        self.controller.plan = PlanPreview(
+            start=PlanOverview(empty_selection=True),
+            stop=StopOverview(),
+        )
+        self.window._update_plan_panel()
+
+        self.assertEqual(self.window.plan_box.title(), "Проверка")
+        text = self._text()
+        self.assertIn("Ничего не выбрано", text)
+        self.assertIn("Откроется", text)
+        self.assertIn("Закроется", text)
+        self.assertEqual(text.count("ничего"), 2)
+
+    def test_both_scenarios_are_rendered(self) -> None:
+        self.controller.plan = self._preview()
+        self.window._update_plan_panel()
+
+        text = self._text()
+        self.assertIn("При нажатии на ПУСК", text)
+        self.assertIn("При нажатии на СТОП", text)
+        self.assertIn("Откроется: 1", text)
+        self.assertEqual(text.count("Закроется: 1"), 1)
+        self.assertEqual(text.count("Альфа"), 2)
+        self.assertNotIn("Ничего не выбрано", text)
+
+    def test_stop_section_uses_stop_plan(self) -> None:
+        self.controller.plan = self._preview()
+        self.window._update_plan_panel()
+
+        stop_block = self._text().split("При нажатии на СТОП", 1)[1]
+        self.assertIn("Альфа", stop_block)
+        self.assertNotIn("Бета", stop_block)
+
+    def test_names_are_html_escaped(self) -> None:
+        dangerous = AppInfo(
+            id="bad",
+            name="<b>Опасное</b>",
+            target=EXISTING_TARGET,
+        )
+        preview = PlanPreview(
+            start=PlanOverview(to_launch=[dangerous]),
+            stop=StopOverview(to_close=[dangerous]),
+        )
+
+        markup = plan_preview_html(preview)
+
+        self.assertIn("&lt;b&gt;Опасное&lt;/b&gt;", markup)
+        self.assertNotIn("<b>Опасное</b>", markup)
+
+    def test_busy_freezes_panel_contents(self) -> None:
+        self.controller.plan = self._preview()
+        self.window._update_plan_panel()
+        frozen = self._text()
+
+        self.controller.plan = PlanPreview(
+            start=PlanOverview(
+                to_launch=[
+                    AppInfo(id="x", name="Гамма", target=EXISTING_TARGET)
+                ]
+            )
+        )
+        self.controller.busy = True
+        self.window._update_plan_panel()
+
+        self.assertEqual(self._text(), frozen)
+
+    def test_selection_change_schedules_debounced_update(self) -> None:
+        self.window.plan_timer.stop()
+        self.window._update_counts()
+
+        self.assertTrue(self.window.plan_timer.isActive())
+        self.assertTrue(self.window.plan_timer.isSingleShot())
+        self.assertEqual(self.window.plan_timer.interval(), 275)
+
+    def test_right_column_has_equal_panels_aligned_with_table(self) -> None:
+        self.window.show()
+        self.application.processEvents()
+
+        side = self.window.side_splitter
+        self.assertIs(side.widget(0), self.window.plan_box)
+        self.assertIs(side.widget(1), self.window.log_box)
+        plan_height, log_height = side.sizes()
+        self.assertLessEqual(abs(plan_height - log_height), 2)
+        # Верх панели проверки совпадает с верхом таблицы.
+        self.assertEqual(
+            self.window.plan_box.mapTo(self.window, QPoint(0, 0)).y(),
+            self.window.table.mapTo(self.window, QPoint(0, 0)).y(),
+        )
+
+    def test_splitter_sizes_are_saved_and_restored(self) -> None:
+        self.window.body_splitter.setSizes([700, 240])
+        self.window.side_splitter.setSizes([200, 300])
+        self.application.processEvents()
+        expected_body = self.window.body_splitter.sizes()
+        expected_side = self.window.side_splitter.sizes()
+
+        self.window.close()
+
+        ui = self.controller.settings["ui"]
+        self.assertEqual(ui["body_splitter_sizes"], expected_body)
+        self.assertEqual(ui["side_splitter_sizes"], expected_side)
+        saved = dict(ui)
+
+        second_controller = FakeController(list(self.controller.apps))
+        second_controller.settings["ui"] = dict(saved)
+        second = App(second_controller)  # type: ignore[arg-type]
+        self.application.processEvents()
+
+        self.assertEqual(second.body_splitter.sizes()[1], expected_body[1])
+        expected_ratio = expected_side[0] / sum(expected_side)
+        actual_ratio = second.side_splitter.sizes()[0] / sum(
+            second.side_splitter.sizes()
+        )
+        self.assertAlmostEqual(actual_ratio, expected_ratio, delta=0.02)
+        second.close()
+        second.deleteLater()
 
 
 class GroupingTest(unittest.TestCase):
