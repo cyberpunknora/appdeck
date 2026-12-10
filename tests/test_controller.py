@@ -944,7 +944,6 @@ class SettingsTest(ControllerTestBase):
                 "show_log": True,
                 "show_path": False,
                 "show_checkboxes": True,
-                "actions_in_context_menu": False,
                 "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
                 "collapsed_groups": dict(COLLAPSED_GROUP_DEFAULTS),
                 "geometry": "",

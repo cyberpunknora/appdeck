@@ -49,13 +49,13 @@ from gui_qt import (  # noqa: E402
     BUSY_ROLE,
     CHECK_BOX_LEFT,
     CHECK_BOX_SIZE,
-    COLUMN_ACTIONS,
     COLUMN_CHECK,
     COLUMN_NAME,
     COLUMN_PATH,
     COLUMN_STATUS,
     GRID_LINE,
     HEADERS,
+    MORE_BUTTON_WIDTH,
     RUNNING_ROLE,
     SELECTED_ROLE,
     ICON_DISABLED,
@@ -100,6 +100,7 @@ class FakeController:
         self.closed: list[str] = []
         self.removed: list[str] = []
         self.actions_busy: set[str] = set()
+        self.runs = 0
 
     def start(self) -> bool:
         return False
@@ -278,6 +279,7 @@ class FakeController:
         return ProcessSnapshot()
 
     def run(self) -> bool:
+        self.runs += 1
         return False
 
     def needs_warning(self) -> bool:
@@ -295,13 +297,9 @@ class FakeController:
             "show_log": ui.get("show_log", True),
             "show_path": ui.get("show_path", False),
             "show_checkboxes": ui.get("show_checkboxes", True),
-            "actions_in_context_menu": ui.get(
-                "actions_in_context_menu", False
-            ),
             "column_widths": {
                 "check": widths.get("check", 44),
                 "status": widths.get("status", 148),
-                "actions": widths.get("actions", 168),
                 "name": widths.get("name", 320),
                 "path": widths.get("path", 300),
             },
@@ -329,7 +327,6 @@ class FakeController:
             "show_log",
             "show_path",
             "show_checkboxes",
-            "actions_in_context_menu",
         ):
             if not isinstance(value, bool):
                 return False
@@ -447,6 +444,23 @@ class GuiQtTest(unittest.TestCase):
 
         self.window.search_edit.clear()
         self.assertEqual(self.window.model.rowCount(), 4)
+        self.assertTrue(self.window.table.empty_label.isHidden())
+
+    def test_empty_search_shows_hint(self) -> None:
+        self.window._apply_filter()
+        self.assertTrue(self.window.table.empty_label.isHidden())
+
+        self.window.search_edit.setText("нет такого приложения")
+        self.assertEqual(self.window.model.rowCount(), 0)
+        self.assertFalse(self.window.table.empty_label.isHidden())
+        self.assertIn(
+            "Ничего не найдено",
+            self.window.table.empty_label.text(),
+        )
+
+        self.window.search_edit.clear()
+        self.assertEqual(self.window.model.rowCount(), 4)
+        self.assertTrue(self.window.table.empty_label.isHidden())
 
     def test_checkbox_goes_through_controller(self) -> None:
         model: AppTableModel = self.window.model
@@ -1030,7 +1044,6 @@ class GuiQtTest(unittest.TestCase):
 
         self.assertEqual(table.columnWidth(COLUMN_CHECK), 44)
         self.assertEqual(table.columnWidth(COLUMN_STATUS), 148)
-        self.assertEqual(table.columnWidth(COLUMN_ACTIONS), 168)
         self.assertEqual(table.columnWidth(COLUMN_NAME), 320)
         self.assertEqual(table.columnWidth(COLUMN_PATH), 300)
 
@@ -1040,7 +1053,6 @@ class GuiQtTest(unittest.TestCase):
             "column_widths": {
                 "check": 60,
                 "status": 200,
-                "actions": 210,
                 "name": 400,
                 "path": 350,
             },
@@ -1051,7 +1063,6 @@ class GuiQtTest(unittest.TestCase):
         for column, expected in (
             (COLUMN_CHECK, 60),
             (COLUMN_STATUS, 200),
-            (COLUMN_ACTIONS, 210),
             (COLUMN_NAME, 400),
             (COLUMN_PATH, 350),
         ):
@@ -1064,17 +1075,31 @@ class GuiQtTest(unittest.TestCase):
         saved = self.controller.ui_settings()["column_widths"]
         self.assertEqual(saved["check"], 60)
         self.assertEqual(saved["status"], 200)
-        self.assertEqual(saved["actions"], 210)
         self.assertEqual(saved["name"], 444)
         self.assertEqual(saved["path"], 350)
+
+    def test_old_action_widths_are_dropped(self) -> None:
+        self.controller.settings["ui"] = {
+            "column_widths": {
+                "check": 60,
+                "status": 200,
+                "more": 40,
+                "name": 400,
+                "path": 350,
+            },
+        }
+        window = App(self.controller)  # type: ignore[arg-type]
+        self.addCleanup(window.deleteLater)
+
+        self.assertEqual(window.table.columnWidth(COLUMN_STATUS), 200)
+        self.assertEqual(window.table.columnWidth(COLUMN_NAME), 400)
 
     def test_all_columns_have_headers(self) -> None:
         model = self.window.model
 
         expected = {
             COLUMN_CHECK: "Выбор",
-            COLUMN_STATUS: "Статусы",
-            COLUMN_ACTIONS: "Действия",
+            COLUMN_STATUS: "Состояние",
             COLUMN_NAME: "Приложение",
             COLUMN_PATH: "Путь",
         }
@@ -1094,19 +1119,13 @@ class GuiQtTest(unittest.TestCase):
         self.window._on_setting_changed("show_path", False)
         self.assertFalse(header.isHidden())
 
-    def test_context_actions_setting_hides_actions_column(self) -> None:
-        self.assertFalse(self.window.table.isColumnHidden(COLUMN_ACTIONS))
-
-        self.window._on_setting_changed("actions_in_context_menu", True)
-
-        self.assertTrue(self.window.table.isColumnHidden(COLUMN_ACTIONS))
-        self.assertTrue(
-            self.controller.ui_settings()["actions_in_context_menu"]
+    def test_more_button_has_no_separate_column(self) -> None:
+        self.assertNotIn(
+            "more", self.controller.ui_settings()["column_widths"]
         )
-
-        self.window._on_setting_changed("actions_in_context_menu", False)
-
-        self.assertFalse(self.window.table.isColumnHidden(COLUMN_ACTIONS))
+        self.assertEqual(
+            self.window.table.horizontalHeader().count(), 5
+        )
 
     def test_path_column_has_full_target_and_fixed_tooltip(self) -> None:
         model = self.window.model
@@ -1124,10 +1143,9 @@ class GuiQtTest(unittest.TestCase):
         model.set_apps(APPS)
 
         expected = {
-            COLUMN_STATUS: "Активные статусы",
-            COLUMN_NAME: "Название приложения",
+            COLUMN_STATUS: "Активные статусы; клик по иконке меняет состояние",
+            COLUMN_NAME: "Название приложения (F2 — переименовать; «•••» справа — действия)",
             COLUMN_PATH: "Расположение файла",
-            COLUMN_ACTIONS: "Возможные действия",
         }
         for column, tooltip in expected.items():
             with self.subTest(column=column):
@@ -1158,21 +1176,13 @@ class GuiQtTest(unittest.TestCase):
 
         self.assertEqual(emitted, [("show_path", False)])
 
-    def test_settings_dialog_emits_context_actions_toggle(self) -> None:
-        dialog = SettingsDialog({"actions_in_context_menu": True}, self.window)
+    def test_settings_dialog_has_no_actions_column_toggle(self) -> None:
+        dialog = SettingsDialog({}, self.window)
         self.addCleanup(dialog.deleteLater)
 
-        self.assertTrue(dialog.context_actions_checkbox.isChecked())
+        self.assertFalse(hasattr(dialog, "context_actions_checkbox"))
 
-        emitted: list[tuple[str, bool]] = []
-        dialog.setting_changed.connect(
-            lambda key, value: emitted.append((key, value))
-        )
-        dialog.context_actions_checkbox.setChecked(False)
-
-        self.assertEqual(emitted, [("actions_in_context_menu", False)])
-
-    def test_row_menu_matches_actions_column(self) -> None:
+    def test_row_menu_matches_more_column_actions(self) -> None:
         self.window._apply_filter()
         menu = self.window._row_menu(APPS[0])
         self.addCleanup(menu.deleteLater)
@@ -1228,14 +1238,18 @@ class StatusPanelTest(unittest.TestCase):
         self.window._update_counts()
         self.application.processEvents()
 
-    def test_panel_is_hidden_until_selection(self) -> None:
-        self.assertFalse(self.window.status_panel.isVisible())
-        self.assertTrue(self.window.status_hint.isVisible())
+    def test_panel_is_visible_but_disabled_until_selection(self) -> None:
+        self.assertTrue(self.window.status_panel.isVisible())
+        for button in self.window.status_buttons.values():
+            self.assertTrue(button.isVisible())
+            self.assertFalse(button.isEnabled())
+        self.assertFalse(self.window.clear_selection_button.isEnabled())
 
         self._select("a")
 
-        self.assertTrue(self.window.status_panel.isVisible())
-        self.assertFalse(self.window.status_hint.isVisible())
+        for button in self.window.status_buttons.values():
+            self.assertTrue(button.isEnabled())
+        self.assertTrue(self.window.clear_selection_button.isEnabled())
 
     def test_aggregate_reflects_selected_apps(self) -> None:
         self._select("a", "b")
@@ -2024,14 +2038,16 @@ class RowActionsTest(unittest.TestCase):
 
         self.assertIn("launch", stopped)
         self.assertNotIn("launch", running)
+        self.assertIn("close", running)
         self.assertIn("close", running_statuses)
 
-    def test_protected_app_has_no_lock_or_stop(self) -> None:
+    def test_protected_app_has_disabled_close(self) -> None:
         actions = {item.key: item for item in app_row_actions(APPS[1], True)}
         statuses = {item.key: item for item in app_status_actions(APPS[1], True)}
 
         self.assertTrue(APPS[1].is_protected)
         self.assertNotIn("locked", actions)
+        self.assertFalse(actions["close"].enabled)
         self.assertFalse(statuses["close"].enabled)
         self.assertIn("нельзя", statuses["close"].tooltip)
 
@@ -2218,12 +2234,40 @@ class RowActionInteractionTest(unittest.TestCase):
         raise AssertionError(f"нет действия {key} в колонке {column}")
 
     def _action_rect(self, key: str, app_id: str = "one"):
-        for column in (COLUMN_ACTIONS, COLUMN_STATUS):
+        for column in (COLUMN_NAME, COLUMN_STATUS):
             try:
                 return self._rect_in(column, key, app_id)
             except AssertionError:
                 continue
         raise AssertionError(f"нет действия {key}")
+
+    def _more_rect(self, app_id: str = "one"):
+        return self.window.table.app_delegate.more_rect(
+            self._index(COLUMN_NAME, app_id)
+        )
+
+    def _click_more(self, app_id: str = "one") -> None:
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            self._more_rect(app_id).center(),
+        )
+        self.application.processEvents()
+
+    def _menu_action(self, key: str, app_id: str = "one") -> None:
+        app = next(
+            item for item in self.window.model.apps if item.id == app_id
+        )
+        menu = self.window._row_menu(app)
+        self.addCleanup(menu.deleteLater)
+        entry = next(
+            action
+            for action in menu.actions()
+            if not action.isSeparator() and action.data() == key
+        )
+        entry.trigger()
+        self.application.processEvents()
 
     def _click(self, key: str, app_id: str = "one") -> None:
         QTest.mouseClick(
@@ -2237,59 +2281,80 @@ class RowActionInteractionTest(unittest.TestCase):
     def test_icon_rects_fit_their_columns(self) -> None:
         delegate = self.window.table.app_delegate
         status_rects = delegate.action_rects(self._index(COLUMN_STATUS))
-        action_rects = delegate.action_rects(self._index(COLUMN_ACTIONS))
+        name_index = self._index(COLUMN_NAME)
+        more_rects = delegate.action_rects(name_index)
+        name_cell = self.window.table.visualRect(name_index)
         status_cell = self.window.table.visualRect(
             self._index(COLUMN_STATUS)
         )
-        actions_cell = self.window.table.visualRect(
-            self._index(COLUMN_ACTIONS)
-        )
 
         self.assertEqual(status_rects, [])
-        self.assertEqual(len(action_rects), 7)
-        self.assertLessEqual(action_rects[-1][1].right(), actions_cell.right())
+        self.assertEqual(len(more_rects), 1)
+        self.assertEqual(more_rects[0][0].key, "more")
+        self.assertEqual(more_rects[0][1], delegate.more_rect(name_index))
+        self.assertLessEqual(more_rects[0][1].right(), name_cell.right())
         self.assertEqual(
             self.window.table.columnWidth(COLUMN_STATUS),
             status_cell.width(),
         )
 
-    def test_hit_testing_finds_icon_and_gap(self) -> None:
+    def test_hit_testing_finds_more_and_outside(self) -> None:
         delegate = self.window.table.app_delegate
-        index = self._index(COLUMN_ACTIONS)
-        favorite = self._rect_in(COLUMN_ACTIONS, "favorite")
+        index = self._index(COLUMN_NAME)
+        more = delegate.more_rect(index)
+        title_point = QPoint(more.left() - 40, more.center().y())
 
         self.assertEqual(
-            delegate.action_at(index, favorite.center()).key, "favorite"
+            delegate.action_at(index, more.center()).key, "more"
         )
-        last = delegate.action_rects(index)[-1][1]
+        self.assertIsNone(delegate.action_at(index, title_point))
         self.assertIsNone(
-            delegate.action_at(index, last.center() + QPoint(30, 0))
+            delegate.action_at(index, more.bottomRight() + QPoint(1, 1))
         )
 
+    def _spy_menu_request(self) -> list[str]:
+        """Отключить реальное меню и записать запросы из представления."""
+
+        captured: list[str] = []
+        self.window.table.row_menu_requested.disconnect(
+            self.window._on_row_menu
+        )
+        self.window.table.row_menu_requested.connect(
+            lambda app_id, _position: captured.append(app_id)
+        )
+        return captured
+
+    def test_more_click_opens_menu_without_selecting_row(self) -> None:
+        captured = self._spy_menu_request()
+        self._click_more()
+
+        self.assertEqual(captured, ["one"])
+        self.assertEqual(self.controller.selected_ids, set())
+
     def test_click_on_star_toggles_favorite(self) -> None:
-        self._click("favorite")
+        self._menu_action("favorite")
 
         self.assertEqual(self.controller.status_changes, [("one", "favorite", True)])
 
     def test_click_on_eye_toggles_hidden(self) -> None:
-        self._click("hidden")
+        self._menu_action("hidden")
 
         self.assertEqual(self.controller.status_changes, [("one", "hidden", True)])
 
     def test_click_on_lock_toggles_locked(self) -> None:
-        self._click("locked")
+        self._menu_action("locked")
 
         self.assertEqual(self.controller.status_changes, [("one", "locked", True)])
 
     def test_click_on_shield_toggles_admin(self) -> None:
-        self._click("run_as_admin")
+        self._menu_action("run_as_admin")
 
         self.assertEqual(
             self.controller.status_changes, [("one", "run_as_admin", True)]
         )
 
     def test_click_on_play_launches_in_background(self) -> None:
-        self._click("launch")
+        self._menu_action("launch")
 
         self.assertEqual(self.controller.launched, ["one"])
 
@@ -2324,7 +2389,7 @@ class RowActionInteractionTest(unittest.TestCase):
             self.controller.status_changes, [("starred", "favorite", False)]
         )
 
-    def test_active_status_leaves_action_row(self) -> None:
+    def test_active_status_leaves_menu_actions(self) -> None:
         favorite_app = AppInfo(
             id="starred",
             name="Starred",
@@ -2340,17 +2405,14 @@ class RowActionInteractionTest(unittest.TestCase):
                 self._index(COLUMN_STATUS, "starred")
             )
         ]
-        action_keys = [
-            action.key
-            for action, _rect in delegate.action_rects(
-                self._index(COLUMN_ACTIONS, "starred")
-            )
+        menu_keys = [
+            item.key for item in app_row_actions(favorite_app, False)
         ]
 
         self.assertEqual(status_keys, ["favorite"])
-        self.assertNotIn("favorite", action_keys)
+        self.assertNotIn("favorite", menu_keys)
         self.assertEqual(
-            action_keys,
+            menu_keys,
             [
                 "launch",
                 "hidden",
@@ -2361,23 +2423,25 @@ class RowActionInteractionTest(unittest.TestCase):
             ],
         )
 
-    def test_busy_row_blocks_actions(self) -> None:
+    def test_busy_row_does_not_open_more_menu(self) -> None:
         self.window.model.set_app_busy("one", True)
         self.application.processEvents()
+        captured = self._spy_menu_request()
 
-        self._click("favorite")
+        self._click_more()
 
-        self.assertEqual(self.controller.status_changes, [])
+        self.assertEqual(captured, [])
 
-    def test_global_busy_blocks_actions(self) -> None:
+    def test_global_busy_does_not_open_more_menu(self) -> None:
         self.controller.busy = True
+        captured = self._spy_menu_request()
 
-        self._click("favorite")
+        self._click_more()
 
-        self.assertEqual(self.controller.status_changes, [])
+        self.assertEqual(captured, [])
 
     def test_hover_tracks_row_and_action(self) -> None:
-        point = self._action_rect("favorite").center()
+        point = self._more_rect().center()
         event = QMouseEvent(
             QEvent.Type.MouseMove,
             QPointF(point),
@@ -2393,21 +2457,21 @@ class RowActionInteractionTest(unittest.TestCase):
             self._index(COLUMN_STATUS).row(),
         )
         self.assertEqual(
-            self.window.table.app_delegate.hover_action, "favorite"
+            self.window.table.app_delegate.hover_action, "more"
         )
 
         self.window.table.leaveEvent(QEvent(QEvent.Type.Leave))
 
         self.assertEqual(self.window.table.app_delegate.hover_row, -1)
 
-    def test_actions_column_tooltip(self) -> None:
+    def test_more_column_tooltip(self) -> None:
         delegate = self.window.table.app_delegate
-        index = self._index(COLUMN_ACTIONS)
+        index = self._index(COLUMN_NAME)
         action = delegate.action_at(
-            index, self._rect_in(COLUMN_ACTIONS, "launch").center()
+            index, self._rect_in(COLUMN_NAME, "more").center()
         )
 
-        self.assertEqual(action.tooltip, "Запустить приложение")
+        self.assertEqual(action.tooltip, "Действия приложения")
 
     def test_paint_with_hover_does_not_fail(self) -> None:
         self.window.table.app_delegate.set_hover(
@@ -2439,7 +2503,7 @@ class RowActionInteractionTest(unittest.TestCase):
             "gui_qt.QMessageBox.question",
             return_value=QMessageBox.StandardButton.Yes,
         ) as question:
-            self._click("remove", "manual")
+            self._menu_action("remove", "manual")
 
         self.assertEqual(question.call_count, 1)
         self.assertIn("apps.json", question.call_args.args[2])
@@ -2451,7 +2515,7 @@ class RowActionInteractionTest(unittest.TestCase):
             "gui_qt.QMessageBox.question",
             return_value=QMessageBox.StandardButton.No,
         ):
-            self._click("remove", "manual")
+            self._menu_action("remove", "manual")
 
         self.assertEqual(self.controller.removed, [])
 
@@ -2472,6 +2536,15 @@ class RowActionInteractionTest(unittest.TestCase):
         self.application.processEvents()
 
         self.assertEqual(self.controller.renames, [("one", "Новое имя")])
+
+    def test_enter_runs_start_scenario(self) -> None:
+        self.controller.selected_ids.add("one")
+        self.window.table.setFocus()
+
+        QTest.keyClick(self.window.table, Qt.Key.Key_Return)
+        self.application.processEvents()
+
+        self.assertEqual(self.controller.runs, 1)
 
     def test_escape_from_inline_rename_keeps_name(self) -> None:
         self.window.table.setCurrentIndex(self._index(COLUMN_STATUS))
@@ -2568,12 +2641,20 @@ class RowActionInteractionTest(unittest.TestCase):
             )
         )
 
-    def test_action_click_does_not_toggle_selection(self) -> None:
-        self._click("favorite")
+    def test_status_click_does_not_toggle_selection(self) -> None:
+        favorite_app = AppInfo(
+            id="starred",
+            name="Starred",
+            target=EXISTING_TARGET,
+            favorite=True,
+        )
+        self._open([favorite_app])
+        self._click("favorite", "starred")
 
         self.assertEqual(self.controller.selected_ids, set())
         self.assertEqual(
-            self.controller.status_changes, [("one", "favorite", True)]
+            self.controller.status_changes,
+            [("starred", "favorite", False)],
         )
 
     def test_selected_row_is_painted_across_columns(self) -> None:
@@ -2621,27 +2702,21 @@ class RowActionInteractionTest(unittest.TestCase):
         middle = (rects[0][1].left() + rects[-1][1].right()) / 2
         self.assertLessEqual(abs(middle - cell.center().x()), 2)
 
-    def test_actions_are_left_aligned_and_always_visible(self) -> None:
+    def test_more_button_sits_at_name_right_edge(self) -> None:
         self.window.table.app_delegate.set_hover(-1, None)
         self.application.processEvents()
-        index = self._index(COLUMN_ACTIONS)
+        index = self._index(COLUMN_NAME)
 
         rects = self.window.table.app_delegate.action_rects(index)
         cell = self.window.table.visualRect(index)
+        more = rects[0][1]
 
         self.assertEqual(
-            [action.key for action, _rect in rects],
-            [
-                "launch",
-                "favorite",
-                "hidden",
-                "locked",
-                "run_as_admin",
-                "open_location",
-                "rename",
-            ],
+            [action.key for action, _rect in rects], ["more"]
         )
-        self.assertLessEqual(abs(rects[0][1].left() - cell.left()), 6)
+        self.assertEqual(more.width(), MORE_BUTTON_WIDTH)
+        self.assertEqual(more.right(), cell.right())
+        self.assertGreater(more.left(), cell.center().x())
 
     def test_default_icon_columns_fit_their_icons(self) -> None:
         status_app = AppInfo(
@@ -2652,48 +2727,37 @@ class RowActionInteractionTest(unittest.TestCase):
             locked=True,
             run_as_admin=True,
         )
-        manual_app = AppInfo(
-            id="manual-full",
-            name="Manual",
-            target=EXISTING_TARGET,
-            source="manual",
-        )
-        self._open([status_app, manual_app])
+        self._open([status_app])
         self.application.processEvents()
 
         status_width = self.window.table.columnWidth(COLUMN_STATUS)
-        actions_width = self.window.table.columnWidth(COLUMN_ACTIONS)
         expected_status = len(app_status_actions(status_app, False))
-        expected_actions = len(app_row_actions(manual_app, False))
 
         self.assertGreaterEqual(
             status_width, icon_column_width(expected_status)
         )
-        self.assertGreaterEqual(
-            actions_width, icon_column_width(expected_actions)
-        )
         self.assertEqual(expected_status, 3)
-        self.assertEqual(expected_actions, 8)
 
-        index = self._index(COLUMN_ACTIONS, "manual-full")
-        rects = self.window.table.app_delegate.action_rects(index)
+        index = self._index(COLUMN_NAME, "active")
+        more = self.window.table.app_delegate.more_rect(index)
         cell = self.window.table.visualRect(index)
-        self.assertLessEqual(rects[-1][1].right(), cell.right())
+        self.assertEqual(more.right(), cell.right())
+        self.assertGreaterEqual(more.width(), MORE_BUTTON_WIDTH)
 
-    def test_pencil_click_opens_inline_editor(self) -> None:
-        self._click("rename")
+    def test_menu_rename_opens_inline_editor(self) -> None:
+        self._menu_action("rename")
 
         editor = self.window.table.viewport().findChild(QLineEdit)
         self.assertIsNotNone(editor)
         assert editor is not None
         self.assertTrue(editor.isVisible())
 
-        editor.setText("Из ячейки")
+        editor.setText("Из меню")
         QTest.keyClick(editor, Qt.Key.Key_Return)
         self.application.processEvents()
 
         self.assertEqual(
-            self.controller.renames, [("one", "Из ячейки")]
+            self.controller.renames, [("one", "Из меню")]
         )
 
     def test_active_pencil_reopens_editor_and_resets_when_empty(self) -> None:
@@ -2727,30 +2791,34 @@ class RowActionInteractionTest(unittest.TestCase):
                 self._index(COLUMN_STATUS, "custom")
             )
         ]
-        action_keys = [
-            action.key
-            for action, _rect in delegate.action_rects(
-                self._index(COLUMN_ACTIONS, "custom")
-            )
+        current = next(
+            item for item in self.window.model.apps if item.id == "custom"
+        )
+        menu_keys = [
+            item.key for item in app_row_actions(current, False)
         ]
         self.assertNotIn("rename", status_keys)
-        self.assertIn("rename", action_keys)
+        self.assertIn("rename", menu_keys)
 
     def test_size_hint_matches_icon_rows(self) -> None:
         option = QStyleOptionViewItem()
         delegate = self.window.table.app_delegate
-        model = self.window.model
-        actions = app_row_actions(APPS[0], False)
 
-        hint = delegate.sizeHint(option, self._index(COLUMN_ACTIONS))
+        status_hint = delegate.sizeHint(
+            option, self._index(COLUMN_STATUS)
+        )
+        name_hint = delegate.sizeHint(option, self._index(COLUMN_NAME))
 
-        self.assertEqual(hint.width(), icon_column_width(len(actions)))
+        self.assertEqual(
+            status_hint.width(), icon_column_width(0)
+        )
+        self.assertGreaterEqual(name_hint.width(), MORE_BUTTON_WIDTH)
         self.assertGreaterEqual(
             delegate.sizeHint(option, self._index(COLUMN_CHECK)).width(),
             44,
         )
 
-    def test_double_click_header_fits_icon_columns(self) -> None:
+    def test_double_click_header_fits_status_icons(self) -> None:
         app = AppInfo(
             id="active",
             name="Active",
@@ -2762,33 +2830,25 @@ class RowActionInteractionTest(unittest.TestCase):
         self._open([app])
         table = self.window.table
         header = table.horizontalHeader()
-        for column in (COLUMN_STATUS, COLUMN_ACTIONS):
-            table.setColumnWidth(column, 50)
+        table.setColumnWidth(COLUMN_STATUS, 50)
 
-        for column in (COLUMN_STATUS, COLUMN_ACTIONS):
-            x = (
-                header.sectionViewportPosition(column)
-                + header.sectionSize(column)
-                - 1
-            )
-            QTest.mouseDClick(
-                header.viewport(),
-                Qt.MouseButton.LeftButton,
-                Qt.KeyboardModifier.NoModifier,
-                QPoint(x, header.height() // 2),
-            )
-            self.application.processEvents()
+        x = (
+            header.sectionViewportPosition(COLUMN_STATUS)
+            + header.sectionSize(COLUMN_STATUS)
+            - 1
+        )
+        QTest.mouseDClick(
+            header.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(x, header.height() // 2),
+        )
+        self.application.processEvents()
 
-        expected = {
-            COLUMN_STATUS: len(app_status_actions(app, False)),
-            COLUMN_ACTIONS: len(app_row_actions(app, False)),
-        }
-        for column, count in expected.items():
-            self.assertGreaterEqual(
-                table.columnWidth(column),
-                icon_column_width(count),
-                column,
-            )
+        self.assertGreaterEqual(
+            table.columnWidth(COLUMN_STATUS),
+            icon_column_width(len(app_status_actions(app, False))),
+        )
 
     def test_columns_have_faint_separators(self) -> None:
         self.window.table.app_delegate.set_hover(-1, None)

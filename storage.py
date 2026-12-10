@@ -24,7 +24,6 @@ SETTINGS_SCHEMA_VERSION = 1
 COLUMN_WIDTH_DEFAULTS: dict[str, int] = {
     "check": 44,
     "status": 148,
-    "actions": 168,
     "name": 320,
     "path": 300,
 }
@@ -55,7 +54,6 @@ UI_DEFAULTS: dict[str, Any] = {
     "show_log": True,
     "show_path": False,
     "show_checkboxes": True,
-    "actions_in_context_menu": False,
     "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
     "collapsed_groups": dict(COLLAPSED_GROUP_DEFAULTS),
     # Геометрия окна (base64 от QMainWindow.saveGeometry) и размеры частей
@@ -311,13 +309,14 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
 
     raw_ui = normalized.get("ui")
     ui = dict(raw_ui) if isinstance(raw_ui, dict) else {}
+    # Настройка шага 14.5a: колонка «Действия» заменена кнопкой «⋯»,
+    # переключатель больше не нужен. Старое значение убираем из файла.
+    ui.pop("actions_in_context_menu", None)
     for key, default in UI_DEFAULTS.items():
         value = ui.get(key, default)
         ui[key] = value if type(value) is type(default) else default
     raw_widths = ui.get("column_widths")
-    if isinstance(raw_widths, dict) and not {"check", "actions"} <= set(
-        raw_widths
-    ):
+    if isinstance(raw_widths, dict) and "check" not in raw_widths:
         # Старая схема хранила только status/name/path; после перехода на
         # ручные ширины всех колонок начинаем с умолчаний.
         raw_widths = None

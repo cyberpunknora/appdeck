@@ -94,36 +94,40 @@ LOG = logging.getLogger(__name__)
 
 COLUMN_CHECK = 0
 COLUMN_STATUS = 1
-COLUMN_ACTIONS = 2
-COLUMN_NAME = 3
-COLUMN_PATH = 4
-COLUMN_FILLER = 5
+COLUMN_NAME = 2
+COLUMN_PATH = 3
+COLUMN_FILLER = 4
 
-HEADERS = ("Выбор", "Статусы", "Действия", "Приложение", "Путь", "")
+HEADERS = ("Выбор", "Состояние", "Приложение", "Путь", "")
 ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
 REFRESH_STATUS_INTERVAL_MS = 30_000
 CHECK_COLUMN_WIDTH = 56
 COLUMN_WIDTH_DEFAULTS = {
     "check": CHECK_COLUMN_WIDTH,
     "status": 148,
-    "actions": 168,
     "name": 320,
     "path": 300,
 }
 MIN_COLUMN_WIDTH = 40
 COLUMN_WIDTH_SAVE_DELAY_MS = 500
+# Кнопка «•••» живёт в правой части ячейки названия.
+MORE_BUTTON_WIDTH = 30
+MORE_DOT_SIZE = 3
+MORE_DOT_STEP = 5
 
 CELL_TOOLTIPS = {
-    COLUMN_STATUS: "Активные статусы",
-    COLUMN_NAME: "Название приложения",
+    COLUMN_STATUS: "Активные статусы; клик по иконке меняет состояние",
+    COLUMN_NAME: "Название приложения (F2 — переименовать; «•••» справа — действия)",
     COLUMN_PATH: "Расположение файла",
-    COLUMN_ACTIONS: "Возможные действия",
 }
 
-# Две колонки-ряда иконок. «Статусы» — только активные статусы по центру,
-# «Действия» — доступные действия слева. Оба ряда видны всегда, ширина
-# каждой колонки подстраивается под самую длинную ячейку. Заголовки названы,
-# поэтому колонки понятны и без tooltip.
+HEADER_TOOLTIPS = {
+    COLUMN_STATUS: "Состояние: запуск, избранное, скрытие, защита, админ",
+    COLUMN_NAME: "Название приложения: Enter — ПУСК, F2 — переименование",
+}
+
+# «Состояние» — активные статусы по центру ячейки, «•••» — кнопка меню
+# действий в правом краю ячейки названия. Отдельной колонки действий нет.
 ACTION_ICON_SIZE = 18
 ACTION_SPACING = 2
 ACTION_CELL_PADDING = 4
@@ -193,7 +197,6 @@ BATCH_STATUS_BUTTONS = (
     ("locked", "Защита", "lock", ICON_LOCK),
     ("run_as_admin", "Админ", "shield", ICON_ADMIN),
 )
-STATUS_PANEL_HINT = "Отметьте приложения"
 # Сколько шагов истории статусов хранится для кнопок «Назад»/«Вперёд».
 HISTORY_LIMIT = 50
 
@@ -345,7 +348,7 @@ class GroupHeader:
 
 @dataclass(frozen=True)
 class RowAction:
-    """Иконка в колонках-рядах «Статусы» и «Действия».
+    """Иконка в колонке «Состояние» или кнопка меню «⋯».
 
     ``color`` — цвет активного статуса; None — обычное действие, рисуется
     серым. ``enabled`` — можно ли нажать.
@@ -357,6 +360,12 @@ class RowAction:
     color: str | None = None
     enabled: bool = True
     destructive: bool = False
+
+
+def app_more_action() -> RowAction:
+    """Единственная кнопка колонки «⋯»: открыть меню действий строки."""
+
+    return RowAction("more", "more", "Действия приложения")
 
 
 def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
@@ -455,18 +464,31 @@ def _location_available(target: str) -> bool:
 
 
 def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
-    """Доступные действия строки для колонки «Действия».
+    """Доступные действия строки для меню «⋯» и по правому клику.
 
-    Порядок: старт, избранное, скрытие, защита, админ, расположение файла,
-    переименование, удаление. Активированный статус из ряда исчезает и
-    появляется в колонке «Статусы»; нажатие там возвращает его обратно.
-    Карандаш есть только у приложения без пользовательского имени: после
-    переименования он переезжает в «Статусы». Корзина есть только у ручных
-    незащищённых записей.
+    Порядок: запуск или закрытие, избранное, скрытие, защита, админ,
+    расположение файла, переименование, удаление. Активированный статус
+    из меню исчезает: снять его можно повторным нажатием в колонке
+    «Состояние». Карандаш есть только у приложения без пользовательского
+    имени: после переименования он переезжает в «Состояние». Корзина есть
+    только у ручных незащищённых записей.
     """
 
     actions: list[RowAction] = []
-    if not is_running:
+    if is_running:
+        actions.append(
+            RowAction(
+                "close",
+                "stop",
+                (
+                    "Закрыть нельзя: защищено"
+                    if app.is_protected
+                    else "Закрыть приложение"
+                ),
+                enabled=not app.is_protected,
+            )
+        )
+    else:
         actions.append(RowAction("launch", "play", "Запустить приложение"))
     if not app.favorite:
         actions.append(RowAction("favorite", "star", "Добавить в избранное"))
@@ -762,23 +784,12 @@ class SettingsDialog(QDialog):
         )
         main.addWidget(self.show_checkboxes_checkbox)
 
-        self.context_actions_checkbox = QCheckBox(
-            "Действия через контекстное меню (ПКМ)"
-        )
-        self.context_actions_checkbox.setChecked(
-            bool(settings.get("actions_in_context_menu", False))
-        )
-        self.context_actions_checkbox.toggled.connect(
-            self._on_context_actions_toggled
-        )
-        main.addWidget(self.context_actions_checkbox)
-
         hint = QLabel(
             "Журнал остаётся в памяти и не теряется: после включения "
             "видны события текущего сеанса. Строку можно выбирать нажатием; "
-            "колонка галочек только дублирует выбор. Действия по ПКМ "
-            "доступны всегда, переключатель только скрывает колонку "
-            "«Действия». Ширины колонок сохраняются сами."
+            "колонка галочек только дублирует выбор. Действия приложения "
+            "открываются кнопкой «⋯» в строке и по правому клику. Ширины "
+            "колонок сохраняются сами."
         )
         hint.setObjectName("settingsHint")
         hint.setWordWrap(True)
@@ -801,9 +812,6 @@ class SettingsDialog(QDialog):
 
     def _on_show_checkboxes_toggled(self, checked: bool) -> None:
         self.setting_changed.emit("show_checkboxes", checked)
-
-    def _on_context_actions_toggled(self, checked: bool) -> None:
-        self.setting_changed.emit("actions_in_context_menu", checked)
 
 
 class AppTableModel(QAbstractTableModel):
@@ -1086,10 +1094,12 @@ class AppTableModel(QAbstractTableModel):
     ) -> Any:
         if (
             orientation == Qt.Orientation.Horizontal
-            and role == Qt.ItemDataRole.DisplayRole
             and 0 <= section < len(HEADERS)
         ):
-            return HEADERS[section]
+            if role == Qt.ItemDataRole.DisplayRole:
+                return HEADERS[section]
+            if role == Qt.ItemDataRole.ToolTipRole:
+                return HEADER_TOOLTIPS.get(section)
         return None
 
     def data(
@@ -1150,9 +1160,6 @@ class AppTableModel(QAbstractTableModel):
                 return app_status_text(app, app.id in self.running_ids)
             if role == Qt.ItemDataRole.TextAlignmentRole:
                 return int(Qt.AlignmentFlag.AlignCenter)
-        elif column == COLUMN_ACTIONS:
-            if role == Qt.ItemDataRole.TextAlignmentRole:
-                return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         elif column == COLUMN_NAME:
             if role in (
                 Qt.ItemDataRole.DisplayRole,
@@ -1278,11 +1285,11 @@ class AppTableModel(QAbstractTableModel):
 
 
 class AppItemDelegate(QStyledItemDelegate):
-    """Ряды иконок в колонках «Статусы» и «Действия».
+    """Иконки «Состояние» и кнопка меню «⋯» в ячейках строки.
 
-    «Статусы» — активные статусы по центру ячейки, «Действия» — доступные
-    действия по левому краю. Геометрию иконок использует и представление
-    для hit-testing, поэтому она в одном месте.
+    «Состояние» — активные статусы по центру ячейки; «⋯» — одна кнопка
+    меню действий, приглушённая без наведения. Геометрию иконок использует
+    и представление для hit-testing, поэтому она в одном месте.
     """
 
     def __init__(self, view: "AppTableView") -> None:
@@ -1324,7 +1331,7 @@ class AppItemDelegate(QStyledItemDelegate):
         return COLUMN_NAME
 
     def row_actions(self, index: QModelIndex) -> list[RowAction]:
-        """Иконки конкретной колонки-ряда: статусы или действия."""
+        """Иконки состояния или кнопка «•••» в ячейке названия."""
 
         app = index.data(APP_ROLE)
         if not isinstance(app, AppInfo):
@@ -1332,9 +1339,22 @@ class AppItemDelegate(QStyledItemDelegate):
         running = bool(index.data(RUNNING_ROLE))
         if index.column() == COLUMN_STATUS:
             return app_status_actions(app, running)
-        if index.column() == COLUMN_ACTIONS:
-            return app_row_actions(app, running)
+        if index.column() == COLUMN_NAME:
+            return [app_more_action()]
         return []
+
+    def more_rect(self, index: QModelIndex) -> QRect:
+        """Правая область ячейки названия под кнопку «•••»."""
+
+        cell = self.view.visualRect(index)
+        if cell.isEmpty():
+            return QRect()
+        return QRect(
+            cell.right() - MORE_BUTTON_WIDTH + 1,
+            cell.top(),
+            MORE_BUTTON_WIDTH,
+            cell.height(),
+        )
 
     def action_rects(
         self, index: QModelIndex
@@ -1348,11 +1368,11 @@ class AppItemDelegate(QStyledItemDelegate):
         if cell.isEmpty():
             return []
 
+        if index.column() == COLUMN_NAME:
+            return [(actions[0], self.more_rect(index))]
+
         total = len(actions) * ACTION_STEP
-        if index.column() == COLUMN_STATUS:
-            x = cell.center().x() - total // 2
-        else:
-            x = cell.left() + ACTION_CELL_PADDING
+        x = cell.center().x() - total // 2
         result: list[tuple[RowAction, QRect]] = []
         for action in actions:
             result.append((action, QRect(x, cell.top(), ACTION_STEP, cell.height())))
@@ -1372,8 +1392,9 @@ class AppItemDelegate(QStyledItemDelegate):
 
         Обычный делегат меряет только текст, поэтому у колонок с иконками
         и галочкой «подгонка по содержимому» давала почти нулевую ширину.
-        Здесь возвращается реальная ширина ряда: у статусов и действий —
-        по числу иконок, у галочки — не меньше штатной.
+        Здесь возвращается реальная ширина ряда: у статусов —
+        по числу иконок, у галочки — не меньше штатной, у названия —
+        с запасом под кнопку «•••».
         """
 
         base = super().sizeHint(option, index)
@@ -1383,9 +1404,13 @@ class AppItemDelegate(QStyledItemDelegate):
             return QSize(
                 max(CHECK_COLUMN_WIDTH, base.width()), base.height()
             )
-        if index.column() in (COLUMN_STATUS, COLUMN_ACTIONS):
+        if index.column() == COLUMN_STATUS:
             count = len(self.row_actions(index))
             return QSize(icon_column_width(count), base.height())
+        if index.column() == COLUMN_NAME:
+            return QSize(
+                base.width() + MORE_BUTTON_WIDTH, base.height()
+            )
         return base
 
     def createEditor(
@@ -1606,6 +1631,61 @@ class AppItemDelegate(QStyledItemDelegate):
         painter.restore()
         painter.restore()
 
+    def _paint_more_dots(
+        self, painter: QPainter, index: QModelIndex
+    ) -> None:
+        """Три точки в правом краю названия; ярче у выбранной/наведённой строки."""
+
+        app = index.data(APP_ROLE)
+        if not isinstance(app, AppInfo):
+            return
+        rect = self.more_rect(index)
+        if rect.isEmpty():
+            return
+        disabled = bool(index.data(BUSY_ROLE))
+        hovered = (
+            self.hover_row == index.row() and self.hover_action == "more"
+        )
+        selected = bool(index.data(SELECTED_ROLE))
+        color = (
+            ICON_DISABLED
+            if disabled
+            else ICON_TEXT
+            if (hovered or selected)
+            else ICON_MUTED
+        )
+        painter.save()
+        painter.setClipRect(rect)
+        if hovered and not disabled:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(ICON_HOVER_BG))
+            painter.drawRoundedRect(rect.adjusted(4, 4, -4, -4), 4, 4)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color))
+        center = rect.center()
+        for offset in (-MORE_DOT_STEP, 0, MORE_DOT_STEP):
+            painter.drawEllipse(
+                QRect(
+                    center.x() + offset - MORE_DOT_SIZE // 2,
+                    center.y() - MORE_DOT_SIZE // 2,
+                    MORE_DOT_SIZE,
+                    MORE_DOT_SIZE,
+                )
+            )
+        painter.restore()
+
+    def _paint_name(
+        self, painter: QPainter, option: Any, index: QModelIndex
+    ) -> None:
+        """Название с запасом справа под кнопку «•••»."""
+
+        text_option = QStyleOptionViewItem(option)
+        text_option.rect = option.rect.adjusted(0, 0, -MORE_BUTTON_WIDTH, 0)
+        super().paint(painter, text_option, index)
+        self._paint_more_dots(painter, index)
+
     def paint(
         self, painter: QPainter, option: Any, index: QModelIndex
     ) -> None:
@@ -1628,7 +1708,11 @@ class AppItemDelegate(QStyledItemDelegate):
             self._paint_check_indicator(painter, option, index)
             self._paint_separator(painter, option, index)
             return
-        if index.column() not in (COLUMN_STATUS, COLUMN_ACTIONS) or not isinstance(
+        if index.column() == COLUMN_NAME:
+            self._paint_name(painter, option, index)
+            self._paint_separator(painter, option, index)
+            return
+        if index.column() != COLUMN_STATUS or not isinstance(
             app, AppInfo
         ):
             super().paint(painter, option, index)
@@ -1681,7 +1765,7 @@ class AppItemDelegate(QStyledItemDelegate):
     ) -> bool:
         if (
             event.type() == QEvent.Type.ToolTip
-            and index.column() in (COLUMN_STATUS, COLUMN_ACTIONS)
+            and index.column() in (COLUMN_STATUS, COLUMN_NAME)
         ):
             action = self.action_at(index, event.pos())
             if action is not None:
@@ -1708,6 +1792,16 @@ class AppTableView(QTableView):
         self.setItemDelegate(self.app_delegate)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_context_menu)
+        # Заглушка пустого списка или пустого результата поиска. Живёт поверх
+        # viewport и не перехватывает мышь.
+        self.empty_label = QLabel(self.viewport())
+        self.empty_label.setObjectName("emptyState")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        self.empty_label.hide()
         # Протяжка с зажатой ЛКМ: запоминаем целевое состояние первого
         # нажатия и дальше не переключаем, а выставляем его же.
         self._drag_active = False
@@ -1724,10 +1818,24 @@ class AppTableView(QTableView):
         index = self.indexAt(position)
         if not index.isValid() or index.column() not in (
             COLUMN_STATUS,
-            COLUMN_ACTIONS,
+            COLUMN_NAME,
         ):
             return index, None
         return index, self.app_delegate.action_at(index, position)
+
+    def set_empty_text(self, text: str) -> None:
+        """Показать заглушку пустого списка или скрыть её."""
+
+        self.empty_label.setText(text)
+        self.empty_label.setVisible(bool(text))
+        self._place_empty_label()
+
+    def _place_empty_label(self) -> None:
+        self.empty_label.setGeometry(self.viewport().rect())
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self._place_empty_label()
 
     def mouseMoveEvent(self, event: Any) -> None:
         position = event.position().toPoint()
@@ -1865,6 +1973,19 @@ class AppTableView(QTableView):
                 return
             index, action = self._index_action(position)
             app = index.data(APP_ROLE) if index.isValid() else None
+            if (
+                action is not None
+                and action.key == "more"
+                and isinstance(app, AppInfo)
+            ):
+                # Кнопка «⋯» открывает меню строки и не трогает галочку.
+                if index.data(BUSY_ROLE):
+                    return
+                self.setCurrentIndex(index)
+                self.row_menu_requested.emit(
+                    app.id, self.viewport().mapToGlobal(position)
+                )
+                return
             if (
                 action is not None
                 and action.enabled
@@ -2038,10 +2159,6 @@ class App(QMainWindow):
         actions.addWidget(self.history_forward)
 
         actions.addSpacing(12)
-        self.status_hint = QLabel(STATUS_PANEL_HINT)
-        self.status_hint.setObjectName("statusHint")
-        actions.addWidget(self.status_hint)
-
         self.status_panel = QWidget()
         status_layout = QHBoxLayout(self.status_panel)
         status_layout.setContentsMargins(0, 0, 0, 0)
@@ -2069,7 +2186,6 @@ class App(QMainWindow):
         self.clear_selection_button.setText("Снять выбор")
         self.clear_selection_button.clicked.connect(self._on_clear_selection)
         status_layout.addWidget(self.clear_selection_button)
-        self.status_panel.setVisible(False)
         actions.addWidget(self.status_panel)
 
         actions.addStretch(1)
@@ -2157,7 +2273,7 @@ class App(QMainWindow):
             ("Ctrl+L", lambda: self._toggle_selected_status("locked")),
             ("Ctrl+H", lambda: self._toggle_selected_status("hidden")),
             ("Ctrl+Shift+A", lambda: self._toggle_selected_status("run_as_admin")),
-            ("Ctrl+Return", self._shortcut_launch),
+            ("Return", self._on_start),
             ("Delete", self._shortcut_remove),
             ("Space", self._shortcut_toggle_selection),
             ("Ctrl+A", self._shortcut_select_all),
@@ -2180,15 +2296,6 @@ class App(QMainWindow):
         app = self._current_app()
         if app is not None:
             self._start_rename(app)
-
-    def _shortcut_launch(self) -> None:
-        app = self._current_app()
-        if app is None:
-            return
-        if app.id in self.model.running_ids:
-            self._close_app(app)
-        else:
-            self._launch_app(app)
 
     def _shortcut_remove(self) -> None:
         app = self._current_app()
@@ -2281,14 +2388,14 @@ class App(QMainWindow):
             QLabel#settingsHint {
                 color: #57606a;
             }
+            QLabel#emptyState {
+                color: #8c959f;
+                font-size: 11pt;
+            }
             QPushButton:disabled, QToolButton:disabled {
                 color: #8c959f;
                 background: #f6f8fa;
                 border-color: #e1e4e8;
-            }
-            QLabel#statusHint {
-                color: #8c959f;
-                padding: 0 4px;
             }
             QToolButton#statusButton {
                 padding: 4px 8px;
@@ -2458,6 +2565,7 @@ class App(QMainWindow):
             groups, effective_collapsed, set(self.controller.selected_ids)
         )
         self._apply_group_spans()
+        self._update_empty_state()
 
         if current is not None:
             row = self.model.app_row(current.id)
@@ -2480,6 +2588,21 @@ class App(QMainWindow):
             if self.model.group_at(row) is not None:
                 self.table.setSpan(row, 0, 1, self.model.columnCount())
                 self.table.setRowHeight(row, GROUP_ROW_HEIGHT)
+
+    def _update_empty_state(self) -> None:
+        """Заглушка, когда таблица пуста или поиск ничего не нашёл."""
+
+        if self.model.rowCount() > 0:
+            self.table.set_empty_text("")
+            return
+        query = self.search_edit.text().strip()
+        if query:
+            text = f"Ничего не найдено по запросу «{query}»."
+        elif self.controller.busy:
+            text = "Обновление списка приложений…"
+        else:
+            text = "Список приложений пуст.\nНажмите «Обновить список»."
+        self.table.set_empty_text(text)
 
     def _on_group_toggled(self, key: str) -> None:
         """Клик по заголовку группы: свернуть или развернуть."""
@@ -2541,7 +2664,6 @@ class App(QMainWindow):
         return (
             (COLUMN_CHECK, "check"),
             (COLUMN_STATUS, "status"),
-            (COLUMN_ACTIONS, "actions"),
             (COLUMN_NAME, "name"),
             (COLUMN_PATH, "path"),
         )
@@ -2554,8 +2676,9 @@ class App(QMainWindow):
             widths = {}
         # Старые настройки знали только status/name/path. После перехода на
         # ручные ширины всех колонок начинаем с умолчаний, а не с прежних
-        # значений, рассчитанных автоматикой.
-        if "check" not in widths or "actions" not in widths:
+        # значений, рассчитанных автоматикой. Ширины удалённых колонок
+        # (`actions`, `more`) просто не используются.
+        if "check" not in widths:
             widths = {}
         self._applying_column_widths = True
         try:
@@ -2624,17 +2747,25 @@ class App(QMainWindow):
         return [app for app in self.controller.apps if app.id in selected]
 
     def _update_status_panel(self, busy: bool | None = None) -> None:
-        """Показать панель при выборе и обновить агрегаты кнопок."""
+        """Обновить панель массовых статусов и агрегаты кнопок.
+
+        Кнопки видны всегда, как «Назад»/«Вперёд»: при пустом выборе они
+        просто неактивны.
+        """
 
         selected = self._selected_apps()
-        visible = bool(selected)
-        self.status_hint.setVisible(not visible)
-        self.status_panel.setVisible(visible)
-        if not visible:
-            return
-
         if busy is None:
             busy = self.controller.busy
+        if not selected:
+            for _key, _label, _icon, _color in BATCH_STATUS_BUTTONS:
+                button = self.status_buttons[_key]
+                button.setEnabled(False)
+                button.setToolTip("Отметьте приложения")
+                self._set_aggregate(button, "none")
+            self.clear_selection_button.setEnabled(False)
+            self.clear_selection_button.setToolTip("Снять выбор")
+            return
+
         for key, label, _icon, _color in BATCH_STATUS_BUTTONS:
             button = self.status_buttons[key]
             targets = selected
@@ -2876,7 +3007,7 @@ class App(QMainWindow):
     # ------------------------------------------------- быстрые действия
 
     def _row_menu(self, app: AppInfo) -> QMenu:
-        """Меню ПКМ: те же действия, что и в колонке «Действия»."""
+        """Меню «⋯» и ПКМ: действия строки из ``app_row_actions``."""
 
         menu = QMenu(self.table)
         for action in app_row_actions(
@@ -3192,11 +3323,6 @@ class App(QMainWindow):
         self.table.setColumnHidden(
             COLUMN_CHECK,
             not bool(settings.get("show_checkboxes", True)),
-        )
-        # Действия можно держать в колонке или вызывать только по ПКМ.
-        self.table.setColumnHidden(
-            COLUMN_ACTIONS,
-            bool(settings.get("actions_in_context_menu", False)),
         )
         # Заголовки названы и видны всегда: по ним же двойной щелчок
         # подгоняет ширину колонки под содержимое.

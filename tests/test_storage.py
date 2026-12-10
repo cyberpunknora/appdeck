@@ -140,7 +140,7 @@ class NormalizeSettingsTest(StorageTestBase):
                     "column_widths": {
                         "check": 60,
                         "status": 150,
-                        "actions": 180,
+                        "name": 280,
                         "path": True,
                         "bogus": 100,
                     }
@@ -149,7 +149,7 @@ class NormalizeSettingsTest(StorageTestBase):
         )
 
         expected = dict(COLUMN_WIDTH_DEFAULTS)
-        expected.update(check=60, status=150, actions=180, path=300)
+        expected.update(check=60, status=150, name=280, path=300)
         self.assertEqual(normalized["ui"]["column_widths"], expected)
 
     def test_column_widths_are_clamped(self) -> None:
@@ -159,7 +159,7 @@ class NormalizeSettingsTest(StorageTestBase):
                     "column_widths": {
                         "check": 44,
                         "status": 1,
-                        "actions": 168,
+                        "name": 1,
                         "path": 100_000,
                     }
                 }
@@ -169,9 +169,41 @@ class NormalizeSettingsTest(StorageTestBase):
         expected = dict(COLUMN_WIDTH_DEFAULTS)
         expected.update(
             status=MIN_COLUMN_WIDTH,
+            name=MIN_COLUMN_WIDTH,
             path=MAX_COLUMN_WIDTH,
         )
         self.assertEqual(normalized["ui"]["column_widths"], expected)
+
+    def test_old_action_widths_are_dropped(self) -> None:
+        normalized = normalize_settings(
+            {
+                "ui": {
+                    "column_widths": {
+                        "check": 60,
+                        "status": 200,
+                        "actions": 210,
+                        "more": 40,
+                        "name": 400,
+                        "path": 350,
+                    }
+                }
+            }
+        )
+
+        widths = normalized["ui"]["column_widths"]
+        self.assertNotIn("actions", widths)
+        self.assertNotIn("more", widths)
+        self.assertEqual(widths["check"], 60)
+        self.assertEqual(widths["status"], 200)
+        self.assertEqual(widths["name"], 400)
+        self.assertEqual(widths["path"], 350)
+
+    def test_obsolete_context_actions_setting_is_dropped(self) -> None:
+        normalized = normalize_settings(
+            {"ui": {"actions_in_context_menu": True}}
+        )
+
+        self.assertNotIn("actions_in_context_menu", normalized["ui"])
 
     def test_legacy_column_widths_reset_to_defaults(self) -> None:
         normalized = normalize_settings(
