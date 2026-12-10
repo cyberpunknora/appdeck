@@ -76,6 +76,57 @@ class ControllerEvent:
     payload: Any = None
 
 
+@dataclass(frozen=True)
+class AppGroup:
+    """Группа приложений для таблицы: ключ и входящие в неё записи."""
+
+    key: str
+    apps: tuple[AppInfo, ...]
+
+
+APP_GROUP_ORDER = storage.APP_GROUP_KEYS
+ALL_GROUP_KEY = storage.ALL_GROUP_KEY
+
+
+def app_group_key(app: AppInfo, is_running: bool = False) -> str:
+    """Единственная группа приложения по приоритету.
+
+    Порядок важен: скрытое не показывается в основных группах, запущенное
+    важнее избранного, избранное — системного. Отдельной группы для
+    защищённых больше нет: защита остаётся свойством приложения, а строка
+    попадает в «Системные» или «Пользовательские». Благодаря правилу
+    каждая строка встречается ровно в одном месте списка.
+    """
+
+    if app.hidden:
+        return "hidden"
+    if is_running:
+        return "running"
+    if app.favorite:
+        return "favorite"
+    if app.system:
+        return "system"
+    return "other"
+
+
+def group_apps(
+    apps: Iterable[AppInfo], running_ids: Iterable[str] = ()
+) -> list[AppGroup]:
+    """Разложить приложения по группам в порядке вывода, без пустых групп."""
+
+    running = set(running_ids)
+    buckets: dict[str, list[AppInfo]] = {
+        key: [] for key in APP_GROUP_ORDER
+    }
+    for app in apps:
+        buckets[app_group_key(app, app.id in running)].append(app)
+    return [
+        AppGroup(key, tuple(buckets[key]))
+        for key in APP_GROUP_ORDER
+        if buckets[key]
+    ]
+
+
 def _close_message(app: AppInfo, outcome: CloseOutcome) -> tuple[bool, str]:
     """Текст результата закрытия одного приложения для журнала."""
 
@@ -173,6 +224,10 @@ class AppController:
                 ]
                 valid_ids = {app.id for app in self.apps}
                 self.selected_ids &= valid_ids
+                # Скрытые приложения не участвуют в массовом ПУСК без
+                # явного выбора: старая галочка не должна закрыть их молча.
+                hidden_ids = {app.id for app in self.apps if app.hidden}
+                self.selected_ids -= hidden_ids
                 self.last_refresh_at = refreshed_at
 
             self.save_settings()
@@ -238,7 +293,8 @@ class AppController:
 
         Поиск идёт по обоим именам без учёта регистра: после переименования
         пользователь может помнить как старое название, так и новое.
-        Скрытые приложения остаются в списке до шага 14 (группа «Скрытые»).
+        Скрытые приложения тоже возвращаются: представление раскладывает
+        их в отдельную группу «Скрытые».
         """
 
         with self._lock:
@@ -287,6 +343,10 @@ class AppController:
                 self.settings, app_id, key, value
             ):
                 return False
+            # Скрытие снимает галочку: скрытое приложение не должно
+            # закрываться массовым ПУСК без явного выбора.
+            if key == "hidden" and value:
+                self.selected_ids.discard(app_id)
             self._remerge_apps()
 
         saved = self.save_settings()
@@ -888,6 +948,8 @@ class AppController:
             return False
         if key == "column_widths":
             value = storage.normalize_column_widths(value)
+        elif key == "collapsed_groups":
+            value = storage.normalize_collapsed_groups(value)
 
         with self._lock:
             raw_ui = self.settings.get("ui")

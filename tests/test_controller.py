@@ -21,8 +21,15 @@ from app_control import (
     RunningApplication,
     apply_actions,
 )
-from controller import AppController, ControllerEvent, ManualAppError
+from controller import (
+    AppController,
+    ControllerEvent,
+    ManualAppError,
+    app_group_key,
+    group_apps,
+)
 from storage import (
+    COLLAPSED_GROUP_DEFAULTS,
     COLUMN_WIDTH_DEFAULTS,
     SETTINGS_SCHEMA_VERSION,
     load_apps_config,
@@ -276,6 +283,54 @@ class SelectionTest(ControllerTestBase):
         self.assertEqual([app.id for app in controller.visible_apps("блок")], [NOTEPAD.id])
         self.assertEqual([app.id for app in controller.visible_apps("  ")], [NOTEPAD.id, CALC.id])
         self.assertEqual(controller.visible_apps("нет такого"), [])
+
+
+class AppGroupTest(unittest.TestCase):
+    """Правило принадлежности и порядок групп."""
+
+    def test_priority_hidden_running_favorite_system_other(self) -> None:
+        apps = [
+            AppInfo(id="fav", name="F", target=r"C:\f.exe", favorite=True),
+            AppInfo(id="run", name="R", target=r"C:\r.exe"),
+            AppInfo(
+                id="prot", name="P", target=r"C:\p.exe", protected=True
+            ),
+            AppInfo(
+                id="locked", name="L", target=r"C:\l.exe", locked=True
+            ),
+            AppInfo(id="sys", name="S", target=r"C:\s.exe", system=True),
+            AppInfo(id="other", name="O", target=r"C:\o.exe"),
+            AppInfo(
+                id="hid",
+                name="H",
+                target=r"C:\h.exe",
+                hidden=True,
+                favorite=True,
+            ),
+        ]
+
+        self.assertEqual(app_group_key(apps[0], True), "running")
+        self.assertEqual(app_group_key(apps[1], True), "running")
+        self.assertEqual(app_group_key(apps[2], False), "other")
+        self.assertEqual(app_group_key(apps[3], False), "other")
+        self.assertEqual(app_group_key(apps[4], False), "system")
+        self.assertEqual(app_group_key(apps[5], False), "other")
+        self.assertEqual(app_group_key(apps[6], True), "hidden")
+
+        groups = group_apps(apps, {"run", "hid"})
+        self.assertEqual(
+            [group.key for group in groups],
+            ["running", "favorite", "other", "system", "hidden"],
+        )
+        self.assertEqual(
+            [app.id for app in groups[-1].apps], ["hid"]
+        )
+
+    def test_empty_groups_are_omitted(self) -> None:
+        groups = group_apps([NOTEPAD], set())
+
+        self.assertEqual([group.key for group in groups], ["other"])
+        self.assertEqual(groups[0].apps, (NOTEPAD,))
 
 
 class ManualAppTest(ControllerTestBase):
@@ -891,6 +946,7 @@ class SettingsTest(ControllerTestBase):
                 "show_checkboxes": True,
                 "actions_in_context_menu": False,
                 "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
+                "collapsed_groups": dict(COLLAPSED_GROUP_DEFAULTS),
             },
         )
 
@@ -949,6 +1005,31 @@ class SettingsTest(ControllerTestBase):
         controller = self.make_controller()
 
         self.assertFalse(controller.set_ui_setting("column_widths", 300))
+        self.assertFalse(self.settings_path.exists())
+
+    def test_collapsed_groups_are_normalized_before_save(self) -> None:
+        controller = self.make_controller()
+
+        self.assertTrue(
+            controller.set_ui_setting(
+                "collapsed_groups",
+                {"hidden": False, "other": True, "favorite": "да", "x": 1},
+            )
+        )
+
+        expected = dict(COLLAPSED_GROUP_DEFAULTS)
+        expected.update(hidden=False, other=True)
+        raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(raw["ui"]["collapsed_groups"], expected)
+        self.assertEqual(
+            self.make_controller().ui_settings()["collapsed_groups"],
+            expected,
+        )
+
+    def test_collapsed_groups_reject_non_dict(self) -> None:
+        controller = self.make_controller()
+
+        self.assertFalse(controller.set_ui_setting("collapsed_groups", True))
         self.assertFalse(self.settings_path.exists())
 
 
@@ -1025,6 +1106,30 @@ class AppStateTest(ControllerTestBase):
         controller.set_app_status("notepad", "favorite", True)
 
         self.assertTrue(controller.is_selected("notepad"))
+
+    def test_hiding_clears_selection(self) -> None:
+        controller = self.start_with([NOTEPAD])
+        controller.toggle("notepad")
+
+        self.assertTrue(
+            controller.set_app_status("notepad", "hidden", True)
+        )
+
+        self.assertFalse(controller.is_selected("notepad"))
+        self.assertEqual(
+            load_settings(self.settings_path)["selected_ids"], []
+        )
+
+    def test_loading_drops_hidden_apps_from_selection(self) -> None:
+        controller = self.start_with(
+            [NOTEPAD, CALC],
+            {
+                "selected_ids": ["notepad", "calc"],
+                "app_state": {"notepad": {"hidden": True}},
+            },
+        )
+
+        self.assertEqual(controller.selected_ids, {"calc"})
 
     def test_status_rejects_unknown_field_app_and_type(self) -> None:
         controller = self.start_with([NOTEPAD])

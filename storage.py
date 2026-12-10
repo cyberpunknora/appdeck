@@ -31,6 +31,23 @@ COLUMN_WIDTH_DEFAULTS: dict[str, int] = {
 MIN_COLUMN_WIDTH = 40
 MAX_COLUMN_WIDTH = 4000
 
+# Группы списка приложений. Порядок — порядок вывода в таблице; правило
+# принадлежности живёт в controller, здесь только имена ключей и состояние
+# свёрнутости по умолчанию. «Все» — не корзина приложений, а общий
+# заголовок над остальными группами.
+ALL_GROUP_KEY = "all"
+APP_GROUP_KEYS = (
+    "running",
+    "favorite",
+    "other",
+    "system",
+    "hidden",
+)
+COLLAPSED_GROUP_DEFAULTS: dict[str, bool] = {
+    ALL_GROUP_KEY: False,
+    **{key: key == "hidden" for key in APP_GROUP_KEYS},
+}
+
 # Настройки интерфейса: ключ → безопасное умолчание. Тип умолчания задаёт
 # допустимый тип значения. Список расширяется следующими шагами (тема),
 # старые файлы без секции ui получают умолчания при загрузке.
@@ -40,6 +57,7 @@ UI_DEFAULTS: dict[str, Any] = {
     "show_checkboxes": True,
     "actions_in_context_menu": False,
     "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
+    "collapsed_groups": dict(COLLAPSED_GROUP_DEFAULTS),
 }
 
 # Пользовательские статусы приложений. Хранятся в settings.json → app_state
@@ -223,6 +241,24 @@ def set_app_state_value(
     return True
 
 
+def normalize_collapsed_groups(value: Any) -> dict[str, bool]:
+    """Состояние свёрнутости групп: известные ключи, только bool.
+
+    Файл настроек мог быть записан старой версией без этой секции или
+    испорчен вручную. Недостающие группы получают умолчание (свёрнуты
+    только «Скрытые»), неизвестные ключи отбрасываются.
+    """
+
+    collapsed = dict(COLLAPSED_GROUP_DEFAULTS)
+    if not isinstance(value, dict):
+        return collapsed
+    for key, default in COLLAPSED_GROUP_DEFAULTS.items():
+        item = value.get(key, default)
+        if type(item) is bool:
+            collapsed[key] = item
+    return collapsed
+
+
 def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     """Привести настройки к текущей схеме, не теряя незнакомые ключи.
 
@@ -247,6 +283,9 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         # ручные ширины всех колонок начинаем с умолчаний.
         raw_widths = None
     ui["column_widths"] = normalize_column_widths(raw_widths)
+    ui["collapsed_groups"] = normalize_collapsed_groups(
+        ui.get("collapsed_groups")
+    )
     normalized["ui"] = ui
 
     normalized["app_state"] = normalize_app_state(

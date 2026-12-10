@@ -38,8 +38,11 @@ from controller import AppController, ControllerEvent, ManualAppError  # noqa: E
 from gui_qt import (  # noqa: E402
     ACTION_ICON_SIZE,
     ACTION_SPACING,
+    ALL_GROUP_KEY,
     APP_ROLE,
     BUSY_ROLE,
+    CHECK_BOX_LEFT,
+    CHECK_BOX_SIZE,
     COLUMN_ACTIONS,
     COLUMN_CHECK,
     COLUMN_NAME,
@@ -209,6 +212,21 @@ class FakeController:
                 "name": widths.get("name", 320),
                 "path": widths.get("path", 300),
             },
+            "collapsed_groups": {
+                key: bool(
+                    (ui.get("collapsed_groups") or {}).get(
+                        key, key == "hidden"
+                    )
+                )
+                for key in (
+                    "all",
+                    "running",
+                    "favorite",
+                    "other",
+                    "system",
+                    "hidden",
+                )
+            },
         }
 
     def set_ui_setting(self, key: str, value: Any) -> bool:
@@ -220,7 +238,7 @@ class FakeController:
         ):
             if not isinstance(value, bool):
                 return False
-        elif key == "column_widths":
+        elif key in ("column_widths", "collapsed_groups"):
             if not isinstance(value, dict):
                 return False
         else:
@@ -310,18 +328,24 @@ class GuiQtTest(unittest.TestCase):
     def test_filter_fills_model_and_search_narrows_it(self) -> None:
         self.window._apply_filter()
 
-        self.assertEqual(self.window.model.rowCount(), 2)
+        # «Все» и «Пользовательские»: по заголовку и строке.
+        self.assertEqual(self.window.model.rowCount(), 4)
         self.assertEqual(self.window.visible_ids, ["one", "two"])
+        self.assertEqual(self.window.model.group_at(0).key, "all")
+        self.assertEqual(self.window.model.group_at(1).key, "other")
 
         self.window.search_edit.setText("блок")
-        self.assertEqual(self.window.model.rowCount(), 1)
+        self.assertEqual(self.window.model.rowCount(), 3)
+        row = self.window.model.app_row("one")
+        assert row is not None
         self.assertEqual(
-            self.window.model.data(self.window.model.index(0, COLUMN_NAME)),
+            self.window.model.data(self.window.model.index(row, COLUMN_NAME)),
             "Блокнот",
         )
+        self.assertEqual(self.window.model.group_at(1).key, "other")
 
         self.window.search_edit.clear()
-        self.assertEqual(self.window.model.rowCount(), 2)
+        self.assertEqual(self.window.model.rowCount(), 4)
 
     def test_checkbox_goes_through_controller(self) -> None:
         model: AppTableModel = self.window.model
@@ -351,10 +375,11 @@ class GuiQtTest(unittest.TestCase):
         self.window.show()
         self.application.processEvents()
 
-        index = self.window.model.index(0, COLUMN_CHECK)
+        row = self.window.model.app_row("one")
+        assert row is not None
+        index = self.window.model.index(row, COLUMN_CHECK)
         rect = self.window.table.visualRect(index)
         self.assertFalse(rect.isEmpty())
-
         QTest.mouseClick(
             self.window.table.viewport(),
             Qt.MouseButton.LeftButton,
@@ -419,7 +444,9 @@ class GuiQtTest(unittest.TestCase):
             window._poll_events()
             self.application.processEvents()
 
-            index = window.model.index(0, COLUMN_CHECK)
+            row = window.model.app_row("one")
+            assert row is not None
+            index = window.model.index(row, COLUMN_CHECK)
             rect = window.table.visualRect(index)
             QTest.mouseClick(
                 window.table.viewport(),
@@ -492,7 +519,9 @@ class GuiQtTest(unittest.TestCase):
             lambda app_id, position: captured.append((app_id, position))
         )
 
-        index = self.window.model.index(0, COLUMN_NAME)
+        row = self.window.model.app_row("one")
+        assert row is not None
+        index = self.window.model.index(row, COLUMN_NAME)
         point = self.window.table.visualRect(index).center()
         self.window.table._on_context_menu(point)
 
@@ -508,7 +537,9 @@ class GuiQtTest(unittest.TestCase):
             lambda app_id, _position: captured.append(app_id)
         )
 
-        index = self.window.model.index(0, COLUMN_NAME)
+        row = self.window.model.app_row("one")
+        assert row is not None
+        index = self.window.model.index(row, COLUMN_NAME)
         self.window.table._on_context_menu(
             self.window.table.visualRect(index).center()
         )
@@ -592,9 +623,11 @@ class GuiQtTest(unittest.TestCase):
         self.application.processEvents()
 
         self.assertEqual(self.controller.renames, [("one", "Новое имя")])
+        row = self.window.model.app_row("one")
+        assert row is not None
         self.assertEqual(
             self.window.model.data(
-                self.window.model.index(0, COLUMN_NAME)
+                self.window.model.index(row, COLUMN_NAME)
             ),
             "Новое имя",
         )
@@ -644,9 +677,11 @@ class GuiQtTest(unittest.TestCase):
 
         self.assertEqual(self.controller.renames, [])
         self.assertEqual(self.controller.reset_names, ["custom"])
+        row = self.window.model.app_row("custom")
+        assert row is not None
         self.assertEqual(
             self.window.model.data(
-                self.window.model.index(0, COLUMN_NAME)
+                self.window.model.index(row, COLUMN_NAME)
             ),
             "Исходное",
         )
@@ -727,41 +762,34 @@ class GuiQtTest(unittest.TestCase):
         information.assert_called_once()
         self.assertIn("не найдено", information.call_args.args[2])
 
-    def test_refresh_button_is_icon_only_with_30s_label_timer(self) -> None:
-        self.assertEqual(self.window.refresh_button.text(), "")
-        self.assertFalse(self.window.refresh_button.icon().isNull())
-        self.assertIn("Обновлено:", self.window.status_label.text())
-        self.assertIn("ещё не обновлялось", self.window.status_label.text())
+    def test_refresh_button_is_text_with_update_label(self) -> None:
+        self.assertEqual(self.window.refresh_button.text(), "Обновить список")
+        self.assertIn("Обновлено:", self.window.refresh_label.text())
+        self.assertIn("ещё не обновлялось", self.window.refresh_label.text())
         self.assertEqual(self.window.refresh_timer.interval(), 30_000)
 
-    def test_status_bar_uses_controller_timestamp(self) -> None:
+    def test_update_label_uses_controller_timestamp(self) -> None:
         self.controller.last_refresh_at = datetime.now(timezone.utc)
         self.window._update_refresh_label()
 
-        text = self.window.status_label.text()
+        text = self.window.refresh_label.text()
         self.assertIn("Обновлено:", text)
         self.assertIn("только что", text)
-        self.assertIn("Обновлено:", self.window.status_label.toolTip())
+        self.assertIn("Обновлено:", self.window.refresh_label.toolTip())
 
-    def test_status_bar_counts_and_colors(self) -> None:
+    def test_selected_label_shows_count(self) -> None:
         self.window._apply_filter()
         self.controller.selected_ids.add("one")
         self.window._update_counts()
 
-        text = self.window.status_label.text()
-        self.assertIn(
-            'Найдено приложений:</span> <span style="color:#57606a">2</span>',
-            text,
-        )
-        self.assertIn(
-            'Выбрано:</span> <span style="color:#57606a">1</span>',
-            text,
-        )
+        text = self.window.selected_label.text()
+        self.assertIn('Выбрано:</span> <span style="color:#57606a">1</span>', text)
         self.assertIn("#24292f", text)
-        self.assertTrue(
-            self.window.status_label.alignment()
-            & Qt.AlignmentFlag.AlignCenter
-        )
+
+    def test_status_row_is_gone(self) -> None:
+        self.assertFalse(hasattr(self.window, "status_label"))
+        self.assertFalse(hasattr(self.window, "select_all_button"))
+        self.assertFalse(hasattr(self.window, "clear_all_button"))
 
     def test_settings_button_is_icon_only_and_enabled(self) -> None:
         self.assertTrue(self.window.settings_button.isEnabled())
@@ -1057,6 +1085,455 @@ class GuiQtTest(unittest.TestCase):
         )
 
 
+class GroupingTest(unittest.TestCase):
+    """Группы: порядок, счётчики, сворачивание и выбор видимых."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.apps = [
+            AppInfo(
+                id="fav",
+                name="Избранное",
+                target=r"C:\fav.exe",
+                favorite=True,
+            ),
+            AppInfo(id="run", name="Запущенное", target=r"C:\run.exe"),
+            AppInfo(
+                id="prot",
+                name="Защищённое",
+                target=r"C:\prot.exe",
+                protected=True,
+            ),
+            AppInfo(
+                id="sys",
+                name="Системное",
+                target=r"C:\sys.exe",
+                system=True,
+            ),
+            AppInfo(id="plain", name="Пользовательское", target=r"C:\plain.exe"),
+            AppInfo(
+                id="hid",
+                name="Скрытое",
+                target=r"C:\hid.exe",
+                hidden=True,
+            ),
+        ]
+        self.controller = FakeController(self.apps)
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window.resize(1000, 500)
+        self.window.model.set_running({"run"})
+        self.window._apply_filter()
+        self.window.show()
+        self.application.processEvents()
+
+    def tearDown(self) -> None:
+        self.window.close()
+        self.window.deleteLater()
+
+    def _headers(self):
+        model = self.window.model
+        return [
+            header
+            for row in range(model.rowCount())
+            if (header := model.group_at(row)) is not None
+        ]
+
+    def _group_of(self, app_id: str) -> str | None:
+        model = self.window.model
+        row = model.app_row(app_id)
+        if row is None:
+            return None
+        for number in range(row, -1, -1):
+            header = model.group_at(number)
+            if header is not None:
+                return header.key
+        return None
+
+    def test_groups_are_ordered_with_counters(self) -> None:
+        headers = self._headers()
+
+        self.assertEqual(
+            [header.key for header in headers],
+            ["all", "running", "favorite", "other", "system", "hidden"],
+        )
+        self.assertEqual(
+            [header.text for header in headers],
+            [
+                "Все (6)",
+                "Запущенные (1)",
+                "Избранное (1)",
+                "Пользовательские (2)",
+                "Системные (1)",
+                "Скрытые (1)",
+            ],
+        )
+        self.assertEqual(self._group_of("fav"), "favorite")
+        self.assertEqual(self._group_of("run"), "running")
+        # Отдельной группы защищённых больше нет.
+        self.assertEqual(self._group_of("prot"), "other")
+        self.assertEqual(self._group_of("sys"), "system")
+        self.assertEqual(self._group_of("plain"), "other")
+
+    def test_hidden_group_is_collapsed_by_default(self) -> None:
+        headers = {header.key: header for header in self._headers()}
+
+        self.assertFalse(headers["other"].collapsed)
+        self.assertTrue(headers["hidden"].collapsed)
+        self.assertIsNone(self.window.model.app_row("hid"))
+        self.assertNotIn("hid", [app.id for app in self.window.model.apps])
+
+    def test_group_click_toggles_and_saves(self) -> None:
+        model = self.window.model
+        row = next(
+            number
+            for number in range(model.rowCount())
+            if (header := model.group_at(number)) is not None
+            and header.key == "other"
+        )
+        rect = self.window.table.visualRect(model.index(row, 0))
+        self.assertFalse(rect.isEmpty())
+
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            rect.center(),
+        )
+        self.application.processEvents()
+
+        self.assertIn("other", self.window.collapsed_groups)
+        self.assertIsNone(model.app_row("plain"))
+        saved = self.controller.ui_settings()["collapsed_groups"]
+        self.assertTrue(saved["other"])
+        self.assertTrue(saved["hidden"])
+        self.assertFalse(saved["favorite"])
+
+        self.window._on_group_toggled("hidden")
+
+        self.assertNotIn("hidden", self.window.collapsed_groups)
+        self.assertIsNotNone(model.app_row("hid"))
+
+    def test_empty_groups_are_not_shown(self) -> None:
+        controller = FakeController([APPS[0]])
+        window = App(controller)  # type: ignore[arg-type]
+        self.addCleanup(window.deleteLater)
+        window._apply_filter()
+
+        headers = [
+            header
+            for row in range(window.model.rowCount())
+            if (header := window.model.group_at(row)) is not None
+        ]
+        self.assertEqual([header.key for header in headers], ["all", "other"])
+        self.assertEqual(headers[0].text, "Все (1)")
+        self.assertEqual(headers[1].text, "Пользовательские (1)")
+
+    def test_group_header_is_not_selectable(self) -> None:
+        model = self.window.model
+        header_row = next(
+            number
+            for number in range(model.rowCount())
+            if model.group_at(number) is not None
+        )
+        index = model.index(header_row, COLUMN_NAME)
+
+        self.assertFalse(
+            bool(model.flags(index) & Qt.ItemFlag.ItemIsSelectable)
+        )
+        self.assertIsNone(model.data(index, SELECTED_ROLE))
+        self.assertIsNone(model.data(index, APP_ROLE))
+
+    def test_all_checkbox_selects_every_visible_app(self) -> None:
+        self.window._on_group_check_toggled(ALL_GROUP_KEY)
+
+        self.assertEqual(
+            self.controller.selected_ids,
+            {"fav", "run", "prot", "sys", "plain", "hid"},
+        )
+        headers = {header.key: header for header in self._headers()}
+        self.assertTrue(headers["all"].selected)
+
+        self.window._on_group_check_toggled(ALL_GROUP_KEY)
+        self.assertEqual(self.controller.selected_ids, set())
+
+    def test_group_checkbox_selects_only_its_group(self) -> None:
+        self.window._on_group_check_toggled("other")
+
+        self.assertEqual(self.controller.selected_ids, {"prot", "plain"})
+        headers = {header.key: header for header in self._headers()}
+        self.assertTrue(headers["other"].selected)
+        self.assertFalse(headers["system"].selected)
+        # «Все» объединяет остальные группы, поэтому в нём тоже есть выбор.
+        self.assertTrue(headers["all"].selected)
+
+        # Повторное нажатие на включённую галочку снимает выбор группы.
+        self.window._on_group_check_toggled("other")
+        self.assertEqual(self.controller.selected_ids, set())
+
+    def test_group_checkbox_has_three_states(self) -> None:
+        headers = {header.key: header for header in self._headers()}
+        self.assertEqual(
+            headers["other"].check_state, Qt.CheckState.Unchecked
+        )
+
+        self.window._on_row_toggled("plain")
+        headers = {header.key: header for header in self._headers()}
+        self.assertEqual(
+            headers["other"].check_state, Qt.CheckState.PartiallyChecked
+        )
+        self.assertTrue(headers["other"].partial)
+        self.assertEqual(
+            headers["all"].check_state, Qt.CheckState.PartiallyChecked
+        )
+
+        self.window._on_row_toggled("prot")
+        headers = {header.key: header for header in self._headers()}
+        self.assertEqual(
+            headers["other"].check_state, Qt.CheckState.Checked
+        )
+        self.assertFalse(headers["other"].partial)
+
+    def test_partial_group_checkbox_click_clears_group(self) -> None:
+        self.window._on_row_toggled("plain")
+        headers = {header.key: header for header in self._headers()}
+        self.assertEqual(
+            headers["other"].check_state, Qt.CheckState.PartiallyChecked
+        )
+
+        self.window._on_group_check_toggled("other")
+
+        self.assertEqual(self.controller.selected_ids, set())
+
+    def test_row_and_group_checkboxes_share_column(self) -> None:
+        model = self.window.model
+        group_row = next(
+            number
+            for number in range(model.rowCount())
+            if model.group_at(number) is not None
+        )
+        group_box = self.window.table.app_delegate.group_check_rect(
+            self.window.table.visualRect(model.index(group_row, 0))
+        )
+        app_row = model.app_row("plain")
+        assert app_row is not None
+        cell = self.window.table.visualRect(
+            model.index(app_row, COLUMN_CHECK)
+        )
+
+        self.assertEqual(
+            group_box.left(), cell.left() + CHECK_BOX_LEFT
+        )
+        self.assertEqual(group_box.width(), CHECK_BOX_SIZE)
+        self.assertEqual(group_box.height(), CHECK_BOX_SIZE)
+
+    def test_group_checkbox_checked_when_any_app_selected(self) -> None:
+        self.window._on_row_toggled("plain")
+
+        headers = {header.key: header for header in self._headers()}
+        self.assertTrue(headers["other"].selected)
+
+        self.window._on_row_toggled("plain")
+        headers = {header.key: header for header in self._headers()}
+        self.assertFalse(headers["other"].selected)
+
+    def test_group_checkbox_click_is_hit_by_checkbox_square(self) -> None:
+        model = self.window.model
+        row = next(
+            number
+            for number in range(model.rowCount())
+            if (header := model.group_at(number)) is not None
+            and header.key == "other"
+        )
+        index = model.index(row, 0)
+        rect = self.window.table.visualRect(index)
+        box = self.window.table.app_delegate.group_check_rect(rect)
+
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            box.center(),
+        )
+        self.application.processEvents()
+
+        self.assertEqual(self.controller.selected_ids, {"prot", "plain"})
+        # Клик по галочке не сворачивает группу.
+        self.assertNotIn("other", self.window.collapsed_groups)
+        self.assertIsNotNone(model.app_row("plain"))
+        self.assertIsNotNone(model.app_row("prot"))
+
+    def test_group_row_click_outside_checkbox_collapses(self) -> None:
+        model = self.window.model
+        row = next(
+            number
+            for number in range(model.rowCount())
+            if (header := model.group_at(number)) is not None
+            and header.key == "other"
+        )
+        rect = self.window.table.visualRect(model.index(row, 0))
+
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(rect.right() - 10, rect.center().y()),
+        )
+        self.application.processEvents()
+
+        self.assertIn("other", self.window.collapsed_groups)
+        self.assertEqual(self.controller.selected_ids, set())
+
+    def test_status_change_regroups_on_running_snapshot(self) -> None:
+        self.window.model.set_running({"plain"})
+        self.window._apply_filter()
+
+        self.assertEqual(self._group_of("plain"), "running")
+        self.assertEqual(self._group_of("run"), "other")
+
+    def test_search_expands_groups_without_losing_collapse_state(self) -> None:
+        self.window.search_edit.setText("скрыт")
+
+        self.assertIsNotNone(self.window.model.app_row("hid"))
+        self.assertIn("hidden", self.window.collapsed_groups)
+
+        self.window.search_edit.clear()
+
+        self.assertIsNone(self.window.model.app_row("hid"))
+        self.assertIn("hidden", self.window.collapsed_groups)
+
+    def test_checkbox_survives_move_between_groups(self) -> None:
+        self.window._on_row_toggled("plain")
+        self.assertIn("plain", self.controller.selected_ids)
+
+        self.window.model.set_running({"plain"})
+        self.window._apply_filter()
+
+        row = self.window.model.app_row("plain")
+        assert row is not None
+        self.assertEqual(self._group_of("plain"), "running")
+        self.assertEqual(
+            self.window.model.data(
+                self.window.model.index(row, COLUMN_CHECK),
+                Qt.ItemDataRole.CheckStateRole,
+            ),
+            Qt.CheckState.Checked,
+        )
+
+    def test_checkbox_column_click_toggles_selection(self) -> None:
+        """Клик по самому квадрату галочки переключает выбор (баг шага 14)."""
+
+        model = self.window.model
+        row = model.app_row("plain")
+        assert row is not None
+        rect = self.window.table.visualRect(model.index(row, COLUMN_CHECK))
+
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            rect.center(),
+        )
+        self.application.processEvents()
+        self.assertIn("plain", self.controller.selected_ids)
+
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            rect.center(),
+        )
+        self.application.processEvents()
+        self.assertNotIn("plain", self.controller.selected_ids)
+
+    def test_drag_over_rows_applies_first_state(self) -> None:
+        model = self.window.model
+        first = model.app_row("plain")
+        second = model.app_row("prot")
+        assert first is not None and second is not None
+
+        self._drag(first, second)
+        self.assertEqual(self.controller.selected_ids, {"prot", "plain"})
+
+        self._drag(first, second)
+        self.assertEqual(self.controller.selected_ids, set())
+
+    def test_drag_covers_rows_skipped_by_fast_mouse(self) -> None:
+        """Одно событие движения через несколько строк выбирает весь путь."""
+
+        model = self.window.model
+        first = model.app_row("prot")
+        last = model.app_row("sys")
+        assert first is not None and last is not None
+        start = self.window.table.visualRect(
+            model.index(first, COLUMN_NAME)
+        ).center()
+        end = self.window.table.visualRect(
+            model.index(last, COLUMN_NAME)
+        ).center()
+
+        self.window.table.mousePressEvent(
+            self._mouse(
+                QEvent.Type.MouseButtonPress, start, Qt.MouseButton.LeftButton
+            )
+        )
+        self.window.table.mouseMoveEvent(
+            self._mouse(QEvent.Type.MouseMove, end, Qt.MouseButton.NoButton)
+        )
+        self.application.processEvents()
+
+        self.assertEqual(self.controller.selected_ids, {"prot", "plain", "sys"})
+
+    @staticmethod
+    def _mouse(
+        kind: QEvent.Type, point: QPoint, button: Qt.MouseButton
+    ) -> QMouseEvent:
+        buttons = (
+            Qt.MouseButton.LeftButton
+            if kind != QEvent.Type.MouseButtonRelease
+            else Qt.MouseButton.NoButton
+        )
+        return QMouseEvent(
+            kind,
+            QPointF(point),
+            QPointF(point),
+            button,
+            buttons,
+            Qt.KeyboardModifier.NoModifier,
+        )
+
+    def _drag(self, first_row: int, second_row: int) -> None:
+        table = self.window.table
+        model = self.window.model
+        start = table.visualRect(model.index(first_row, COLUMN_NAME)).center()
+        end = table.visualRect(model.index(second_row, COLUMN_NAME)).center()
+
+        QTest.mousePress(
+            table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            start,
+        )
+        move = QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(end),
+            QPointF(table.viewport().mapToGlobal(end)),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(table.viewport(), move)
+        QTest.mouseRelease(
+            table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            end,
+        )
+        self.application.processEvents()
+
+
 class RowActionsTest(unittest.TestCase):
     """Чистая сборка рядов иконок без виджетов."""
 
@@ -1347,31 +1824,33 @@ class RowActionInteractionTest(unittest.TestCase):
         self.window.show()
         self.application.processEvents()
 
-    def _index(self, column: int, row: int = 0):
+    def _index(self, column: int, app_id: str = "one"):
+        row = self.window.model.app_row(app_id)
+        self.assertIsNotNone(row)
         return self.window.model.index(row, column)
 
-    def _rect_in(self, column: int, key: str, row: int = 0):
+    def _rect_in(self, column: int, key: str, app_id: str = "one"):
         for action, rect in self.window.table.app_delegate.action_rects(
-            self._index(column, row)
+            self._index(column, app_id)
         ):
             if action.key == key:
                 return rect
         raise AssertionError(f"нет действия {key} в колонке {column}")
 
-    def _action_rect(self, key: str, row: int = 0):
+    def _action_rect(self, key: str, app_id: str = "one"):
         for column in (COLUMN_ACTIONS, COLUMN_STATUS):
             try:
-                return self._rect_in(column, key, row)
+                return self._rect_in(column, key, app_id)
             except AssertionError:
                 continue
         raise AssertionError(f"нет действия {key}")
 
-    def _click(self, key: str, row: int = 0) -> None:
+    def _click(self, key: str, app_id: str = "one") -> None:
         QTest.mouseClick(
             self.window.table.viewport(),
             Qt.MouseButton.LeftButton,
             Qt.KeyboardModifier.NoModifier,
-            self._action_rect(key, row).center(),
+            self._action_rect(key, app_id).center(),
         )
         self.application.processEvents()
 
@@ -1446,7 +1925,7 @@ class RowActionInteractionTest(unittest.TestCase):
         self.window.model.set_running({"two"})
         self.application.processEvents()
 
-        self._click("close", row=1)
+        self._click("close", "two")
 
         self.assertEqual(self.controller.closed, [])
 
@@ -1459,7 +1938,7 @@ class RowActionInteractionTest(unittest.TestCase):
         )
         self._open([favorite_app])
 
-        self._click("favorite")
+        self._click("favorite", "starred")
 
         self.assertEqual(
             self.controller.status_changes, [("starred", "favorite", False)]
@@ -1478,13 +1957,13 @@ class RowActionInteractionTest(unittest.TestCase):
         status_keys = [
             action.key
             for action, _rect in delegate.action_rects(
-                self._index(COLUMN_STATUS)
+                self._index(COLUMN_STATUS, "starred")
             )
         ]
         action_keys = [
             action.key
             for action, _rect in delegate.action_rects(
-                self._index(COLUMN_ACTIONS)
+                self._index(COLUMN_ACTIONS, "starred")
             )
         ]
 
@@ -1529,7 +2008,10 @@ class RowActionInteractionTest(unittest.TestCase):
         )
         self.window.table.mouseMoveEvent(event)
 
-        self.assertEqual(self.window.table.app_delegate.hover_row, 0)
+        self.assertEqual(
+            self.window.table.app_delegate.hover_row,
+            self._index(COLUMN_STATUS).row(),
+        )
         self.assertEqual(
             self.window.table.app_delegate.hover_action, "favorite"
         )
@@ -1548,7 +2030,9 @@ class RowActionInteractionTest(unittest.TestCase):
         self.assertEqual(action.tooltip, "Запустить приложение")
 
     def test_paint_with_hover_does_not_fail(self) -> None:
-        self.window.table.app_delegate.set_hover(0, "favorite")
+        self.window.table.app_delegate.set_hover(
+            self._index(COLUMN_STATUS).row(), "favorite"
+        )
         self.application.processEvents()
 
         pixmap = self.window.table.viewport().grab()
@@ -1575,7 +2059,7 @@ class RowActionInteractionTest(unittest.TestCase):
             "gui_qt.QMessageBox.question",
             return_value=QMessageBox.StandardButton.Yes,
         ) as question:
-            self._click("remove")
+            self._click("remove", "manual")
 
         self.assertEqual(question.call_count, 1)
         self.assertIn("apps.json", question.call_args.args[2])
@@ -1587,7 +2071,7 @@ class RowActionInteractionTest(unittest.TestCase):
             "gui_qt.QMessageBox.question",
             return_value=QMessageBox.StandardButton.No,
         ):
-            self._click("remove")
+            self._click("remove", "manual")
 
         self.assertEqual(self.controller.removed, [])
 
@@ -1626,7 +2110,9 @@ class RowActionInteractionTest(unittest.TestCase):
 
     def test_delete_shortcut_removes_manual_app(self) -> None:
         self._open([MANUAL_APP])
-        self.window.table.setCurrentIndex(self._index(COLUMN_STATUS))
+        self.window.table.setCurrentIndex(
+            self._index(COLUMN_STATUS, "manual")
+        )
         self.window.table.setFocus()
 
         with patch(
@@ -1638,7 +2124,9 @@ class RowActionInteractionTest(unittest.TestCase):
 
         self.assertEqual(self.controller.removed, ["manual"])
 
-    def _click_cell(self, row: int, column: int) -> None:
+    def _click_cell(self, column: int, app_id: str = "one") -> None:
+        row = self.window.model.app_row(app_id)
+        self.assertIsNotNone(row)
         rect = self.window.table.visualRect(
             self.window.model.index(row, column)
         )
@@ -1651,24 +2139,24 @@ class RowActionInteractionTest(unittest.TestCase):
         self.application.processEvents()
 
     def test_row_click_toggles_selection(self) -> None:
-        self._click_cell(0, COLUMN_NAME)
+        self._click_cell(COLUMN_NAME)
 
         self.assertIn("one", self.controller.selected_ids)
         self.assertTrue(
             bool(
                 self.window.model.data(
-                    self.window.model.index(0, COLUMN_NAME), SELECTED_ROLE
+                    self._index(COLUMN_NAME), SELECTED_ROLE
                 )
             )
         )
 
-        self._click_cell(0, COLUMN_NAME)
+        self._click_cell(COLUMN_NAME)
 
         self.assertNotIn("one", self.controller.selected_ids)
         self.assertFalse(
             bool(
                 self.window.model.data(
-                    self.window.model.index(0, COLUMN_NAME), SELECTED_ROLE
+                    self._index(COLUMN_NAME), SELECTED_ROLE
                 )
             )
         )
@@ -1677,25 +2165,25 @@ class RowActionInteractionTest(unittest.TestCase):
         self.window._on_setting_changed("show_checkboxes", False)
         self.assertTrue(self.window.table.isColumnHidden(COLUMN_CHECK))
 
-        self._click_cell(0, COLUMN_NAME)
+        self._click_cell(COLUMN_NAME)
 
         self.assertIn("one", self.controller.selected_ids)
         self.assertTrue(
             bool(
                 self.window.model.data(
-                    self.window.model.index(0, COLUMN_NAME), SELECTED_ROLE
+                    self._index(COLUMN_NAME), SELECTED_ROLE
                 )
             )
         )
 
     def test_checkbox_click_selects_whole_row(self) -> None:
-        self._click_cell(0, COLUMN_CHECK)
+        self._click_cell(COLUMN_CHECK)
 
         self.assertIn("one", self.controller.selected_ids)
         self.assertTrue(
             bool(
                 self.window.model.data(
-                    self.window.model.index(0, COLUMN_NAME), SELECTED_ROLE
+                    self._index(COLUMN_NAME), SELECTED_ROLE
                 )
             )
         )
@@ -1709,26 +2197,24 @@ class RowActionInteractionTest(unittest.TestCase):
         )
 
     def test_selected_row_is_painted_across_columns(self) -> None:
-        self._click_cell(0, COLUMN_NAME)
+        self._click_cell(COLUMN_NAME)
         self.window.table.app_delegate.set_hover(-1, None)
         self.application.processEvents()
 
         image = self.window.table.viewport().grab().toImage()
-        cell = self.window.table.visualRect(
-            self.window.model.index(0, COLUMN_NAME)
-        )
+        cell = self.window.table.visualRect(self._index(COLUMN_NAME))
         color = image.pixelColor(cell.right() - 4, cell.center().y())
 
         self.assertEqual(color.name(), "#eaf4ff")
 
     def test_hover_is_painted_across_columns(self) -> None:
-        self.window.table.app_delegate.set_hover(0, None)
+        self.window.table.app_delegate.set_hover(
+            self._index(COLUMN_STATUS).row(), None
+        )
         self.application.processEvents()
 
         image = self.window.table.viewport().grab().toImage()
-        cell = self.window.table.visualRect(
-            self.window.model.index(0, COLUMN_NAME)
-        )
+        cell = self.window.table.visualRect(self._index(COLUMN_NAME))
         color = image.pixelColor(cell.right() - 4, cell.center().y())
 
         self.assertEqual(color.name(), "#f4f7f9")
@@ -1744,7 +2230,7 @@ class RowActionInteractionTest(unittest.TestCase):
         )
         self._open([app])
         self.application.processEvents()
-        index = self.window.model.index(0, COLUMN_STATUS)
+        index = self._index(COLUMN_STATUS, "active")
         rects = self.window.table.app_delegate.action_rects(index)
 
         self.assertEqual(
@@ -1758,7 +2244,7 @@ class RowActionInteractionTest(unittest.TestCase):
     def test_actions_are_left_aligned_and_always_visible(self) -> None:
         self.window.table.app_delegate.set_hover(-1, None)
         self.application.processEvents()
-        index = self.window.model.index(0, COLUMN_ACTIONS)
+        index = self._index(COLUMN_ACTIONS)
 
         rects = self.window.table.app_delegate.action_rects(index)
         cell = self.window.table.visualRect(index)
@@ -1809,7 +2295,7 @@ class RowActionInteractionTest(unittest.TestCase):
         self.assertEqual(expected_status, 3)
         self.assertEqual(expected_actions, 8)
 
-        index = self.window.model.index(1, COLUMN_ACTIONS)
+        index = self._index(COLUMN_ACTIONS, "manual-full")
         rects = self.window.table.app_delegate.action_rects(index)
         cell = self.window.table.visualRect(index)
         self.assertLessEqual(rects[-1][1].right(), cell.right())
@@ -1840,7 +2326,7 @@ class RowActionInteractionTest(unittest.TestCase):
         )
         self._open([app])
 
-        self._click("rename")
+        self._click("rename", "custom")
 
         editor = self.window.table.viewport().findChild(QLineEdit)
         self.assertIsNotNone(editor)
@@ -1858,13 +2344,13 @@ class RowActionInteractionTest(unittest.TestCase):
         status_keys = [
             action.key
             for action, _rect in delegate.action_rects(
-                self._index(COLUMN_STATUS)
+                self._index(COLUMN_STATUS, "custom")
             )
         ]
         action_keys = [
             action.key
             for action, _rect in delegate.action_rects(
-                self._index(COLUMN_ACTIONS)
+                self._index(COLUMN_ACTIONS, "custom")
             )
         ]
         self.assertNotIn("rename", status_keys)
@@ -1876,11 +2362,11 @@ class RowActionInteractionTest(unittest.TestCase):
         model = self.window.model
         actions = app_row_actions(APPS[0], False)
 
-        hint = delegate.sizeHint(option, model.index(0, COLUMN_ACTIONS))
+        hint = delegate.sizeHint(option, self._index(COLUMN_ACTIONS))
 
         self.assertEqual(hint.width(), icon_column_width(len(actions)))
         self.assertGreaterEqual(
-            delegate.sizeHint(option, model.index(0, COLUMN_CHECK)).width(),
+            delegate.sizeHint(option, self._index(COLUMN_CHECK)).width(),
             44,
         )
 
@@ -1950,7 +2436,9 @@ class RowActionInteractionTest(unittest.TestCase):
                 )
                 self.assertNotEqual(color.name(), GRID_LINE)
 
-    def test_checkbox_is_centered_in_cell(self) -> None:
+    def test_checkbox_shares_group_column(self) -> None:
+        """Галочка строки стоит на вертикали галочек категорий."""
+
         self.window.table.app_delegate.set_hover(-1, None)
         self.application.processEvents()
 
@@ -1967,31 +2455,39 @@ class RowActionInteractionTest(unittest.TestCase):
 
         self.assertTrue(xs)
         self.assertLessEqual(
-            abs((min(xs) + max(xs)) / 2 - cell.center().x()), 1.5
+            abs(min(xs) - (cell.left() + CHECK_BOX_LEFT)), 1.5
         )
+        self.assertLessEqual(abs((max(xs) - min(xs) + 1) - CHECK_BOX_SIZE), 2)
         self.assertLessEqual(
             abs((min(ys) + max(ys)) / 2 - cell.center().y()), 1.5
         )
 
-    def _selected_rows(self) -> set[int]:
+    def _selected_rows(self) -> set[str]:
         model = self.window.model
-        return {
-            row
-            for row in range(model.rowCount())
-            if bool(model.data(model.index(row, COLUMN_NAME), SELECTED_ROLE))
-        }
+        selected: set[str] = set()
+        for row in range(model.rowCount()):
+            app = model.app_at(row)
+            if app is None:
+                continue
+            if bool(
+                model.data(
+                    model.index(row, COLUMN_NAME), SELECTED_ROLE
+                )
+            ):
+                selected.add(app.id)
+        return selected
 
     def test_multiselect_highlight_matches_selection(self) -> None:
-        self._click_cell(0, COLUMN_NAME)
-        self._click_cell(1, COLUMN_NAME)
+        self._click_cell(COLUMN_NAME, "one")
+        self._click_cell(COLUMN_NAME, "two")
 
         self.assertEqual(self.controller.selected_ids, {"one", "two"})
-        self.assertEqual(self._selected_rows(), {0, 1})
+        self.assertEqual(self._selected_rows(), {"one", "two"})
 
-        self._click_cell(0, COLUMN_NAME)
+        self._click_cell(COLUMN_NAME, "one")
 
         self.assertEqual(self.controller.selected_ids, {"two"})
-        self.assertEqual(self._selected_rows(), {1})
+        self.assertEqual(self._selected_rows(), {"two"})
 
     def test_selection_survives_many_quick_clicks(self) -> None:
         apps = [
@@ -2000,13 +2496,17 @@ class RowActionInteractionTest(unittest.TestCase):
         ]
         self._open(apps)
 
-        for row in range(8):
-            self._click_cell(row, COLUMN_NAME)
-        self.assertEqual(self._selected_rows(), set(range(8)))
+        for n in range(8):
+            self._click_cell(COLUMN_NAME, f"a{n}")
+        self.assertEqual(
+            self._selected_rows(), {f"a{n}" for n in range(8)}
+        )
 
-        for row in (1, 3, 5):
-            self._click_cell(row, COLUMN_NAME)
-        self.assertEqual(self._selected_rows(), {0, 2, 4, 6, 7})
+        for n in (1, 3, 5):
+            self._click_cell(COLUMN_NAME, f"a{n}")
+        self.assertEqual(
+            self._selected_rows(), {"a0", "a2", "a4", "a6", "a7"}
+        )
 
     def test_status_change_keeps_scroll_position(self) -> None:
         apps = [
@@ -2026,13 +2526,13 @@ class RowActionInteractionTest(unittest.TestCase):
         self.assertEqual(scroll.value(), before)
 
     def test_status_change_does_not_reset_selection(self) -> None:
-        self._click_cell(0, COLUMN_NAME)
-        self._click_cell(1, COLUMN_NAME)
+        self._click_cell(COLUMN_NAME, "one")
+        self._click_cell(COLUMN_NAME, "two")
 
         self.window._set_app_status("one", "run_as_admin", True)
 
         self.assertEqual(self.controller.selected_ids, {"one", "two"})
-        self.assertEqual(self._selected_rows(), {0, 1})
+        self.assertEqual(self._selected_rows(), {"one", "two"})
 
     def test_app_action_event_updates_busy_and_log(self) -> None:
         self.controller.events.put(

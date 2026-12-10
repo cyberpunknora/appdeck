@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from storage import (
     APP_STATE_DEFAULTS,
     APP_STATUS_FIELDS,
+    COLLAPSED_GROUP_DEFAULTS,
     COLUMN_WIDTH_DEFAULTS,
     DEFAULT_APPS_CONFIG,
     MAX_APP_NAME_LENGTH,
@@ -199,6 +200,49 @@ class NormalizeSettingsTest(StorageTestBase):
             normalize_settings({"ui": {"show_path": True}})["ui"]["show_path"],
             True,
         )
+
+    def test_collapsed_groups_get_defaults(self) -> None:
+        normalized = normalize_settings({})
+
+        self.assertEqual(
+            normalized["ui"]["collapsed_groups"],
+            dict(COLLAPSED_GROUP_DEFAULTS),
+        )
+        self.assertTrue(normalized["ui"]["collapsed_groups"]["hidden"])
+        self.assertFalse(normalized["ui"]["collapsed_groups"]["other"])
+        self.assertFalse(normalized["ui"]["collapsed_groups"]["all"])
+        self.assertNotIn("protected", normalized["ui"]["collapsed_groups"])
+
+    def test_collapsed_groups_validate_keys_and_values(self) -> None:
+        normalized = normalize_settings(
+            {
+                "ui": {
+                    "collapsed_groups": {
+                        "hidden": False,
+                        "other": True,
+                        "favorite": "да",
+                        "bogus": True,
+                    }
+                }
+            }
+        )
+
+        groups = normalized["ui"]["collapsed_groups"]
+        self.assertEqual(set(groups), set(COLLAPSED_GROUP_DEFAULTS))
+        self.assertIs(groups["hidden"], False)
+        self.assertIs(groups["other"], True)
+        self.assertIs(groups["favorite"], False)
+
+    def test_collapsed_groups_non_dict_gives_defaults(self) -> None:
+        for raw in (None, True, [], "hidden"):
+            with self.subTest(raw=raw):
+                normalized = normalize_settings(
+                    {"ui": {"collapsed_groups": raw}}
+                )
+                self.assertEqual(
+                    normalized["ui"]["collapsed_groups"],
+                    dict(COLLAPSED_GROUP_DEFAULTS),
+                )
 
 
 class NormalizeColumnWidthsTest(unittest.TestCase):
