@@ -24,6 +24,7 @@ from app_control import (
     app_family_prefix,
     app_group_key,
     apply_actions,
+    apply_close_actions,
     close_app,
     has_listed_ancestor,
     is_running,
@@ -31,6 +32,7 @@ from app_control import (
     list_running_applications,
     list_window_applications,
     plan_actions,
+    plan_close_actions,
     running_process_snapshot,
     same_app_family,
     same_installation,
@@ -973,6 +975,245 @@ class LauncherDependencyTest(unittest.TestCase):
             any("Steam" in note and "Игра" in note for note in result.notes)
         )
         self.assertEqual(result.errors, [])
+
+
+class CloseOnlyPlanTest(unittest.TestCase):
+    def test_only_selected_running_app_is_closed(self) -> None:
+        snapshot = ProcessSnapshot(
+            names={"notepad.exe", "calculatorapp.exe"}
+        )
+
+        to_close, not_running, protected = plan_close_actions(
+            [NOTEPAD.id], [NOTEPAD, CALC], running=snapshot
+        )
+
+        self.assertEqual([app.id for app in to_close], [NOTEPAD.id])
+        self.assertEqual(not_running, [])
+        self.assertEqual(protected, [])
+
+    def test_selected_stopped_app_is_reported_not_closed(self) -> None:
+        to_close, not_running, protected = plan_close_actions(
+            [NOTEPAD.id], [NOTEPAD, CALC], running=set()
+        )
+
+        self.assertEqual(to_close, [])
+        self.assertEqual([app.id for app in not_running], [NOTEPAD.id])
+        self.assertEqual(protected, [])
+
+    def test_nothing_selected_closes_nothing(self) -> None:
+        snapshot = ProcessSnapshot(names={"notepad.exe"})
+
+        to_close, not_running, protected = plan_close_actions(
+            [], [NOTEPAD, CALC], running=snapshot
+        )
+
+        self.assertEqual(to_close, [])
+        self.assertEqual(not_running, [])
+        self.assertEqual(protected, [])
+
+    def test_protected_selection_is_skipped(self) -> None:
+        snapshot = ProcessSnapshot(names={"opencode.exe"})
+
+        to_close, _not_running, protected = plan_close_actions(
+            [OPENCODE.id], [OPENCODE], running=snapshot
+        )
+
+        self.assertEqual(to_close, [])
+        self.assertEqual([app.id for app in protected], [OPENCODE.id])
+
+    def test_never_close_process_names_are_skipped(self) -> None:
+        terminal = make_app(
+            "Терминал", r"C:\Tools\pwsh.exe", processes=("pwsh.exe",)
+        )
+        snapshot = ProcessSnapshot(names={"pwsh.exe"})
+
+        to_close, _not_running, protected = plan_close_actions(
+            [terminal.id], [terminal], running=snapshot
+        )
+
+        self.assertEqual(to_close, [])
+        self.assertEqual([app.id for app in protected], [terminal.id])
+
+    def test_launcher_family_closes_once(self) -> None:
+        to_close, not_running, protected = plan_close_actions(
+            [LEAGUE.id], RIOT_GROUP, running=RIOT_RUNNING
+        )
+
+        self.assertEqual([app.id for app in to_close], [LEAGUE.id])
+        self.assertEqual(not_running, [])
+        self.assertEqual(protected, [])
+
+    def test_selected_variant_closes_running_group(self) -> None:
+        to_close, _not_running, _protected = plan_close_actions(
+            [TFT.id], RIOT_GROUP, running=RIOT_RUNNING
+        )
+
+        self.assertEqual(len(to_close), 1)
+        self.assertEqual(to_close[0].id, TFT.id)
+
+
+class CloseOnlyApplyTest(unittest.TestCase):
+    def test_dry_run_reports_without_closing(self) -> None:
+        snapshot = ProcessSnapshot(names={"notepad.exe"})
+
+        with mock.patch("app_control.close_app") as close:
+            result = apply_close_actions(
+                [NOTEPAD.id], [NOTEPAD, CALC], dry_run=True, running=snapshot
+            )
+
+        close.assert_not_called()
+        self.assertEqual(result.planned_close, ["Блокнот"])
+        self.assertTrue(result.dry_run)
+        self.assertTrue(result.close_only)
+
+    def test_unselected_running_app_stays_open(self) -> None:
+        snapshot = ProcessSnapshot(
+            names={"notepad.exe", "calculatorapp.exe"}
+        )
+
+        with mock.patch(
+            "app_control.close_app",
+            return_value=CloseOutcome(matched=1, graceful_closed=True),
+        ) as close:
+            result = apply_close_actions(
+                [NOTEPAD.id], [NOTEPAD, CALC], running=snapshot
+            )
+
+        close.assert_called_once()
+        self.assertIs(close.call_args.args[0], NOTEPAD)
+        self.assertEqual(result.closed, ["Блокнот"])
+        self.assertEqual(result.errors, [])
+
+    def test_nothing_is_launched(self) -> None:
+        snapshot = ProcessSnapshot(names={"notepad.exe"})
+
+        with mock.patch(
+            "app_control.close_app",
+            return_value=CloseOutcome(matched=1, graceful_closed=True),
+        ), mock.patch("app_control.launch_app") as launch:
+            apply_close_actions([NOTEPAD.id], [NOTEPAD], running=snapshot)
+
+        launch.assert_not_called()
+
+    def test_stopped_selection_is_reported_as_skipped(self) -> None:
+        with mock.patch("app_control.close_app") as close:
+            result = apply_close_actions(
+                [NOTEPAD.id], [NOTEPAD], running=set()
+            )
+
+        close.assert_not_called()
+        self.assertEqual(result.skipped, ["Блокнот"])
+        self.assertEqual(result.closed, [])
+
+    def test_protected_selection_is_not_closed(self) -> None:
+        snapshot = ProcessSnapshot(names={"opencode.exe"})
+
+        with mock.patch("app_control.close_app") as close:
+            result = apply_close_actions(
+                [OPENCODE.id], [OPENCODE], running=snapshot
+            )
+
+        close.assert_not_called()
+        self.assertEqual(result.protected_skipped, ["OpenCode"])
+
+    def test_one_failing_close_does_not_abort_the_run(self) -> None:
+        first = make_app("Первый", r"C:\A\a.exe")
+        second = make_app("Второй", r"C:\B\b.exe")
+        snapshot = ProcessSnapshot(names={"a.exe", "b.exe"})
+
+        with mock.patch(
+            "app_control.close_app", side_effect=RuntimeError("boom")
+        ):
+            result = apply_close_actions(
+                [first.id, second.id], [first, second], running=snapshot
+            )
+
+        self.assertEqual(result.errors, ["Первый: boom", "Второй: boom"])
+
+    def test_awaiting_user_is_reported(self) -> None:
+        snapshot = ProcessSnapshot(names={"notepad.exe"})
+
+        with mock.patch(
+            "app_control.close_app",
+            return_value=CloseOutcome(matched=1, awaiting_user=True),
+        ):
+            result = apply_close_actions(
+                [NOTEPAD.id], [NOTEPAD], running=snapshot
+            )
+
+        self.assertEqual(result.awaiting_user, ["Блокнот"])
+        self.assertEqual(result.closed, [])
+
+    def test_forced_close_is_reported(self) -> None:
+        snapshot = ProcessSnapshot(names={"notepad.exe"})
+
+        with mock.patch(
+            "app_control.close_app",
+            return_value=CloseOutcome(matched=1, forced_closed=True),
+        ):
+            result = apply_close_actions(
+                [NOTEPAD.id], [NOTEPAD], running=snapshot
+            )
+
+        self.assertEqual(result.forced_closed, ["Блокнот"])
+
+    def test_unselected_dependent_keeps_launcher_open(self) -> None:
+        steam = make_app(
+            "Steam",
+            r"C:\Program Files (x86)\Steam\steam.exe",
+            processes=("steam.exe",),
+        )
+        game = make_app(
+            "Игра",
+            r"C:\Games\Game\game.exe",
+            processes=("game.exe",),
+        )
+        snapshot = ProcessSnapshot(names={"steam.exe", "game.exe"})
+
+        with mock.patch(
+            "app_control._running_dependent", return_value=game
+        ), mock.patch("app_control.close_app") as close:
+            result = apply_close_actions(
+                [steam.id], [steam, game], running=snapshot
+            )
+
+        close.assert_not_called()
+        self.assertEqual(result.planned_close, [])
+        self.assertEqual(result.closed, [])
+        self.assertTrue(
+            any("Steam" in note and "Игра" in note for note in result.notes)
+        )
+        self.assertEqual(result.errors, [])
+
+    def test_selected_dependent_does_not_keep_launcher_open(self) -> None:
+        steam = make_app(
+            "Steam",
+            r"C:\Program Files (x86)\Steam\steam.exe",
+            processes=("steam.exe",),
+        )
+        game = make_app(
+            "Игра",
+            r"C:\Games\Game\game.exe",
+            processes=("game.exe",),
+        )
+        snapshot = ProcessSnapshot(names={"steam.exe", "game.exe"})
+
+        def dependent(_app: AppInfo, stay_open: list[AppInfo]):
+            return game if game in stay_open else None
+
+        with mock.patch(
+            "app_control._running_dependent", side_effect=dependent
+        ), mock.patch(
+            "app_control.close_app",
+            return_value=CloseOutcome(matched=1, graceful_closed=True),
+        ) as close:
+            result = apply_close_actions(
+                [steam.id, game.id], [steam, game], running=snapshot
+            )
+
+        self.assertEqual(close.call_count, 2)
+        self.assertEqual(result.closed, ["Steam", "Игра"])
+        self.assertEqual(result.notes, [])
 
 
 class ErrorIsolationTest(unittest.TestCase):

@@ -33,6 +33,7 @@ from app_control import (
     ProcessSnapshot,
     RunningApplication,
     apply_actions,
+    apply_close_actions,
     close_app,
     has_listed_ancestor,
     launch_app,
@@ -173,6 +174,7 @@ class AppController:
         apps_path: Path = storage.APPS_CONFIG_PATH,
         discover: DiscoverFunc = load_or_discover,
         apply: ApplyFunc = apply_actions,
+        apply_close: ApplyFunc = apply_close_actions,
         snapshot: SnapshotFunc = running_process_snapshot,
         spawn: SpawnFunc = _spawn_thread,
         list_running: ListRunningFunc = list_running_applications,
@@ -195,6 +197,7 @@ class AppController:
 
         self._discover = discover
         self._apply = apply
+        self._apply_close = apply_close
         self._snapshot = snapshot
         self._spawn = spawn
         self._list_running = list_running
@@ -1022,6 +1025,38 @@ class AppController:
                 result = self._apply(selected, apps, **close_options)
             except Exception as error:
                 LOG.exception("Ошибка выполнения ПУСК")
+                self._emit("error", str(error))
+                self._set_idle()
+                return
+
+            self._emit("result", result)
+            self._set_idle()
+
+        self._spawn(worker)
+        return True
+
+    def stop(self) -> bool:
+        """СТОП: закрыть только выбранные запущенные приложения.
+
+        False — сейчас занято. Ничего не запускается, невыбранные
+        приложения остаются открытыми. Результат приходит событием
+        ``result`` с ``close_only=True``.
+        """
+
+        with self._lock:
+            if self.busy:
+                return False
+            self.busy = True
+            selected = set(self.selected_ids)
+            apps = list(self.apps)
+        close_options = self.close_options()
+        self._emit("busy", True)
+
+        def worker() -> None:
+            try:
+                result = self._apply_close(selected, apps, **close_options)
+            except Exception as error:
+                LOG.exception("Ошибка выполнения СТОП")
                 self._emit("error", str(error))
                 self._set_idle()
                 return

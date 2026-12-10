@@ -20,6 +20,7 @@ from app_control import (
     ProcessSnapshot,
     RunningApplication,
     apply_actions,
+    apply_close_actions,
 )
 from controller import (
     AppController,
@@ -83,6 +84,7 @@ class ControllerTestBase(unittest.TestCase):
         *,
         discover=None,
         apply=None,
+        apply_close=None,
         snapshot=None,
         spawn=run_inline,
         list_running=None,
@@ -99,6 +101,7 @@ class ControllerTestBase(unittest.TestCase):
             apps_path=self.apps_path,
             discover=discover or default_discover,
             apply=apply or apply_actions,
+            apply_close=apply_close or apply_close_actions,
             snapshot=snapshot or (lambda: ProcessSnapshot()),
             spawn=spawn,
             list_running=list_running or (lambda: []),
@@ -191,6 +194,7 @@ class LoadAppsTest(ControllerTestBase):
         self.assertFalse(controller.select_all([NOTEPAD.id]))
         self.assertFalse(controller.clear_all([NOTEPAD.id]))
         self.assertFalse(controller.run())
+        self.assertFalse(controller.stop())
         self.assertIsNone(controller.plan())
 
 
@@ -851,6 +855,75 @@ class RunTest(ControllerTestBase):
 
         with self.assertLogs("controller", level="ERROR"):
             self.assertTrue(controller.run())
+
+        events = drain(controller)
+        self.assertIn("error", [event.kind for event in events])
+        self.assertFalse(controller.busy)
+
+
+class StopTest(ControllerTestBase):
+    def test_stop_passes_selection_and_close_options(self) -> None:
+        calls: list[tuple] = []
+
+        def fake_close(selected, apps, **kwargs):
+            calls.append((set(selected), list(apps), kwargs))
+            return OperationResult(
+                closed=["Блокнот"], planned_close=["Блокнот"], close_only=True
+            )
+
+        controller = self.make_controller([NOTEPAD, CALC], apply_close=fake_close)
+        controller.start()
+        controller.select_all([NOTEPAD.id])
+        drain(controller)
+
+        self.assertTrue(controller.stop())
+
+        self.assertEqual(
+            calls[0],
+            (
+                {NOTEPAD.id},
+                [NOTEPAD, CALC],
+                {
+                    "graceful": True,
+                    "graceful_timeout": 5.0,
+                    "force_after_timeout": False,
+                    "close_tray_apps": True,
+                },
+            ),
+        )
+        events = drain(controller)
+        self.assertEqual([event.kind for event in events], ["busy", "result", "busy"])
+        self.assertTrue(events[1].payload.close_only)
+        self.assertEqual(events[1].payload.closed, ["Блокнот"])
+        self.assertFalse(controller.busy)
+
+    def test_stop_does_not_use_run_action(self) -> None:
+        calls: list[str] = []
+
+        def fake_apply(_selected, _apps, **_kwargs):
+            calls.append("run")
+            return OperationResult()
+
+        def fake_close(_selected, _apps, **_kwargs):
+            calls.append("stop")
+            return OperationResult(close_only=True)
+
+        controller = self.make_controller(
+            [NOTEPAD], apply=fake_apply, apply_close=fake_close
+        )
+
+        self.assertTrue(controller.stop())
+
+        self.assertEqual(calls, ["stop"])
+
+    def test_stop_error_becomes_event(self) -> None:
+        def fake_close(*_args, **_kwargs):
+            raise RuntimeError("процесс не отвечает")
+
+        controller = self.make_controller([NOTEPAD], apply_close=fake_close)
+
+        with self.assertLogs("controller", level="ERROR"):
+            self.assertTrue(controller.stop())
 
         events = drain(controller)
         self.assertIn("error", [event.kind for event in events])

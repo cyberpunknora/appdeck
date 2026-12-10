@@ -101,6 +101,7 @@ class FakeController:
         self.removed: list[str] = []
         self.actions_busy: set[str] = set()
         self.runs = 0
+        self.stops = 0
 
     def start(self) -> bool:
         return False
@@ -282,6 +283,10 @@ class FakeController:
         self.runs += 1
         return False
 
+    def stop(self) -> bool:
+        self.stops += 1
+        return False
+
     def needs_warning(self) -> bool:
         return False
 
@@ -422,6 +427,15 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual(self.window.windowTitle(), "App Opener")
         self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
         self.assertEqual(self.window.model.rowCount(), 0)
+
+    def test_close_only_result_logs_not_running(self) -> None:
+        self.window._on_result(
+            OperationResult(skipped=["Блокнот"], close_only=True)
+        )
+
+        self.assertIn(
+            "Не запущено: Блокнот", self.window.log_text.toPlainText()
+        )
 
     def test_filter_fills_model_and_search_narrows_it(self) -> None:
         self.window._apply_filter()
@@ -1250,6 +1264,49 @@ class StatusPanelTest(unittest.TestCase):
         for button in self.window.status_buttons.values():
             self.assertTrue(button.isEnabled())
         self.assertTrue(self.window.clear_selection_button.isEnabled())
+
+    def test_stop_button_needs_selected_running_app(self) -> None:
+        self.assertFalse(self.window.stop_button.isEnabled())
+        self.assertIn("Отметьте", self.window.stop_button.toolTip())
+
+        self._select("a")
+        self.window.model.set_running({"a"})
+        self.window._update_counts()
+
+        self.assertTrue(self.window.stop_button.isEnabled())
+        self.assertIn("1 приложение", self.window.stop_button.toolTip())
+
+    def test_stop_button_ignores_stopped_and_protected_apps(self) -> None:
+        self._select("a", "b", "p")
+        self.window.model.set_running({"p"})
+        self.window._update_counts()
+        self.assertFalse(self.window.stop_button.isEnabled())
+
+        self.window.model.set_running({"a", "b", "p"})
+        self.window._update_counts()
+        self.assertTrue(self.window.stop_button.isEnabled())
+        self.assertIn("2 приложения", self.window.stop_button.toolTip())
+
+    def test_stop_click_calls_controller_stop(self) -> None:
+        self._select("a")
+        self.window.model.set_running({"a"})
+        self.window._update_counts()
+
+        QTest.mouseClick(
+            self.window.stop_button, Qt.MouseButton.LeftButton
+        )
+
+        self.assertEqual(self.controller.stops, 1)
+        self.assertEqual(self.controller.runs, 0)
+
+    def test_busy_disables_stop_button(self) -> None:
+        self._select("a")
+        self.window.model.set_running({"a"})
+        self.window._update_counts()
+
+        self.window._set_busy(True)
+
+        self.assertFalse(self.window.stop_button.isEnabled())
 
     def test_aggregate_reflects_selected_apps(self) -> None:
         self._select("a", "b")

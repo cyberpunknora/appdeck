@@ -2124,13 +2124,27 @@ class App(QMainWindow):
 
         start_column = QVBoxLayout()
         start_column.setSpacing(2)
+        start_row = QHBoxLayout()
+        start_row.setSpacing(8)
         self.start_button = QPushButton("ПУСК")
         self.start_button.setObjectName("primary")
         self.start_button.setSizePolicy(
             QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
         )
         self.start_button.clicked.connect(self._on_start)
-        start_column.addWidget(self.start_button)
+        start_row.addWidget(self.start_button)
+
+        self.stop_button = QPushButton("СТОП")
+        self.stop_button.setObjectName("secondary")
+        self.stop_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
+        )
+        self.stop_button.setToolTip(
+            "Отметьте запущенные приложения для закрытия"
+        )
+        self.stop_button.clicked.connect(self._on_stop)
+        start_row.addWidget(self.stop_button)
+        start_column.addLayout(start_row)
 
         self.selected_label = QLabel()
         self.selected_label.setTextFormat(Qt.TextFormat.RichText)
@@ -2424,6 +2438,15 @@ class App(QMainWindow):
             QPushButton#primary:disabled {
                 background: #94d3a2;
                 border-color: #94d3a2;
+            }
+            QPushButton#secondary {
+                padding: 4px 20px;
+                font-weight: 600;
+            }
+            QPushButton#secondary:disabled {
+                color: #8c959f;
+                background: #f6f8fa;
+                border-color: #e1e4e8;
             }
             QTableView {
                 background: #ffffff;
@@ -2737,6 +2760,40 @@ class App(QMainWindow):
             f'<span style="color:{ICON_TEXT}">{selected}</span>'
         )
         self._update_status_panel()
+        self._update_stop_button()
+
+    # --------------------------------------------------------- кнопка СТОП
+
+    def _stop_targets(self) -> list[AppInfo]:
+        """Выбранные запущенные незащищённые приложения: цели СТОП."""
+
+        selected = set(self.controller.selected_ids)
+        running = self.model.running_ids
+        return [
+            app
+            for app in self.controller.apps
+            if app.id in selected
+            and app.id in running
+            and not app.is_protected
+        ]
+
+    def _update_stop_button(self, busy: bool | None = None) -> None:
+        """СТОП активен только при выбранных запущенных незащищённых."""
+
+        if busy is None:
+            busy = self.controller.busy
+        targets = self._stop_targets()
+        self.stop_button.setEnabled(not busy and bool(targets))
+        if not targets:
+            self.stop_button.setToolTip(
+                "Отметьте запущенные приложения для закрытия"
+            )
+            return
+        count = len(targets)
+        self.stop_button.setToolTip(
+            "Закрыть выбранные запущенные: "
+            f"{count} {_plural(count, 'приложение', 'приложения', 'приложений')}"
+        )
 
     # ------------------------------------------------- панель массовых статусов
 
@@ -3229,6 +3286,16 @@ class App(QMainWindow):
         if self.controller.run():
             self.selected_label.setText("Выполняется...")
 
+    def _on_stop(self) -> None:
+        """СТОП: закрыть только выбранные запущенные приложения."""
+
+        if self.controller.busy:
+            return
+        if not self._stop_targets():
+            return
+        if self.controller.stop():
+            self.selected_label.setText("Закрываем...")
+
     def _on_result(self, result: OperationResult) -> None:
         if result.launched:
             self._log("Запущено: " + ", ".join(result.launched))
@@ -3239,7 +3306,10 @@ class App(QMainWindow):
         if result.awaiting_user:
             self._log("Ожидает подтверждения: " + ", ".join(result.awaiting_user))
         if result.skipped:
-            self._log("Уже запущено: " + ", ".join(result.skipped))
+            if result.close_only:
+                self._log("Не запущено: " + ", ".join(result.skipped))
+            else:
+                self._log("Уже запущено: " + ", ".join(result.skipped))
         if result.protected_skipped:
             self._log(
                 "Защищено, не закрываем: " + ", ".join(result.protected_skipped)
@@ -3356,11 +3426,13 @@ class App(QMainWindow):
     def _set_busy(self, busy: bool) -> None:
         for button in (
             self.start_button,
+            self.stop_button,
             self.refresh_button,
             self.add_button,
         ):
             button.setEnabled(not busy)
         self._update_status_panel(busy)
+        self._update_stop_button(busy)
         self._update_history_buttons()
 
     def _log(self, message: str) -> None:

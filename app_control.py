@@ -253,6 +253,7 @@ class OperationResult:
     graceful_closed: list[str] = field(default_factory=list)
     forced_closed: list[str] = field(default_factory=list)
     awaiting_user: list[str] = field(default_factory=list)
+    close_only: bool = False
 
 
 DEFAULT_GRACEFUL_TIMEOUT = 5.0
@@ -1321,6 +1322,60 @@ def plan_actions(
     return to_close, to_launch, skipped, protected_skipped
 
 
+def _close_allowed(app: AppInfo) -> bool:
+    """Можно ли закрывать приложение: защита любого рода запрещает это."""
+
+    names = app.process_names
+    return not (
+        app.is_protected
+        or names & NEVER_CLOSE_PROCESSES
+        or names & PROTECTED_PROCESSES
+        or names & SYSTEM_PROTECTED_EXECUTABLES
+    )
+
+
+def plan_close_actions(
+    selected_ids: Iterable[str],
+    apps: Iterable[AppInfo],
+    running: ProcessSnapshot | set[str] | None = None,
+) -> tuple[list[AppInfo], list[AppInfo], list[AppInfo]]:
+    """План режима СТОП: закрыть, не запущено и защищено.
+
+    Закрываются только выбранные запущенные приложения. Невыбранные не
+    трогаются, ничего не запускается. Группа (один exe с разными
+    аргументами) закрывается один раз: процессы у вариантов общие.
+    """
+
+    selected = set(selected_ids)
+    snapshot = _as_snapshot(running)
+    if snapshot is None:
+        snapshot = running_process_snapshot()
+
+    groups: dict[str, list[AppInfo]] = {}
+    for app in apps:
+        groups.setdefault(app_group_key(app), []).append(app)
+
+    to_close: list[AppInfo] = []
+    not_running: list[AppInfo] = []
+    protected_skipped: list[AppInfo] = []
+
+    for group in groups.values():
+        chosen = [app for app in group if app.id in selected]
+        if not chosen:
+            continue
+        if not any(snapshot.matches(app) for app in group):
+            not_running.extend(chosen)
+            continue
+
+        closable = [app for app in chosen if _close_allowed(app)]
+        if not closable:
+            protected_skipped.extend(chosen)
+            continue
+        to_close.append(closable[0])
+
+    return to_close, not_running, protected_skipped
+
+
 def _close_denied(
     denied: list[ProcessIdentity], result: OperationResult
 ) -> None:
@@ -1350,6 +1405,44 @@ def _close_denied(
     for failure in elevation.failed:
         result.errors.append(failure.message)
     result.errors.extend(elevation.errors)
+
+
+def _close_apps(
+    to_close: Iterable[AppInfo],
+    result: OperationResult,
+    denied_list: list[ProcessIdentity],
+    *,
+    graceful: bool,
+    graceful_timeout: float,
+    force_after_timeout: bool,
+    close_tray_apps: bool,
+) -> None:
+    """Общий цикл закрытия для ПУСК и СТОП: одна ошибка не срывает прогон."""
+
+    for app in to_close:
+        try:
+            outcome = close_app(
+                app,
+                denied=denied_list,
+                graceful=graceful,
+                graceful_timeout=graceful_timeout,
+                force_after_timeout=force_after_timeout,
+                close_tray_apps=close_tray_apps,
+            )
+        except Exception as error:  # одна ошибка не должна срывать весь прогон
+            result.errors.append(f"{app.name}: {error}")
+            continue
+        result.errors.extend(outcome.errors)
+        if not outcome.matched:
+            continue
+        if outcome.awaiting_user:
+            result.awaiting_user.append(app.name)
+            continue
+        result.closed.append(app.name)
+        if outcome.forced_closed and not outcome.graceful_closed:
+            result.forced_closed.append(app.name)
+        else:
+            result.graceful_closed.append(app.name)
 
 
 def apply_actions(
@@ -1398,30 +1491,15 @@ def apply_actions(
 
     denied_list = denied if denied is not None else []
 
-    for app in to_close:
-        try:
-            outcome = close_app(
-                app,
-                denied=denied_list,
-                graceful=graceful,
-                graceful_timeout=graceful_timeout,
-                force_after_timeout=force_after_timeout,
-                close_tray_apps=close_tray_apps,
-            )
-        except Exception as error:  # одна ошибка не должна срывать весь прогон
-            result.errors.append(f"{app.name}: {error}")
-            continue
-        result.errors.extend(outcome.errors)
-        if not outcome.matched:
-            continue
-        if outcome.awaiting_user:
-            result.awaiting_user.append(app.name)
-            continue
-        result.closed.append(app.name)
-        if outcome.forced_closed and not outcome.graceful_closed:
-            result.forced_closed.append(app.name)
-        else:
-            result.graceful_closed.append(app.name)
+    _close_apps(
+        to_close,
+        result,
+        denied_list,
+        graceful=graceful,
+        graceful_timeout=graceful_timeout,
+        force_after_timeout=force_after_timeout,
+        close_tray_apps=close_tray_apps,
+    )
 
     if denied_list:
         _close_denied(denied_list, result)
@@ -1445,5 +1523,81 @@ def apply_actions(
             result.skipped.append(app.name)
         else:
             result.errors.append(f"{app.name}: {detail}")
+
+    return result
+
+
+def apply_close_actions(
+    selected_ids: Iterable[str],
+    apps: Iterable[AppInfo],
+    dry_run: bool = False,
+    running: ProcessSnapshot | set[str] | None = None,
+    denied: list[ProcessIdentity] | None = None,
+    graceful: bool = True,
+    graceful_timeout: float = DEFAULT_GRACEFUL_TIMEOUT,
+    force_after_timeout: bool = False,
+    close_tray_apps: bool = True,
+) -> OperationResult:
+    """Режим СТОП: закрыть только выбранные запущенные приложения.
+
+    Ничего не запускается и невыбранные приложения не закрываются.
+    Лаунчер не закрывается, если от него зависит работающее приложение,
+    которое остаётся открытым: иначе игра закрылась бы без запроса.
+    Процессы от администратора собираются в один запрос UAC.
+    """
+
+    apps_list = list(apps)
+    snapshot = _as_snapshot(running)
+    if snapshot is None:
+        snapshot = running_process_snapshot()
+
+    to_close, not_running, protected_skipped = plan_close_actions(
+        selected_ids, apps_list, running=snapshot
+    )
+
+    result = OperationResult(
+        planned_close=[app.name for app in to_close],
+        skipped=[app.name for app in not_running],
+        protected_skipped=[app.name for app in protected_skipped],
+        dry_run=dry_run,
+        close_only=True,
+    )
+
+    closing_ids = {app.id for app in to_close}
+    closing_groups = {app_group_key(app) for app in to_close}
+    stay_open = [
+        app
+        for app in apps_list
+        if app.id not in closing_ids
+        and app_group_key(app) not in closing_groups
+        and snapshot.matches(app)
+    ]
+
+    for app in list(to_close):
+        dependent = _running_dependent(app, stay_open)
+        if dependent is not None:
+            to_close.remove(app)
+            result.notes.append(
+                f"{app.name} не закрыт: от него зависит {dependent.name}"
+            )
+    result.planned_close = [app.name for app in to_close]
+
+    if dry_run:
+        return result
+
+    denied_list = denied if denied is not None else []
+
+    _close_apps(
+        to_close,
+        result,
+        denied_list,
+        graceful=graceful,
+        graceful_timeout=graceful_timeout,
+        force_after_timeout=force_after_timeout,
+        close_tray_apps=close_tray_apps,
+    )
+
+    if denied_list:
+        _close_denied(denied_list, result)
 
     return result

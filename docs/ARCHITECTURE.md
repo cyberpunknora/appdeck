@@ -91,6 +91,7 @@ select_all(visible_ids)
 clear_all(visible_ids)
 plan() -> OperationResult     # dry-run
 run()                         # реальный ПУСК, async
+stop()                        # СТОП: закрыть выбранные запущенные, async
 add_manual_app(...)           # запись в apps.json + перезагрузка списка
 running_applications()        # процессы + открытые окна для импорта
 find_by_target(target)        # AppInfo по пути запуска или None
@@ -290,6 +291,8 @@ launch_app(app) -> tuple[bool, str]
 close_app(app, denied=None) -> tuple[int, list[str]]
 plan_actions(...) -> (to_close, to_launch, skipped, protected_skipped)
 apply_actions(..., denied=None) -> OperationResult
+plan_close_actions(...) -> (to_close, not_running, protected_skipped)
+apply_close_actions(..., denied=None) -> OperationResult
 ```
 
 `close_app` при `AccessDenied` добавляет в `denied` не просто PID, а
@@ -417,6 +420,27 @@ GUI: подтверждения (пустой выбор, первое пред�
 ### Проверка
 
 Тот же `plan_actions`, но `dry_run=True`; `close_elevated` не вызывается.
+
+### СТОП
+
+```text
+GUI: кнопка активна, если среди выбранных есть запущенные незащищённые
+  → controller.stop() в фоне
+      → snapshot = running_process_snapshot()
+      → plan_close_actions(selected, apps, snapshot)
+          выбираются только выбранные запущенные; невыбранные не трогаются
+          группа (один exe с разными аргументами) закрывается один раз
+      → защищённые, консоли и never_close_processes пропускаются
+      → лаунчер не закрывается, если от него зависит оставленное открытым
+        приложение (заметка в результате)
+      → для to_close: общий с ПУСК цикл close_app(app, denied)
+      → один UAC, если есть denied
+  → событие "result" с close_only=True
+```
+
+Ничего не запускается, подтверждений и порога в 5 приложений нет,
+невыбранные приложения остаются открытыми. Кнопка `СТОП` стоит рядом
+с `ПУСК`, вторичный стиль, tooltip называет число целей.
 
 ---
 
@@ -820,6 +844,10 @@ Qt, Tkinter остаётся запасным до релиза. Контрол�
   снимает галочки; `locked` меняется только у незащищённых записей.
   Возвращает `StatusSnapshot` (прежние состояния и весь набор галочек) с
   флагом `changed`.
+- Кнопка `СТОП` (`stop_button`, вторичный стиль) стоит рядом с `ПУСК`.
+  Активна только при выбранных запущенных незащищённых приложениях;
+  tooltip называет число целей. Нажатие вызывает `controller.stop()` без
+  подтверждений; кнопка гаснет на время общего `busy`.
 - Кнопки «Назад»/«Вперёд» (`history_back`, `history_forward`) рядом с
   ПУСК работают с историей изменений статусов: `_undo_stack` и
   `_redo_stack` хранят до `HISTORY_LIMIT = 50` снимков `StatusSnapshot`.
