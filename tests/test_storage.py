@@ -245,6 +245,42 @@ class NormalizeSettingsTest(StorageTestBase):
                 )
 
 
+    def test_geometry_defaults_to_empty_and_validates_type(self) -> None:
+        self.assertEqual(normalize_settings({})["ui"]["geometry"], "")
+        self.assertEqual(
+            normalize_settings({"ui": {"geometry": 5}})["ui"]["geometry"], ""
+        )
+        self.assertEqual(
+            normalize_settings({"ui": {"geometry": "  QUJD  "}})["ui"][
+                "geometry"
+            ],
+            "QUJD",
+        )
+
+    def test_splitter_sizes_are_validated_and_clamped(self) -> None:
+        self.assertEqual(normalize_settings({})["ui"]["splitter_sizes"], [])
+        self.assertEqual(
+            normalize_settings(
+                {"ui": {"splitter_sizes": [420, 160]}}
+            )["ui"]["splitter_sizes"],
+            [420, 160],
+        )
+        self.assertEqual(
+            normalize_settings(
+                {"ui": {"splitter_sizes": [-5, 20_000]}}
+            )["ui"]["splitter_sizes"],
+            [0, 10_000],
+        )
+        for raw in (None, "420,160", [420], [420, "160"], [True, 160]):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    normalize_settings({"ui": {"splitter_sizes": raw}})["ui"][
+                        "splitter_sizes"
+                    ],
+                    [],
+                )
+
+
 class NormalizeColumnWidthsTest(unittest.TestCase):
     def test_non_dict_gives_defaults(self) -> None:
         for raw in (None, "wide", [300], 300):

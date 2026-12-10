@@ -58,7 +58,16 @@ UI_DEFAULTS: dict[str, Any] = {
     "actions_in_context_menu": False,
     "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
     "collapsed_groups": dict(COLLAPSED_GROUP_DEFAULTS),
+    # Геометрия окна (base64 от QMainWindow.saveGeometry) и размеры частей
+    # сплиттера «таблица / журнал». Пустые значения — использовать
+    # стартовые размеры из gui_qt.
+    "geometry": "",
+    "splitter_sizes": [],
 }
+
+MAX_GEOMETRY_LENGTH = 4096
+MAX_SPLITTER_SIZE = 10_000
+SPLITTER_PARTS = 2
 
 # Пользовательские статусы приложений. Хранятся в settings.json → app_state
 # по стабильному AppInfo.id, а не в apps.json и не в кэше автопоиска.
@@ -241,6 +250,36 @@ def set_app_state_value(
     return True
 
 
+def normalize_geometry(value: Any) -> str:
+    """Геометрия окна: base64-строка от Qt или пустая строка.
+
+    Формат Qt-геометрии — base64 из бинарного QByteArray. Содержимое
+    проверять незачем: restoreGeometry сам вернёт False на мусоре. Здесь
+    только тип и разумная длина, чтобы файл настроек не разрастался.
+    """
+
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if not text or len(text) > MAX_GEOMETRY_LENGTH:
+        return ""
+    return text
+
+
+def normalize_splitter_sizes(value: Any) -> list[int]:
+    """Размеры частей сплиттера: два неотрицательных целых в пикселях."""
+
+    if not isinstance(value, list):
+        return []
+    sizes: list[int] = []
+    for item in value[:SPLITTER_PARTS]:
+        if isinstance(item, int) and not isinstance(item, bool):
+            sizes.append(min(max(item, 0), MAX_SPLITTER_SIZE))
+        else:
+            return []
+    return sizes if len(sizes) == SPLITTER_PARTS else []
+
+
 def normalize_collapsed_groups(value: Any) -> dict[str, bool]:
     """Состояние свёрнутости групп: известные ключи, только bool.
 
@@ -286,6 +325,8 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     ui["collapsed_groups"] = normalize_collapsed_groups(
         ui.get("collapsed_groups")
     )
+    ui["geometry"] = normalize_geometry(ui.get("geometry"))
+    ui["splitter_sizes"] = normalize_splitter_sizes(ui.get("splitter_sizes"))
     normalized["ui"] = ui
 
     normalized["app_state"] = normalize_app_state(

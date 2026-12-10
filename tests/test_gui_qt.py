@@ -5,6 +5,7 @@ import queue
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -34,7 +35,12 @@ from app_control import (  # noqa: E402
     ProcessSnapshot,
     RunningApplication,
 )
-from controller import AppController, ControllerEvent, ManualAppError  # noqa: E402
+from controller import (  # noqa: E402
+    AppController,
+    ControllerEvent,
+    ManualAppError,
+    StatusSnapshot,
+)
 from gui_qt import (  # noqa: E402
     ACTION_ICON_SIZE,
     ACTION_SPACING,
@@ -58,6 +64,7 @@ from gui_qt import (  # noqa: E402
     App,
     AppTableModel,
     AppTableView,
+    HISTORY_LIMIT,
     RunningAppsDialog,
     SettingsDialog,
     action_icon_color,
@@ -67,6 +74,7 @@ from gui_qt import (  # noqa: E402
     icon_column_width,
     refresh_age_text,
     refresh_tooltip,
+    status_aggregate,
 )
 
 
@@ -84,6 +92,8 @@ class FakeController:
         self.running: list[RunningApplication] = []
         self.last_refresh_at: datetime | None = None
         self.status_changes: list[tuple[str, str, bool]] = []
+        self.status_batches: list[tuple[tuple[str, ...], str, bool]] = []
+        self.restored: list[StatusSnapshot] = []
         self.renames: list[tuple[str, str]] = []
         self.reset_names: list[str] = []
         self.launched: list[str] = []
@@ -108,6 +118,89 @@ class FakeController:
     def set_app_status(self, app_id: str, key: str, value: bool) -> bool:
         self.status_changes.append((app_id, key, value))
         return True
+
+    def set_apps_status(
+        self, app_ids: Iterable[str], key: str, value: bool
+    ) -> StatusSnapshot | None:
+        if (
+            self.busy
+            or key not in ("favorite", "hidden", "locked", "run_as_admin")
+            or type(value) is not bool
+        ):
+            return None
+        ids = tuple(dict.fromkeys(app_ids))
+        targets = [
+            app
+            for app in self.apps
+            if app.id in ids and not (key == "locked" and app.protected)
+        ]
+        if not targets:
+            return None
+        fields = ("favorite", "hidden", "locked", "run_as_admin")
+        states = {
+            app.id: {field: bool(getattr(app, field)) for field in fields}
+            for app in targets
+        }
+        snapshot = StatusSnapshot(
+            tuple(app.id for app in targets),
+            states,
+            frozenset(self.selected_ids),
+        )
+        changed = False
+        for app in targets:
+            self.status_changes.append((app.id, key, value))
+            updates: dict[str, bool] = {}
+            if value and key == "favorite" and app.hidden:
+                updates["hidden"] = False
+            if value and key == "hidden" and app.favorite:
+                updates["favorite"] = False
+            if bool(getattr(app, key)) != value:
+                updates[key] = value
+            if key == "hidden" and value and app.id in self.selected_ids:
+                self.selected_ids.discard(app.id)
+                changed = True
+            if updates:
+                changed = True
+                self._replace_app(app.id, **updates)
+        self.status_batches.append(
+            (tuple(app.id for app in targets), key, value)
+        )
+        return replace(snapshot, changed=changed)
+
+    def restore_apps_state(
+        self, snapshot: StatusSnapshot
+    ) -> StatusSnapshot | None:
+        fields = ("favorite", "hidden", "locked", "run_as_admin")
+        app_ids = tuple(
+            app.id for app in self.apps if app.id in snapshot.app_ids
+        )
+        current = StatusSnapshot(
+            app_ids,
+            {
+                app.id: {field: bool(getattr(app, field)) for field in fields}
+                for app in self.apps
+                if app.id in snapshot.app_ids
+            },
+            frozenset(self.selected_ids),
+            changed=True,
+        )
+        self.restored.append(snapshot)
+        self.selected_ids = set(snapshot.selected_ids)
+        for app_id, state in snapshot.states.items():
+            self._replace_app(
+                app_id,
+                **{
+                    field: bool(state.get(field, False))
+                    for field in fields
+                },
+            )
+        return current
+
+    def _replace_app(self, app_id: str, **changes: Any) -> None:
+        self.apps = [
+            replace(app, **changes) if app.id == app_id else app
+            for app in self.apps
+        ]
 
     def rename_app(self, app_id: str, name: str) -> bool:
         self.renames.append((app_id, name))
@@ -227,6 +320,8 @@ class FakeController:
                     "hidden",
                 )
             },
+            "geometry": ui.get("geometry", ""),
+            "splitter_sizes": list(ui.get("splitter_sizes") or []),
         }
 
     def set_ui_setting(self, key: str, value: Any) -> bool:
@@ -240,6 +335,12 @@ class FakeController:
                 return False
         elif key in ("column_widths", "collapsed_groups"):
             if not isinstance(value, dict):
+                return False
+        elif key == "geometry":
+            if not isinstance(value, str):
+                return False
+        elif key == "splitter_sizes":
+            if not isinstance(value, list):
                 return False
         else:
             return False
@@ -549,17 +650,18 @@ class GuiQtTest(unittest.TestCase):
     def test_row_actions_change_statuses(self) -> None:
         self.window._apply_filter()
         self.window._on_row_action("favorite", "one")
-        self.window._on_row_action("hidden", "one")
         self.window._on_row_action("locked", "one")
         self.window._on_row_action("run_as_admin", "one")
+        # Скрытие последним: строка уезжает в свёрнутую группу «Скрытые».
+        self.window._on_row_action("hidden", "one")
 
         self.assertEqual(
             self.controller.status_changes,
             [
                 ("one", "favorite", True),
-                ("one", "hidden", True),
                 ("one", "locked", True),
                 ("one", "run_as_admin", True),
+                ("one", "hidden", True),
             ],
         )
 
@@ -1082,6 +1184,284 @@ class GuiQtTest(unittest.TestCase):
         ]
         self.assertEqual(
             keys, [item.key for item in app_row_actions(APPS[0], False)]
+        )
+
+
+class StatusPanelTest(unittest.TestCase):
+    """Панель массовых статусов, отмена и клавиатурный выбор."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.apps = [
+            AppInfo(id="a", name="Альфа", target=EXISTING_TARGET),
+            AppInfo(id="b", name="Бета", target=EXISTING_TARGET),
+            AppInfo(
+                id="p",
+                name="Защищённое",
+                target=EXISTING_TARGET,
+                protected=True,
+            ),
+        ]
+        self.controller = FakeController(self.apps)
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window.resize(1000, 520)
+        self.window._apply_filter()
+        self.window.show()
+        self.application.processEvents()
+
+    def tearDown(self) -> None:
+        self.window.close()
+        self.window.deleteLater()
+
+    def _point(self, app_id: str) -> QPoint:
+        row = self.window.model.app_row(app_id)
+        assert row is not None
+        return self.window.table.visualRect(
+            self.window.model.index(row, COLUMN_NAME)
+        ).center()
+
+    def _select(self, *ids: str) -> None:
+        self.controller.selected_ids.update(ids)
+        self.window._update_counts()
+        self.application.processEvents()
+
+    def test_panel_is_hidden_until_selection(self) -> None:
+        self.assertFalse(self.window.status_panel.isVisible())
+        self.assertTrue(self.window.status_hint.isVisible())
+
+        self._select("a")
+
+        self.assertTrue(self.window.status_panel.isVisible())
+        self.assertFalse(self.window.status_hint.isVisible())
+
+    def test_aggregate_reflects_selected_apps(self) -> None:
+        self._select("a", "b")
+        favorite = self.window.status_buttons["favorite"]
+
+        self.assertEqual(favorite.property("aggregate"), "none")
+
+        self.controller._replace_app("a", favorite=True)
+        self.window._update_counts()
+        self.assertEqual(favorite.property("aggregate"), "partial")
+        self.assertIn("1 из 2", favorite.toolTip())
+
+        self.controller._replace_app("b", favorite=True)
+        self.window._update_counts()
+        self.assertEqual(favorite.property("aggregate"), "all")
+        self.assertIn("2 из 2", favorite.toolTip())
+
+    def test_batch_button_changes_all_and_history_undoes_and_redoes(
+        self,
+    ) -> None:
+        self._select("a", "b")
+
+        QTest.mouseClick(
+            self.window.status_buttons["favorite"],
+            Qt.MouseButton.LeftButton,
+        )
+        self.application.processEvents()
+
+        self.assertEqual(
+            self.controller.status_batches,
+            [(("a", "b"), "favorite", True)],
+        )
+        self.assertTrue(
+            all(
+                app.favorite
+                for app in self.controller.apps
+                if app.id in {"a", "b"}
+            )
+        )
+        self.assertTrue(self.window.history_back.isEnabled())
+        self.assertFalse(self.window.history_forward.isEnabled())
+
+        QTest.mouseClick(
+            self.window.history_back, Qt.MouseButton.LeftButton
+        )
+        self.application.processEvents()
+
+        self.assertEqual(len(self.controller.restored), 1)
+        self.assertFalse(
+            any(
+                app.favorite
+                for app in self.controller.apps
+                if app.id in {"a", "b"}
+            )
+        )
+        self.assertFalse(self.window.history_back.isEnabled())
+        self.assertTrue(self.window.history_forward.isEnabled())
+
+        QTest.mouseClick(
+            self.window.history_forward, Qt.MouseButton.LeftButton
+        )
+        self.application.processEvents()
+
+        self.assertTrue(
+            all(
+                app.favorite
+                for app in self.controller.apps
+                if app.id in {"a", "b"}
+            )
+        )
+        self.assertTrue(self.window.history_back.isEnabled())
+        self.assertFalse(self.window.history_forward.isEnabled())
+
+    def test_new_change_clears_forward_history(self) -> None:
+        self._select("a")
+        self.window._on_batch_status("favorite")
+        self.window._on_history_back()
+        self.assertTrue(self.window.history_forward.isEnabled())
+
+        self.window._on_batch_status("hidden")
+
+        self.assertFalse(self.window.history_forward.isEnabled())
+        self.assertTrue(self.window.history_back.isEnabled())
+
+    def test_single_status_change_is_undoable(self) -> None:
+        self.window._apply_filter()
+        self.window._on_row_action("favorite", "a")
+        self.assertTrue(
+            next(
+                app for app in self.controller.apps if app.id == "a"
+            ).favorite
+        )
+
+        self.window._on_history_back()
+
+        self.assertFalse(
+            next(
+                app for app in self.controller.apps if app.id == "a"
+            ).favorite
+        )
+
+    def test_history_buttons_are_disabled_initially(self) -> None:
+        self.assertFalse(self.window.history_back.isEnabled())
+        self.assertFalse(self.window.history_forward.isEnabled())
+        self.assertEqual(HISTORY_LIMIT, 50)
+
+    def test_partial_batch_enables_everything(self) -> None:
+        self.controller._replace_app("a", favorite=True)
+        self._select("a", "b")
+
+        QTest.mouseClick(
+            self.window.status_buttons["favorite"],
+            Qt.MouseButton.LeftButton,
+        )
+
+        self.assertEqual(
+            self.controller.status_batches,
+            [(("a", "b"), "favorite", True)],
+        )
+
+    def test_locked_button_skips_system_protected(self) -> None:
+        self._select("p")
+
+        locked = self.window.status_buttons["locked"]
+        self.assertFalse(locked.isEnabled())
+        self.assertIn("защищены системой", locked.toolTip())
+
+        self._select("a")
+        self.assertTrue(locked.isEnabled())
+        QTest.mouseClick(locked, Qt.MouseButton.LeftButton)
+
+        self.assertEqual(
+            self.controller.status_batches, [(("a",), "locked", True)]
+        )
+
+    def test_clear_selection_button_and_escape(self) -> None:
+        self._select("a", "b")
+
+        QTest.mouseClick(
+            self.window.clear_selection_button, Qt.MouseButton.LeftButton
+        )
+        self.assertEqual(self.controller.selected_ids, set())
+
+        self._select("a")
+        self.window.table.setFocus()
+        QTest.keyClick(self.window.table, Qt.Key.Key_Escape)
+        self.application.processEvents()
+
+        self.assertEqual(self.controller.selected_ids, set())
+
+    def test_ctrl_a_selects_visible_rows(self) -> None:
+        self.window.table.setFocus()
+        QTest.keyClick(
+            self.window.table,
+            Qt.Key.Key_A,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+        self.application.processEvents()
+
+        self.assertEqual(
+            self.controller.selected_ids, {"a", "b", "p"}
+        )
+
+    def test_shift_click_selects_range_from_anchor(self) -> None:
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            self._point("a"),
+        )
+        self.assertEqual(self.controller.selected_ids, {"a"})
+
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.ShiftModifier,
+            self._point("p"),
+        )
+        self.application.processEvents()
+
+        self.assertEqual(
+            self.controller.selected_ids, {"a", "b", "p"}
+        )
+
+    def test_geometry_and_splitter_sizes_are_saved_on_close(self) -> None:
+        self.window.resize(912, 640)
+        self.window.splitter.setSizes([333, 177])
+        self.application.processEvents()
+        expected = self.window.splitter.sizes()
+
+        self.window.close()
+
+        ui = self.controller.settings["ui"]
+        self.assertTrue(ui["geometry"])
+        self.assertEqual(ui["splitter_sizes"], expected)
+
+    def test_saved_geometry_is_restored(self) -> None:
+        # Offscreen-экран 800×600: окно шире него Qt подрежет при восстановлении.
+        self.window.resize(760, 560)
+        self.window.splitter.setSizes([333, 177])
+        self.application.processEvents()
+        expected_sizes = self.window.splitter.sizes()
+        self.window.close()
+        saved = dict(self.controller.settings["ui"])
+
+        second_controller = FakeController(list(self.apps))
+        second_controller.settings["ui"] = dict(saved)
+        second = App(second_controller)  # type: ignore[arg-type]
+        self.application.processEvents()
+
+        self.assertEqual(second.size().width(), 760)
+        # Высоту журнала сплиттер сохраняет точно, а лишнее место отдаёт
+        # таблице при показе окна.
+        self.assertEqual(second.splitter.sizes()[1], expected_sizes[1])
+        self.assertEqual(saved["splitter_sizes"], expected_sizes)
+        second.close()
+        second.deleteLater()
+
+    def test_aggregate_helper_ignores_protected_for_lock(self) -> None:
+        protected = AppInfo(
+            id="prot", name="P", target=EXISTING_TARGET, protected=True
+        )
+        self.assertEqual(status_aggregate([protected], "locked"), "none")
+        self.assertEqual(status_aggregate([APPS[0]], "favorite"), "none")
+        self.assertEqual(
+            status_aggregate([APPS[0], APPS[1]], "favorite"), "none"
         )
 
 

@@ -947,6 +947,8 @@ class SettingsTest(ControllerTestBase):
                 "actions_in_context_menu": False,
                 "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
                 "collapsed_groups": dict(COLLAPSED_GROUP_DEFAULTS),
+                "geometry": "",
+                "splitter_sizes": [],
             },
         )
 
@@ -1256,6 +1258,153 @@ class AppStateTest(ControllerTestBase):
 
         self.assertEqual(len(controller.apps), 1)
         self.assertEqual(controller.apps[0].name, "Блокнот")
+
+
+class BatchStatusTest(ControllerTestBase):
+    """Массовые статусы: один вызов, одно сохранение, снимок для отмены."""
+
+    def started(self, apps: list[AppInfo]) -> AppController:
+        controller = self.make_controller(apps)
+        controller.start()
+        drain(controller)
+        return controller
+
+    def test_batch_sets_status_with_one_save_and_one_event(self) -> None:
+        controller = self.started([NOTEPAD, CALC])
+
+        with mock.patch.object(
+            controller, "save_settings", wraps=controller.save_settings
+        ) as save:
+            snapshot = controller.set_apps_status(
+                ["notepad", "calc"], "favorite", True
+            )
+
+        self.assertEqual(save.call_count, 1)
+        self.assertIsNotNone(snapshot)
+        assert snapshot is not None
+        self.assertTrue(snapshot.changed)
+        self.assertEqual(set(snapshot.app_ids), {"notepad", "calc"})
+        self.assertEqual(
+            [event.kind for event in drain(controller)], ["apps"]
+        )
+        self.assertEqual(
+            [app.favorite for app in controller.apps], [True, True]
+        )
+        self.assertTrue(
+            load_settings(self.settings_path)["app_state"]["notepad"][
+                "favorite"
+            ]
+        )
+
+    def test_favorite_and_hidden_are_mutually_exclusive(self) -> None:
+        controller = self.started([NOTEPAD, CALC])
+        controller.set_app_status("notepad", "hidden", True)
+
+        controller.set_apps_status(
+            ["notepad", "calc"], "favorite", True
+        )
+
+        notepad = next(app for app in controller.apps if app.id == "notepad")
+        self.assertFalse(notepad.hidden)
+        self.assertTrue(notepad.favorite)
+
+        controller.set_apps_status(["notepad", "calc"], "hidden", True)
+
+        notepad = next(app for app in controller.apps if app.id == "notepad")
+        self.assertFalse(notepad.favorite)
+        self.assertTrue(notepad.hidden)
+
+    def test_hidden_clears_selection_and_undo_restores_it(self) -> None:
+        controller = self.started([NOTEPAD, CALC])
+        controller.toggle("notepad")
+        controller.toggle("calc")
+
+        snapshot = controller.set_apps_status(
+            ["notepad", "calc"], "hidden", True
+        )
+
+        assert snapshot is not None
+        self.assertEqual(controller.selected_ids, set())
+        self.assertTrue(all(app.hidden for app in controller.apps))
+
+        redo = controller.restore_apps_state(snapshot)
+
+        self.assertIsNotNone(redo)
+        self.assertEqual(controller.selected_ids, {"notepad", "calc"})
+        self.assertFalse(any(app.hidden for app in controller.apps))
+
+        self.assertIsNotNone(controller.restore_apps_state(redo))
+        self.assertEqual(controller.selected_ids, set())
+        self.assertTrue(all(app.hidden for app in controller.apps))
+
+    def test_restore_returns_previous_statuses(self) -> None:
+        controller = self.started([NOTEPAD, CALC])
+        controller.set_app_status("notepad", "favorite", True)
+
+        snapshot = controller.set_apps_status(
+            ["notepad", "calc"], "run_as_admin", True
+        )
+        self.assertTrue(controller.restore_apps_state(snapshot))
+
+        notepad = next(app for app in controller.apps if app.id == "notepad")
+        calc = next(app for app in controller.apps if app.id == "calc")
+        self.assertTrue(notepad.favorite)
+        self.assertFalse(notepad.run_as_admin)
+        self.assertFalse(calc.run_as_admin)
+
+    def test_lock_skips_system_protected_apps(self) -> None:
+        protected = AppInfo(
+            id="prot",
+            name="Защищённое",
+            target=r"C:\prot.exe",
+            protected=True,
+        )
+        controller = self.started([NOTEPAD, protected])
+
+        snapshot = controller.set_apps_status(
+            ["notepad", "prot"], "locked", True
+        )
+
+        assert snapshot is not None
+        self.assertEqual(snapshot.app_ids, ("notepad",))
+        notepad = next(app for app in controller.apps if app.id == "notepad")
+        protected_app = next(
+            app for app in controller.apps if app.id == "prot"
+        )
+        self.assertTrue(notepad.locked)
+        self.assertFalse(protected_app.locked)
+        self.assertTrue(protected_app.is_protected)
+
+    def test_batch_without_changes_is_not_marked_changed(self) -> None:
+        controller = self.started([NOTEPAD])
+
+        first = controller.set_apps_status(["notepad"], "favorite", True)
+        drain(controller)
+        second = controller.set_apps_status(["notepad"], "favorite", True)
+
+        assert first is not None and second is not None
+        self.assertTrue(first.changed)
+        self.assertFalse(second.changed)
+        self.assertEqual(drain(controller), [])
+
+    def test_batch_rejects_bad_input(self) -> None:
+        controller = self.started([NOTEPAD])
+
+        self.assertIsNone(
+            controller.set_apps_status(["notepad"], "system", True)
+        )
+        self.assertIsNone(
+            controller.set_apps_status(["notepad"], "favorite", 1)
+        )
+        self.assertIsNone(
+            controller.set_apps_status(["missing"], "favorite", True)
+        )
+        self.assertIsNone(controller.set_apps_status([], "favorite", True))
+
+        controller.busy = True
+        self.assertIsNone(
+            controller.set_apps_status(["notepad"], "favorite", True)
+        )
 
 
 class QuickActionTest(ControllerTestBase):

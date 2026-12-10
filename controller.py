@@ -84,6 +84,21 @@ class AppGroup:
     apps: tuple[AppInfo, ...]
 
 
+@dataclass(frozen=True)
+class StatusSnapshot:
+    """Снимок статусов и выбора для отмены массового изменения.
+
+    ``states`` хранит полное состояние каждой затронутой записи (включая
+    умолчания), ``selected_ids`` — весь набор галочек до операции. Снимок
+    неизменяемый: отмена не должна испортиться, если его покажут в плашке.
+    """
+
+    app_ids: tuple[str, ...]
+    states: dict[str, dict[str, Any]]
+    selected_ids: frozenset[str]
+    changed: bool = False
+
+
 APP_GROUP_ORDER = storage.APP_GROUP_KEYS
 ALL_GROUP_KEY = storage.ALL_GROUP_KEY
 
@@ -352,6 +367,120 @@ class AppController:
         saved = self.save_settings()
         self._emit("apps", list(self.apps))
         return saved
+
+    def set_apps_status(
+        self, app_ids: Iterable[str], key: str, value: bool
+    ) -> StatusSnapshot | None:
+        """Массово изменить статус: одно сохранение и одно событие.
+
+        Возвращает снимок прежних состояний и галочек для отмены. ``None`` —
+        неизвестный статус, неверный тип, занятость или пустой список.
+        ``locked`` меняется только у приложений без системной защиты:
+        снять её нельзя, поэтому такие записи пропускаются.
+        """
+
+        if key not in storage.APP_STATUS_FIELDS:
+            return None
+        if type(value) is not bool:
+            return None
+
+        unique_ids = list(dict.fromkeys(str(app_id) for app_id in app_ids))
+        with self._lock:
+            if self.busy:
+                return None
+            by_id = {app.id: app for app in self.apps}
+            targets = [app_id for app_id in unique_ids if app_id in by_id]
+            if key == "locked":
+                targets = [
+                    app_id
+                    for app_id in targets
+                    if not by_id[app_id].protected
+                ]
+            if not targets:
+                return None
+
+            states = {
+                app_id: storage.get_app_state(self.settings, app_id)
+                for app_id in targets
+            }
+            snapshot = StatusSnapshot(
+                app_ids=tuple(targets),
+                states=states,
+                selected_ids=frozenset(self.selected_ids),
+            )
+            changed = False
+            for app_id in targets:
+                state = states[app_id]
+                if value and key in ("favorite", "hidden"):
+                    # Избранное и скрытое — взаимоисключающие списки.
+                    other = "hidden" if key == "favorite" else "favorite"
+                    if state[other]:
+                        storage.set_app_state_value(
+                            self.settings, app_id, other, False
+                        )
+                        changed = True
+                if state[key] != value:
+                    if storage.set_app_state_value(
+                        self.settings, app_id, key, value
+                    ):
+                        changed = True
+                # Скрытие снимает галочку: скрытое не должно закрываться
+                # массовым ПУСК без явного выбора.
+                if key == "hidden" and value:
+                    if app_id in self.selected_ids:
+                        self.selected_ids.discard(app_id)
+                        changed = True
+            if not changed:
+                return snapshot
+
+            self._remerge_apps()
+            snapshot = replace(snapshot, changed=True)
+
+        saved = self.save_settings()
+        self._emit("apps", list(self.apps))
+        if not saved:
+            LOG.warning("Не удалось сохранить массовое изменение статусов")
+        return snapshot
+
+    def restore_apps_state(self, snapshot: StatusSnapshot) -> StatusSnapshot | None:
+        """Вернуть статусы и галочки из снимка.
+
+        Возвращает снимок состояния до восстановления — он же служит
+        снимком для повторного применения («Вперёд»). ``None`` — идёт
+        другая операция.
+        """
+
+        with self._lock:
+            if self.busy:
+                return None
+            known = {app.id for app in self.apps}
+            app_ids = tuple(
+                app_id for app_id in snapshot.app_ids if app_id in known
+            )
+            current = StatusSnapshot(
+                app_ids=app_ids,
+                states={
+                    app_id: storage.get_app_state(self.settings, app_id)
+                    for app_id in app_ids
+                },
+                selected_ids=frozenset(self.selected_ids),
+                changed=True,
+            )
+            for app_id, state in snapshot.states.items():
+                if app_id not in known:
+                    continue
+                for key in storage.APP_STATUS_FIELDS:
+                    storage.set_app_state_value(
+                        self.settings, app_id, key, bool(state.get(key))
+                    )
+            self.selected_ids = set(snapshot.selected_ids)
+            self._remerge_apps()
+
+        saved = self.save_settings()
+        self._emit("apps", list(self.apps))
+        if not saved:
+            LOG.warning("Не удалось сохранить отмену статусов")
+        return current
 
     def rename_app(self, app_id: str, name: str) -> bool:
         """Переименовать приложение. Пустое имя отклоняется."""
@@ -950,6 +1079,10 @@ class AppController:
             value = storage.normalize_column_widths(value)
         elif key == "collapsed_groups":
             value = storage.normalize_collapsed_groups(value)
+        elif key == "geometry":
+            value = storage.normalize_geometry(value)
+        elif key == "splitter_sizes":
+            value = storage.normalize_splitter_sizes(value)
 
         with self._lock:
             raw_ui = self.settings.get("ui")
