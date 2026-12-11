@@ -38,6 +38,13 @@ PROTECTED_PROCESSES = {
 # но закрывать их запрещено. Закрытие OpenCode убило бы текущую сессию агента.
 NEVER_CLOSE_PROCESSES = {"opencode.exe"}
 
+# «Чистые» UWP-приложения (Mail, Калькулятор, Фотографии) живут в окне
+# Windows.UI.Core.CoreWindow. WM_CLOSE из другого процесса такое окно не
+# закрывает: жизненным циклом управляет оболочка. Ждать его бессмысленно,
+# поэтому процессы UWP завершаются принудительно, как «Снять задачу»
+# в диспетчере задач. Состояние UWP сохраняется через suspend/resume.
+UWP_WINDOW_CLASS = "Windows.UI.Core.CoreWindow"
+
 # Системные компоненты, консоли и административные утилиты. Их видно в
 # списке и можно запускать, но закрывать нельзя: это не рабочие приложения
 # пользователя, а закрытие консоли может уронить запущенные в ней процессы.
@@ -1020,6 +1027,58 @@ def _blocking_window_handles(pids: set[int]) -> list[tuple[int, int]]:
     return _window_handles(pids, non_iconic_only=True)
 
 
+def _uwp_window_pids(pids: set[int]) -> set[int]:
+    """PID процессов, у которых среди окон есть UWP CoreWindow.
+
+    Внешний WM_CLOSE такие окна не закрывает: UWP подчиняется оболочке.
+    Для них мягкое закрытие пропускается, процесс завершается принудительно.
+    """
+
+    if not pids:
+        return set()
+
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+    except (AttributeError, OSError):
+        return set()
+
+    user32.GetWindowThreadProcessId.argtypes = [
+        wintypes.HWND,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetClassNameW.argtypes = [
+        wintypes.HWND,
+        wintypes.LPWSTR,
+        ctypes.c_int,
+    ]
+    user32.GetClassNameW.restype = ctypes.c_int
+
+    found: set[int] = set()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def callback(hwnd: int, _lparam: int) -> bool:
+        try:
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value not in pids:
+                return True
+            buffer = ctypes.create_unicode_buffer(64)
+            if user32.GetClassNameW(hwnd, buffer, len(buffer)) <= 0:
+                return True
+            if buffer.value == UWP_WINDOW_CLASS:
+                found.add(int(pid.value))
+        except Exception:
+            return True
+        return True
+
+    try:
+        user32.EnumWindows(callback, 0)
+    except OSError:
+        return set()
+    return found
+
+
 def _post_wm_close(handles: Iterable[int]) -> int:
     """Попросить окна закрыться нормально. Возвращает число окон."""
 
@@ -1138,6 +1197,8 @@ def close_app(
     Сначала видимым окнам отправляется WM_CLOSE — приложение успевает
     сохранить состояние. Если окно осталось, это, скорее всего, диалог
     сохранения: по умолчанию процесс не убиваем, а помечаем awaiting_user.
+    Окна UWP (``UWP_WINDOW_CLASS``) пропускаются: внешний WM_CLOSE их
+    не закрывает, поэтому такие процессы завершаются принудительно.
     Если окно исчезло или свернулось (приложение ушло в трей), процесс
     принудительно завершается при ``close_tray_apps=True``.
     Процессы без окон и оставшиеся хвосты завершаются принудительно.
@@ -1194,7 +1255,16 @@ def close_app(
 
     windows: list[tuple[int, int]] = []
     if graceful:
-        windows = _visible_window_handles({process.pid for process in ordered})
+        visible = _visible_window_handles(
+            {process.pid for process in ordered}
+        )
+        # UWP-окна не реагируют на WM_CLOSE: их процесс завершается ниже.
+        uwp_pids = _uwp_window_pids({pid for _handle, pid in visible})
+        windows = [
+            (handle, pid)
+            for handle, pid in visible
+            if pid not in uwp_pids
+        ]
 
     if windows:
         posted = _post_wm_close([handle for handle, _pid in windows])

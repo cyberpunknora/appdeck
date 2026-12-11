@@ -23,6 +23,7 @@ from app_control import (
     _is_launcher_preset,
     _norm_dir,
     _running_dependent,
+    _uwp_window_pids,
     _visible_window_handles,
     app_family_prefix,
     app_group_key,
@@ -1521,6 +1522,9 @@ class GracefulCloseTest(unittest.TestCase):
             processes=("grace.exe",),
         )
         self.snapshot = ProcessSnapshot(names={"grace.exe"})
+        uwp = mock.patch("app_control._uwp_window_pids", return_value=set())
+        self.addCleanup(uwp.stop)
+        self.uwp_windows = uwp.start()
 
     def make_process(self) -> mock.Mock:
         process = mock.Mock()
@@ -1562,6 +1566,27 @@ class GracefulCloseTest(unittest.TestCase):
         self.assertFalse(outcome.forced_closed)
         process.terminate.assert_not_called()
         process.kill.assert_not_called()
+
+    def test_uwp_window_is_force_terminated(self) -> None:
+        process = self.make_process()
+
+        with mock.patch(
+            "app_control._matching_processes", return_value=[process]
+        ), mock.patch(
+            "app_control._visible_window_handles",
+            return_value=[(100, process.pid)],
+        ), mock.patch(
+            "app_control._uwp_window_pids", return_value={process.pid}
+        ), mock.patch("app_control._post_wm_close") as post, mock.patch(
+            "app_control.psutil.wait_procs", return_value=([], [process])
+        ):
+            outcome = close_app(self.app, graceful_timeout=0)
+
+        post.assert_not_called()
+        self.assertTrue(outcome.forced_closed)
+        self.assertFalse(outcome.awaiting_user)
+        self.assertFalse(outcome.graceful_closed)
+        process.terminate.assert_called_once()
 
     def test_window_hidden_to_tray_is_force_terminated(self) -> None:
         process = self.make_process()
@@ -1772,6 +1797,29 @@ class WindowDetectionTest(unittest.TestCase):
 
         with mock.patch("app_control.ctypes.WinDLL", return_value=user32):
             self.assertEqual(_visible_window_handles({500}), [])
+
+    @staticmethod
+    def set_class_name(user32: mock.Mock, name: str) -> None:
+        def get_class(_hwnd: int, buffer: object, _size: int) -> int:
+            buffer.value = name  # type: ignore[attr-defined]
+            return len(name)
+
+        user32.GetClassNameW.side_effect = get_class
+
+    def test_uwp_core_window_is_detected(self) -> None:
+        user32 = self.make_user32(iconic=False)
+        self.set_class_name(user32, "Windows.UI.Core.CoreWindow")
+
+        with mock.patch("app_control.ctypes.WinDLL", return_value=user32):
+            self.assertEqual(_uwp_window_pids({500}), {500})
+            self.assertEqual(_uwp_window_pids({600}), set())
+
+    def test_regular_window_is_not_uwp(self) -> None:
+        user32 = self.make_user32(iconic=False)
+        self.set_class_name(user32, "Chrome_WidgetWin_1")
+
+        with mock.patch("app_control.ctypes.WinDLL", return_value=user32):
+            self.assertEqual(_uwp_window_pids({500}), set())
 
 
 class ShellLaunchTest(unittest.TestCase):
