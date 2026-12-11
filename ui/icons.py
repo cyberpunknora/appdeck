@@ -59,10 +59,24 @@ def pixmap(name: str, color: str, size: int = ICON_SIZE) -> QPixmap:
     return result
 
 
-def icon(name: str, color: str, size: int = ICON_SIZE) -> QIcon:
-    """QIcon для кнопок: та же отрисовка, что и в таблице."""
+def icon(
+    name: str,
+    color: str,
+    size: int = ICON_SIZE,
+    disabled_color: str | None = None,
+) -> QIcon:
+    """QIcon для кнопок: та же отрисовка, что и в таблице.
 
-    return QIcon(pixmap(name, color, size))
+    ``disabled_color`` добавляет отдельную картинку для неактивной кнопки:
+    без неё Qt оставляет цвет значка прежним и кнопка выглядит доступной.
+    """
+
+    result = QIcon(pixmap(name, color, size))
+    if disabled_color:
+        result.addPixmap(
+            pixmap(name, disabled_color, size), QIcon.Mode.Disabled
+        )
+    return result
 
 
 def _svg_bytes(name: str, color: str) -> QByteArray:

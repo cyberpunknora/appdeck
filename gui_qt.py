@@ -94,6 +94,7 @@ from controller import (
     group_apps,
 )
 from ui import icons
+from ui.widgets import IconPlaque, PLAQUE_HEIGHT, round_icon_button
 
 LOG = logging.getLogger(__name__)
 
@@ -105,7 +106,9 @@ COLUMN_FILLER = 4
 
 HEADERS = ("Выбор", "Состояние", "Приложение", "Путь", "")
 ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
-REFRESH_STATUS_INTERVAL_MS = 30_000
+SEARCH_FIELD_WIDTH = 380
+COMMAND_BUTTON_HEIGHT = 34
+COMMAND_PLAQUE_HEIGHT = COMMAND_BUTTON_HEIGHT + 6
 CHECK_COLUMN_WIDTH = 56
 COLUMN_WIDTH_DEFAULTS = {
     "check": CHECK_COLUMN_WIDTH,
@@ -162,7 +165,6 @@ GROUP_LABELS = {
 }
 
 ICON_TEXT = "#57606a"
-ICON_PRIMARY = "#24292f"
 ICON_MUTED = "#8c959f"
 ICON_DISABLED = "#c8d0d8"
 ICON_FAVORITE = "#9a6700"
@@ -193,14 +195,26 @@ GROUP_BADGE_TEXT = "#57606a"
 GROUP_PARTIAL_LINE = "#57606a"
 NAME_EDITOR_OBJECT = "inlineRenameEditor"
 
-# Панель массовых статусов справа от ПУСК. Ключ статуса, подпись, иконка
-# и цвет иконки. Порядок кнопок фиксирован: избранное, скрытие, защита,
-# админ-запуск.
-BATCH_STATUS_BUTTONS = (
-    ("favorite", "Избранное", "star", ICON_FAVORITE),
-    ("hidden", "Скрыть", "eye-off", ICON_HIDDEN),
-    ("locked", "Защита", "lock", ICON_LOCK),
-    ("run_as_admin", "Админ", "shield", ICON_ADMIN),
+# Массовые статусы в ПКМ-меню по отмеченным строкам. Ключ, подпись когда
+# статус включён не у всех, подпись когда включён у всех, иконка и цвет.
+# Порядок фиксирован: избранное, скрытие, защита, админ-запуск.
+MASS_STATUS_ACTIONS = (
+    (
+        "favorite",
+        "Добавить в избранное",
+        "Убрать из избранного",
+        "star",
+        ICON_FAVORITE,
+    ),
+    ("hidden", "Скрыть", "Показать", "eye-off", ICON_HIDDEN),
+    ("locked", "Защитить от закрытия", "Снять защиту", "lock", ICON_LOCK),
+    (
+        "run_as_admin",
+        "Запускать от администратора",
+        "Запускать без прав администратора",
+        "shield",
+        ICON_ADMIN,
+    ),
 )
 # Сколько шагов истории статусов хранится для кнопок «Назад»/«Вперёд».
 HISTORY_LIMIT = 50
@@ -349,7 +363,7 @@ def refresh_age_text(
 def refresh_age_value(
     moment: datetime | None, now: datetime | None = None
 ) -> str:
-    """Значение возраста кэша без слова «обновлено»: для нижней строки."""
+    """Возраст кэша без слова «обновлено»: для подсказки обновления."""
 
     text = refresh_age_text(moment, now)
     if text == "обновлено только что":
@@ -596,6 +610,69 @@ def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
                 destructive=True,
             )
         )
+    return actions
+
+
+def mass_row_actions(
+    apps: Iterable[AppInfo],
+    running_ids: set[str],
+) -> list[RowAction]:
+    """Действия ПКМ-меню для нескольких отмеченных приложений.
+
+    Статус выставляется всем сразу: если он уже включён у всех, пункт
+    снимает его, иначе включает недостающим — частичное состояние
+    добирается до полного, а не сбрасывается.
+    """
+
+    items = list(apps)
+    if len(items) < 2:
+        return []
+
+    actions: list[RowAction] = []
+    launchable = [app for app in items if app.id not in running_ids]
+    stoppable = [
+        app
+        for app in items
+        if app.id in running_ids and not app.is_protected
+    ]
+    if launchable:
+        actions.append(
+            RowAction(
+                "launch",
+                "play",
+                f"Запустить выбранные ({len(launchable)})",
+            )
+        )
+    if stoppable:
+        actions.append(
+            RowAction(
+                "close",
+                "stop",
+                f"Закрыть выбранные ({len(stoppable)})",
+            )
+        )
+
+    for key, off_label, on_label, icon, color in MASS_STATUS_ACTIONS:
+        targets = items
+        if key == "locked":
+            targets = [app for app in items if not app.is_protected]
+            if not targets:
+                continue
+        label = (
+            on_label
+            if status_aggregate(targets, key) == "all"
+            else off_label
+        )
+        actions.append(RowAction(key, icon, label, color=color))
+
+    actions.append(
+        RowAction(
+            "clear_selection",
+            "x",
+            f"Снять выбор ({len(items)})",
+            destructive=False,
+        )
+    )
     return actions
 
 
@@ -1870,7 +1947,7 @@ class AppTableView(QTableView):
     row_toggled = Signal(str)  # id приложения: клик по строке = галочка
     rows_dragged = Signal(list, bool)  # id приложений, целевое состояние
     rows_range_toggled = Signal(list, bool)  # Shift+клик: id, состояние
-    row_menu_requested = Signal(str, QPoint)  # id приложения, точка экрана
+    row_menu_requested = Signal(str, QPoint, str)  # id, точка, источник
     group_toggled = Signal(str)  # ключ группы: свернуть/развернуть
     group_check_toggled = Signal(str)  # ключ группы: галочка категории
 
@@ -1975,14 +2052,17 @@ class AppTableView(QTableView):
         super().leaveEvent(event)
 
     def _on_context_menu(self, position: QPoint) -> None:
-        """ПКМ по строке: меню действий этой строки строит окно."""
+        """ПКМ по строке: меню действий строки строит окно.
+
+        Если строка отмечена галочкой, окно применит меню ко всем отмеченным.
+        """
 
         index = self.indexAt(position)
         app = index.data(APP_ROLE) if index.isValid() else None
         if not isinstance(app, AppInfo) or index.data(BUSY_ROLE):
             return
         self.row_menu_requested.emit(
-            app.id, self.viewport().mapToGlobal(position)
+            app.id, self.viewport().mapToGlobal(position), "row"
         )
 
     def _begin_row_toggle(
@@ -2072,7 +2152,9 @@ class AppTableView(QTableView):
                     return
                 self.setCurrentIndex(index)
                 self.row_menu_requested.emit(
-                    app.id, self.viewport().mapToGlobal(position)
+                    app.id,
+                    self.viewport().mapToGlobal(position),
+                    "more",
                 )
                 return
             if (
@@ -2125,16 +2207,21 @@ class App(QMainWindow):
         self.setMinimumSize(680, 520)
 
         self._build_ui()
+        application = QApplication.instance()
+        if application is not None:
+            # Клик мимо поиска снимает с него фокус: обычные QLabel/QFrame
+            # фокус не забирают, и поле оставалось активным.
+            application.installEventFilter(self)
         self._restore_geometry()
         self._apply_theme()
         self._apply_ui_settings()
-        self._update_status_panel()
+        self._update_counts()
         self._update_history_buttons()
 
-        if self.controller.start():
-            self.refresh_label.setText("Обновление списка приложений...")
+        self.controller.start()
         self._set_busy(self.controller.busy)
         self._update_plan_panel()
+        self._update_refresh_tooltip()
 
         self.event_timer = QTimer(self)
         self.event_timer.setInterval(100)
@@ -2146,153 +2233,149 @@ class App(QMainWindow):
         self.snapshot_timer.timeout.connect(self._refresh_statuses)
         self.snapshot_timer.start()
 
-        self.refresh_timer = QTimer(self)
-        self.refresh_timer.setInterval(REFRESH_STATUS_INTERVAL_MS)
-        self.refresh_timer.timeout.connect(self._update_refresh_label)
-        self.refresh_timer.start()
-        self._update_refresh_label()
-
     # ------------------------------------------------------------ построение
 
     def _build_ui(self) -> None:
         central = QWidget(self)
         central.setObjectName("central")
         layout = QVBoxLayout(central)
-        layout.setContentsMargins(12, 12, 12, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(16, 16, 16, 12)
+        layout.setSpacing(10)
 
+        # Верхняя строка: история, поиск по центру, обновление/добавление,
+        # настройки у правого края. Все элементы одной высоты.
         top = QHBoxLayout()
-        top.setSpacing(8)
+        top.setSpacing(10)
+
+        self.history_back = round_icon_button(
+            icons.icon(
+                "undo", ICON_TEXT, disabled_color=ICON_DISABLED
+            ),
+            "Отменить последнее изменение статусов (Ctrl+Z)",
+        )
+        self.history_back.clicked.connect(self._on_history_back)
+        self.history_forward = round_icon_button(
+            icons.icon(
+                "redo", ICON_TEXT, disabled_color=ICON_DISABLED
+            ),
+            "Повторить отменённое изменение (Ctrl+Y)",
+        )
+        self.history_forward.clicked.connect(self._on_history_forward)
+        top.addWidget(IconPlaque([self.history_back, self.history_forward]))
+        top.addStretch(1)
 
         self.search_edit = QLineEdit()
+        self.search_edit.setObjectName("searchField")
         self.search_edit.setPlaceholderText("Поиск по названию")
         self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setFixedWidth(SEARCH_FIELD_WIDTH)
+        self.search_edit.setFixedHeight(PLAQUE_HEIGHT)
         self.search_edit.textChanged.connect(self._on_search)
-        top.addWidget(self.search_edit, 1)
+        self.search_edit.installEventFilter(self)
+        top.addWidget(self.search_edit)
 
-        refresh_column = QVBoxLayout()
-        refresh_column.setSpacing(2)
-        self.refresh_button = QPushButton("Обновить список")
-        self.refresh_button.setToolTip("Обновить список")
-        self.refresh_button.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
+        self.refresh_button = round_icon_button(
+            icons.icon(
+                "refresh", ICON_TEXT, disabled_color=ICON_DISABLED
+            ),
+            "Обновить список",
         )
         self.refresh_button.clicked.connect(self._on_refresh)
-        refresh_column.addWidget(self.refresh_button)
 
-        self.refresh_label = QLabel()
-        self.refresh_label.setTextFormat(Qt.TextFormat.RichText)
-        self.refresh_label.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred
+        self.add_button = round_icon_button(
+            icons.icon(
+                "plus", ICON_TEXT, disabled_color=ICON_DISABLED
+            ),
+            "Добавить приложение",
         )
-        refresh_column.addWidget(self.refresh_label)
-        top.addLayout(refresh_column)
-
-        self.add_button = QToolButton()
-        self.add_button.setText("Добавить приложение")
-        self.add_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.add_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup
+        )
         self.add_menu = QMenu(self.add_button)
         self.add_manual_action = self.add_menu.addAction("Вручную…")
         self.add_manual_action.triggered.connect(self._on_add_app)
         self.add_running_action = self.add_menu.addAction("Из запущенных…")
         self.add_running_action.triggered.connect(self._on_add_running)
         self.add_button.setMenu(self.add_menu)
-        top.addWidget(self.add_button)
+        top.addWidget(IconPlaque([self.refresh_button, self.add_button]))
+        top.addStretch(1)
 
         self.settings_button = QToolButton()
-        self.settings_button.setObjectName("iconButton")
-        self.settings_button.setIcon(icons.icon("settings", ICON_PRIMARY))
-        self.settings_button.setIconSize(QSize(16, 16))
-        self.settings_button.setFixedSize(30, 30)
+        self.settings_button.setObjectName("settingsButton")
+        self.settings_button.setIcon(icons.icon("settings", ICON_TEXT))
+        self.settings_button.setIconSize(QSize(17, 17))
+        self.settings_button.setFixedSize(PLAQUE_HEIGHT, PLAQUE_HEIGHT)
         self.settings_button.setToolTip("Настройки")
         self.settings_button.clicked.connect(self._on_settings)
         top.addWidget(self.settings_button)
 
         layout.addLayout(top)
 
-        actions = QHBoxLayout()
-        actions.setSpacing(8)
-
-        start_column = QVBoxLayout()
-        start_column.setSpacing(2)
-        start_row = QHBoxLayout()
-        start_row.setSpacing(8)
-        self.start_button = QPushButton("ПУСК")
-        self.start_button.setObjectName("primary")
-        self.start_button.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
+        # Вторая строка: ПУСК / СТОП / «Снять выбор» и число отмеченных
+        # в одной капсуле. Счётчик — не кнопка, а подпись с плашкой числа.
+        command = QFrame()
+        command.setObjectName("commandPlaque")
+        command.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
+        command.setFixedHeight(COMMAND_PLAQUE_HEIGHT)
+        command_layout = QHBoxLayout(command)
+        command_layout.setContentsMargins(3, 3, 3, 3)
+        command_layout.setSpacing(2)
+
+        self.start_button = QPushButton("ПУСК")
+        self.start_button.setObjectName("primaryPill")
+        self.start_button.setIcon(icons.icon("play", "#ffffff", 14))
+        self.start_button.setIconSize(QSize(14, 14))
+        self.start_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
         self.start_button.clicked.connect(self._on_start)
-        start_row.addWidget(self.start_button)
+        command_layout.addWidget(self.start_button)
 
         self.stop_button = QPushButton("СТОП")
-        self.stop_button.setObjectName("secondary")
-        self.stop_button.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
+        self.stop_button.setObjectName("ghostPill")
+        self.stop_button.setIcon(
+            icons.icon(
+                "stop", ICON_TEXT, 14, disabled_color=ICON_DISABLED
+            )
         )
+        self.stop_button.setIconSize(QSize(14, 14))
+        self.stop_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
         self.stop_button.setToolTip(
             "Отметьте запущенные приложения для закрытия"
         )
         self.stop_button.clicked.connect(self._on_stop)
-        start_row.addWidget(self.stop_button)
-        start_column.addLayout(start_row)
+        command_layout.addWidget(self.stop_button)
 
-        self.selected_label = QLabel()
-        self.selected_label.setTextFormat(Qt.TextFormat.RichText)
-        self.selected_label.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred
+        self.clear_selection_button = QPushButton("Снять выбор")
+        self.clear_selection_button.setObjectName("ghostPill")
+        self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.clear_selection_button.setToolTip("Снять выбор")
+        self.clear_selection_button.clicked.connect(
+            self._on_clear_selection
         )
-        start_column.addWidget(self.selected_label)
-        actions.addLayout(start_column)
+        command_layout.addWidget(self.clear_selection_button)
 
-        # История изменений статусов: «Назад» откатывает последнее
-        # изменение, «Вперёд» повторяет откатанное. Кнопки доступны, пока
-        # в соответствующем стеке есть снимки, и не зависят от выбора.
-        actions.addSpacing(12)
-        self.history_back = QToolButton()
-        self.history_back.setObjectName("historyButton")
-        self.history_back.setText("Назад")
-        self.history_back.setToolTip("Отменить последнее изменение статусов")
-        self.history_back.clicked.connect(self._on_history_back)
-        actions.addWidget(self.history_back)
+        divider = QFrame()
+        divider.setObjectName("commandDivider")
+        divider.setFixedSize(1, 20)
+        command_layout.addSpacing(6)
+        command_layout.addWidget(divider)
+        command_layout.addSpacing(6)
 
-        self.history_forward = QToolButton()
-        self.history_forward.setObjectName("historyButton")
-        self.history_forward.setText("Вперёд")
-        self.history_forward.setToolTip("Повторить отменённое изменение")
-        self.history_forward.clicked.connect(self._on_history_forward)
-        actions.addWidget(self.history_forward)
+        self.selected_caption = QLabel("Выбрано")
+        self.selected_caption.setObjectName("countCaption")
+        command_layout.addWidget(self.selected_caption)
 
-        actions.addSpacing(12)
-        self.status_panel = QWidget()
-        status_layout = QHBoxLayout(self.status_panel)
-        status_layout.setContentsMargins(0, 0, 0, 0)
-        status_layout.setSpacing(4)
-        self.status_buttons: dict[str, QToolButton] = {}
-        for key, label, icon_name, color in BATCH_STATUS_BUTTONS:
-            button = QToolButton()
-            button.setObjectName("statusButton")
-            button.setText(label)
-            button.setIcon(icons.icon(icon_name, color))
-            button.setIconSize(QSize(14, 14))
-            button.setToolButtonStyle(
-                Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-            )
-            button.clicked.connect(
-                lambda _checked=False, status=key: self._on_batch_status(
-                    status
-                )
-            )
-            status_layout.addWidget(button)
-            self.status_buttons[key] = button
+        self.selected_count = QLabel("0")
+        self.selected_count.setObjectName("countBadge")
+        self.selected_count.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.selected_count.setFixedHeight(22)
+        self.selected_count.setMinimumWidth(28)
+        command_layout.addWidget(self.selected_count)
 
-        self.clear_selection_button = QToolButton()
-        self.clear_selection_button.setObjectName("statusButton")
-        self.clear_selection_button.setText("Снять выбор")
-        self.clear_selection_button.clicked.connect(self._on_clear_selection)
-        status_layout.addWidget(self.clear_selection_button)
-        actions.addWidget(self.status_panel)
-
+        actions = QHBoxLayout()
+        actions.setSpacing(0)
+        actions.addWidget(command)
         actions.addStretch(1)
         layout.addLayout(actions)
 
@@ -2426,6 +2509,8 @@ class App(QMainWindow):
             ("Ctrl+L", lambda: self._toggle_selected_status("locked")),
             ("Ctrl+H", lambda: self._toggle_selected_status("hidden")),
             ("Ctrl+Shift+A", lambda: self._toggle_selected_status("run_as_admin")),
+            ("Ctrl+Z", self._on_history_back),
+            ("Ctrl+Y", self._on_history_forward),
             ("Return", self._on_start),
             ("Delete", self._shortcut_remove),
             ("Space", self._shortcut_toggle_selection),
@@ -2438,6 +2523,44 @@ class App(QMainWindow):
             shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
             shortcut.activated.connect(handler)
             self.table_shortcuts.append(shortcut)
+
+        search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
+        search_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        search_shortcut.activated.connect(self._focus_search)
+        self.window_shortcuts = [search_shortcut]
+
+    def _focus_search(self) -> None:
+        """Ctrl+F: фокус в поле поиска с выделением запроса."""
+
+        self.search_edit.setFocus()
+        self.search_edit.selectAll()
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:
+        """Esc в поиске и снятие фокуса кликом мимо поля."""
+
+        if (
+            watched is self.search_edit
+            and event.type() == QEvent.Type.KeyPress
+            and event.key() == Qt.Key.Key_Escape
+        ):
+            if self.search_edit.text():
+                self.search_edit.clear()
+            self.table.setFocus()
+            return True
+
+        if (
+            event.type() == QEvent.Type.MouseButtonPress
+            and isinstance(watched, QWidget)
+            and self.isVisible()
+            and self.search_edit.hasFocus()
+            and (watched is self or self.isAncestorOf(watched))
+            and watched is not self.search_edit
+            and not self.search_edit.isAncestorOf(watched)
+        ):
+            # Клик по фону, заголовку, панелям или таблице: фокус уходит
+            # из поиска, а таблица остаётся управляемой с клавиатуры.
+            self.table.setFocus()
+        return super().eventFilter(watched, event)
 
     def _current_app(self) -> AppInfo | None:
         index = self.table.currentIndex()
@@ -2509,6 +2632,11 @@ class App(QMainWindow):
             QLineEdit:focus {
                 border-color: #0969da;
             }
+            QLineEdit#searchField {
+                border-radius: 18px;
+                padding: 0 14px;
+                min-height: 34px;
+            }
             QLineEdit#inlineRenameEditor {
                 border: 1px solid #0969da;
                 border-radius: 2px;
@@ -2529,11 +2657,37 @@ class App(QMainWindow):
             QPushButton:pressed, QToolButton:pressed {
                 background: #ebecf0;
             }
-            QToolButton#iconButton {
+            QFrame#iconPlaque {
+                background: #eceff3;
+                border: none;
+                border-radius: 18px;
+            }
+            QToolButton#roundIconButton {
+                background: transparent;
+                border: none;
+                border-radius: 15px;
                 padding: 0;
             }
-            QLabel#refreshStatus {
-                color: #57606a;
+            QToolButton#roundIconButton:hover {
+                background: #e1e6ec;
+            }
+            QToolButton#roundIconButton:pressed {
+                background: #d6dde5;
+            }
+            QToolButton#roundIconButton:disabled {
+                background: transparent;
+            }
+            QToolButton#settingsButton {
+                background: transparent;
+                border: none;
+                border-radius: 18px;
+                padding: 0;
+            }
+            QToolButton#settingsButton:hover {
+                background: #e1e6ec;
+            }
+            QToolButton#settingsButton:pressed {
+                background: #d6dde5;
             }
             QLabel#settingsHeading {
                 font-weight: 600;
@@ -2550,42 +2704,59 @@ class App(QMainWindow):
                 background: #f6f8fa;
                 border-color: #e1e4e8;
             }
-            QToolButton#statusButton {
-                padding: 4px 8px;
+            QFrame#commandPlaque {
+                background: #eceff3;
+                border: none;
+                border-radius: 20px;
             }
-            QToolButton#statusButton[aggregate="all"] {
-                background: #eaf4ff;
-                border-color: #b6d7f7;
-                color: #0969da;
+            QFrame#commandDivider {
+                background: #d6dde5;
+                border: none;
             }
-            QToolButton#statusButton[aggregate="partial"] {
-                border-color: #9ec5ec;
-            }
-            QToolButton#historyButton {
-                padding: 4px 10px;
-            }
-            QPushButton#primary {
+            QPushButton#primaryPill {
                 background: #1f883d;
-                border-color: #1a7f37;
+                border: none;
+                border-radius: 16px;
                 color: #ffffff;
-                padding: 4px 20px;
+                padding: 0 16px;
                 font-weight: 600;
             }
-            QPushButton#primary:hover {
+            QPushButton#primaryPill:hover {
                 background: #1a7f37;
             }
-            QPushButton#primary:disabled {
-                background: #94d3a2;
-                border-color: #94d3a2;
+            QPushButton#primaryPill:pressed {
+                background: #166a2f;
             }
-            QPushButton#secondary {
-                padding: 4px 20px;
+            QPushButton#primaryPill:disabled {
+                background: #a7d8b2;
+                color: #ffffff;
+            }
+            QPushButton#ghostPill {
+                background: transparent;
+                border: none;
+                border-radius: 16px;
+                color: #24292f;
+                padding: 0 12px;
+            }
+            QPushButton#ghostPill:hover {
+                background: #e1e6ec;
+            }
+            QPushButton#ghostPill:pressed {
+                background: #d6dde5;
+            }
+            QPushButton#ghostPill:disabled {
+                background: transparent;
+                color: #9aa4ae;
+            }
+            QLabel#countCaption {
+                color: #57606a;
+            }
+            QLabel#countBadge {
+                background: #e7f0fb;
+                color: #0969da;
+                border-radius: 11px;
                 font-weight: 600;
-            }
-            QPushButton#secondary:disabled {
-                color: #8c959f;
-                background: #f6f8fa;
-                border-color: #e1e4e8;
+                padding: 0 8px;
             }
             QTableView {
                 background: #ffffff;
@@ -2679,7 +2850,6 @@ class App(QMainWindow):
     def _handle_event(self, event: ControllerEvent) -> None:
         if event.kind == "apps":
             self._apply_filter(take_snapshot=True)
-            self._update_refresh_label()
         elif event.kind == "result":
             self._on_result(event.payload)
         elif event.kind == "error":
@@ -2750,7 +2920,7 @@ class App(QMainWindow):
         self.table.verticalScrollBar().setValue(scroll)
         self._sync_view_selection()
         self._update_counts()
-        self._update_refresh_label()
+        self._update_refresh_tooltip()
 
     def _apply_group_spans(self) -> None:
         """Заголовок группы занимает всю ширину таблицы."""
@@ -2901,16 +3071,26 @@ class App(QMainWindow):
             self._log("Не удалось сохранить состояние групп")
 
     def _update_counts(self) -> None:
-        """Подпись под ПУСК: сколько приложений отмечено всего."""
+        """Счётчик выбранных и доступность «Снять выбор»."""
 
         selected = self.controller.selected_count()
-        self.selected_label.setText(
-            f'<span style="color:{ICON_PRIMARY}">Выбрано:</span> '
-            f'<span style="color:{ICON_TEXT}">{selected}</span>'
+        self._set_selection_summary("Выбрано", selected)
+        self.clear_selection_button.setEnabled(
+            not self.controller.busy and selected > 0
         )
-        self._update_status_panel()
+        self.clear_selection_button.setToolTip(
+            f"Снять выбор с {selected}" if selected else "Снять выбор"
+        )
         self._update_stop_button()
         self._schedule_plan_update()
+
+    def _set_selection_summary(
+        self, caption: str, count: int | None
+    ) -> None:
+        """Подпись и число в плашке; во время операции вместо числа «…»."""
+
+        self.selected_caption.setText(caption)
+        self.selected_count.setText("…" if count is None else str(count))
 
     # ------------------------------------------------------------ живой план
 
@@ -2973,84 +3153,41 @@ class App(QMainWindow):
             f"{count} {_plural(count, 'приложение', 'приложения', 'приложений')}"
         )
 
-    # ------------------------------------------------- панель массовых статусов
+    # ------------------------------------------------- массовые действия
 
-    def _selected_apps(self) -> list[AppInfo]:
-        """Выбранные приложения в порядке списка."""
-
-        selected = set(self.controller.selected_ids)
-        return [app for app in self.controller.apps if app.id in selected]
-
-    def _update_status_panel(self, busy: bool | None = None) -> None:
-        """Обновить панель массовых статусов и агрегаты кнопок.
-
-        Кнопки видны всегда, как «Назад»/«Вперёд»: при пустом выборе они
-        просто неактивны.
-        """
-
-        selected = self._selected_apps()
-        if busy is None:
-            busy = self.controller.busy
-        if not selected:
-            for _key, _label, _icon, _color in BATCH_STATUS_BUTTONS:
-                button = self.status_buttons[_key]
-                button.setEnabled(False)
-                button.setToolTip("Отметьте приложения")
-                self._set_aggregate(button, "none")
-            self.clear_selection_button.setEnabled(False)
-            self.clear_selection_button.setToolTip("Снять выбор")
-            return
-
-        for key, label, _icon, _color in BATCH_STATUS_BUTTONS:
-            button = self.status_buttons[key]
-            targets = selected
-            if key == "locked":
-                targets = [app for app in selected if not app.protected]
-            aggregate = status_aggregate(selected, key)
-            if key == "locked" and not targets:
-                tooltip = "Выбранные приложения защищены системой"
-            else:
-                enabled_count = sum(
-                    1 for app in targets if bool(getattr(app, key, False))
-                )
-                tooltip = (
-                    f"{label}: {enabled_count} из {len(targets)} выбранных"
-                )
-            button.setToolTip(tooltip)
-            button.setEnabled(not busy and bool(targets))
-            self._set_aggregate(button, aggregate)
-
-        self.clear_selection_button.setEnabled(not busy)
-        self.clear_selection_button.setToolTip(
-            f"Снять выбор с {len(selected)}"
-        )
-
-    @staticmethod
-    def _set_aggregate(button: QToolButton, aggregate: str) -> None:
-        """Сменить визуальное состояние кнопки (all / partial / none)."""
-
-        if button.property("aggregate") == aggregate:
-            return
-        button.setProperty("aggregate", aggregate)
-        button.style().unpolish(button)
-        button.style().polish(button)
-        button.update()
-
-    def _on_batch_status(self, key: str) -> None:
-        """Кнопка панели: выставить статус всем выбранным за один вызов."""
+    def _on_mass_action(self, key: str, app_ids: list[str]) -> None:
+        """Пункт ПКМ-меню для нескольких отмеченных приложений."""
 
         if self.controller.busy:
             return
-        selected = self._selected_apps()
-        targets = selected
+        ids = set(app_ids)
+        apps = [app for app in self.controller.apps if app.id in ids]
+        if not apps:
+            return
+
+        if key == "launch":
+            self._on_start()
+            return
+        if key == "close":
+            self._on_stop()
+            return
+        if key == "clear_selection":
+            if not self.controller.clear_all(app_ids):
+                self._log("Не удалось снять выбор приложений.")
+                return
+            self._refresh_selection_views()
+            return
+
+        targets = apps
         if key == "locked":
-            targets = [app for app in selected if not app.protected]
+            targets = [app for app in apps if not app.is_protected]
         if not targets:
+            self._log("Выбранные приложения защищены системой.")
             return
 
         # «Все уже включено» — выключаем; иначе включаем всем: частичное
         # состояние добирается до полного, а не сбрасывается.
-        value = status_aggregate(selected, key) != "all"
+        value = status_aggregate(apps, key) != "all"
         snapshot = self.controller.set_apps_status(
             [app.id for app in targets], key, value
         )
@@ -3062,7 +3199,11 @@ class App(QMainWindow):
             return
 
         label = next(
-            (item[1] for item in BATCH_STATUS_BUTTONS if item[0] == key),
+            (
+                item[2] if value else item[1]
+                for item in MASS_STATUS_ACTIONS
+                if item[0] == key
+            ),
             key,
         )
         count = len(snapshot.app_ids)
@@ -3133,14 +3274,14 @@ class App(QMainWindow):
         self._update_history_buttons()
         self._apply_filter()
 
-    def _update_refresh_label(self) -> None:
+    def _update_refresh_tooltip(self) -> None:
+        """Возраст списка не занимает место — он в подсказке обновления."""
+
         moment = getattr(self.controller, "last_refresh_at", None)
         age = refresh_age_value(moment)
-        self.refresh_label.setText(
-            f'<span style="color:{ICON_PRIMARY}">Обновлено:</span> '
-            f'<span style="color:{ICON_TEXT}">{age}</span>'
+        self.refresh_button.setToolTip(
+            f"Обновить список\nОбновлено {age}\n{refresh_tooltip(moment)}"
         )
-        self.refresh_label.setToolTip(refresh_tooltip(moment))
 
     def _on_model_data_changed(
         self, _top: object = None, _bottom: object = None, roles: object = None
@@ -3242,13 +3383,47 @@ class App(QMainWindow):
     # ------------------------------------------------- быстрые действия
 
     def _row_menu(self, app: AppInfo) -> QMenu:
-        """Меню «⋯» и ПКМ: действия строки из ``app_row_actions``."""
+        """Меню «•••»: действия только этой строки."""
+
+        return self._build_menu([app])
+
+    def _menu_targets(self, app: AppInfo, source: str) -> list[AppInfo]:
+        """К кому применить ПКМ-меню: к строке или ко всем отмеченным.
+
+        «•••» всегда работает с одной строкой. ПКМ по отмеченной строке
+        работает со всеми отмеченными: это прежнее массовое действие,
+        только без кнопок в шапке.
+        """
+
+        if source != "row":
+            return [app]
+        selected = set(self.controller.selected_ids)
+        if app.id not in selected:
+            return [app]
+        targets = [item for item in self.controller.apps if item.id in selected]
+        return targets or [app]
+
+    def _build_menu(self, targets: list[AppInfo]) -> QMenu:
+        """Собрать меню: заголовок с адресатом и действия."""
 
         menu = QMenu(self.table)
-        for action in app_row_actions(
-            app, app.id in self.model.running_ids
-        ):
-            if action.destructive and menu.actions():
+        single = len(targets) == 1
+        if single:
+            app = targets[0]
+            header = app.name
+            actions = app_row_actions(app, app.id in self.model.running_ids)
+        else:
+            header = f"Выделенные приложения: {len(targets)}"
+            actions = mass_row_actions(targets, self.model.running_ids)
+        menu.addSection(header)
+
+        app_ids = [app.id for app in targets]
+        added = 0
+        for action in actions:
+            if added and (
+                action.destructive
+                or action.key in ("favorite", "clear_selection")
+            ):
                 menu.addSeparator()
             color = action.color or (
                 ICON_DANGER if action.destructive else ICON_TEXT
@@ -3262,14 +3437,21 @@ class App(QMainWindow):
             def trigger(
                 _checked: bool = False,
                 key: str = action.key,
-                app_id: str = app.id,
+                ids: list[str] = app_ids,
+                one: bool = single,
             ) -> None:
-                self._on_row_action(key, app_id)
+                if one:
+                    self._on_row_action(key, ids[0])
+                else:
+                    self._on_mass_action(key, ids)
 
             entry.triggered.connect(trigger)
+            added += 1
         return menu
 
-    def _on_row_menu(self, app_id: str, global_pos: QPoint) -> None:
+    def _on_row_menu(
+        self, app_id: str, global_pos: QPoint, source: str = "row"
+    ) -> None:
         app = next(
             (item for item in self.model.apps if item.id == app_id), None
         )
@@ -3279,7 +3461,7 @@ class App(QMainWindow):
             or app.id in self.model.busy_ids
         ):
             return
-        menu = self._row_menu(app)
+        menu = self._build_menu(self._menu_targets(app, source))
         try:
             menu.exec(global_pos)
         finally:
@@ -3429,7 +3611,7 @@ class App(QMainWindow):
 
     def _on_refresh(self) -> None:
         if self.controller.load_apps(force=True):
-            self.refresh_label.setText("Обновление списка приложений...")
+            self.refresh_button.setToolTip("Обновление списка…")
 
     def _on_start(self) -> None:
         if self.controller.busy:
@@ -3449,7 +3631,7 @@ class App(QMainWindow):
             return
 
         if self.controller.run():
-            self.selected_label.setText("Выполняется...")
+            self._set_selection_summary("Запуск…", None)
 
     def _on_stop(self) -> None:
         """СТОП: закрыть только выбранные запущенные приложения."""
@@ -3459,7 +3641,7 @@ class App(QMainWindow):
         if not self._stop_targets():
             return
         if self.controller.stop():
-            self.selected_label.setText("Закрываем...")
+            self._set_selection_summary("Закрытие…", None)
 
     def _on_result(self, result: OperationResult) -> None:
         if result.launched:
@@ -3510,7 +3692,7 @@ class App(QMainWindow):
         self._apply_filter(take_snapshot=True)
 
     def _on_error(self, message: str) -> None:
-        self.selected_label.setText("Ошибка")
+        self._set_selection_summary("Ошибка", None)
         self._log("Ошибка: " + message)
         QMessageBox.critical(self, "Ошибка", message)
 
@@ -3639,7 +3821,9 @@ class App(QMainWindow):
             self.add_button,
         ):
             button.setEnabled(not busy)
-        self._update_status_panel(busy)
+        self.clear_selection_button.setEnabled(
+            not busy and bool(self.controller.selected_ids)
+        )
         self._update_stop_button(busy)
         self._update_history_buttons()
         if not busy:
@@ -3719,6 +3903,9 @@ class App(QMainWindow):
             LOG.warning("Не удалось сохранить пропорции проверки и журнала")
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        application = QApplication.instance()
+        if application is not None:
+            application.removeEventFilter(self)
         if self._column_save_timer.isActive():
             self._column_save_timer.stop()
             self._save_column_widths()

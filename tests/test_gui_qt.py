@@ -23,6 +23,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
     QDialog,
+    QFrame,
     QHeaderView,
     QLineEdit,
     QMessageBox,
@@ -57,6 +58,7 @@ from gui_qt import (  # noqa: E402
     COLUMN_NAME,
     COLUMN_PATH,
     COLUMN_STATUS,
+    COMMAND_PLAQUE_HEIGHT,
     GRID_LINE,
     HEADERS,
     MORE_BUTTON_WIDTH,
@@ -76,11 +78,13 @@ from gui_qt import (  # noqa: E402
     app_status_actions,
     app_status_text,
     icon_column_width,
+    mass_row_actions,
     plan_preview_html,
     refresh_age_text,
     refresh_tooltip,
     status_aggregate,
 )
+from ui.widgets import PLAQUE_HEIGHT, ROUND_BUTTON_SIZE  # noqa: E402
 
 
 class FakeController:
@@ -673,7 +677,9 @@ class GuiQtTest(unittest.TestCase):
             self.window._on_row_menu
         )
         self.window.table.row_menu_requested.connect(
-            lambda app_id, position: captured.append((app_id, position))
+            lambda app_id, position, _source: captured.append(
+                (app_id, position)
+            )
         )
 
         row = self.window.model.app_row("one")
@@ -691,7 +697,7 @@ class GuiQtTest(unittest.TestCase):
         self.window.model.set_app_busy("one", True)
         captured: list[str] = []
         self.window.table.row_menu_requested.connect(
-            lambda app_id, _position: captured.append(app_id)
+            lambda app_id, _position, _source: captured.append(app_id)
         )
 
         row = self.window.model.app_row("one")
@@ -920,29 +926,107 @@ class GuiQtTest(unittest.TestCase):
         information.assert_called_once()
         self.assertIn("не найдено", information.call_args.args[2])
 
-    def test_refresh_button_is_text_with_update_label(self) -> None:
-        self.assertEqual(self.window.refresh_button.text(), "Обновить список")
-        self.assertIn("Обновлено:", self.window.refresh_label.text())
-        self.assertIn("ещё не обновлялось", self.window.refresh_label.text())
-        self.assertEqual(self.window.refresh_timer.interval(), 30_000)
+    def test_refresh_button_is_round_icon_only(self) -> None:
+        button = self.window.refresh_button
 
-    def test_update_label_uses_controller_timestamp(self) -> None:
+        self.assertEqual(button.text(), "")
+        self.assertEqual(button.objectName(), "roundIconButton")
+        self.assertFalse(button.icon().isNull())
+        self.assertIn("Обновить список", button.toolTip())
+        self.assertFalse(hasattr(self.window, "refresh_label"))
+        self.assertFalse(hasattr(self.window, "refresh_timer"))
+
+    def test_refresh_tooltip_uses_controller_timestamp(self) -> None:
         self.controller.last_refresh_at = datetime.now(timezone.utc)
-        self.window._update_refresh_label()
+        self.window._update_refresh_tooltip()
 
-        text = self.window.refresh_label.text()
-        self.assertIn("Обновлено:", text)
-        self.assertIn("только что", text)
-        self.assertIn("Обновлено:", self.window.refresh_label.toolTip())
+        tip = self.window.refresh_button.toolTip()
+        self.assertIn("Обновлено только что", tip)
+        self.assertIn("Обновлено:", tip)
 
-    def test_selected_label_shows_count(self) -> None:
+    def test_selected_count_is_a_badge(self) -> None:
         self.window._apply_filter()
         self.controller.selected_ids.add("one")
         self.window._update_counts()
 
-        text = self.window.selected_label.text()
-        self.assertIn('Выбрано:</span> <span style="color:#57606a">1</span>', text)
-        self.assertIn("#24292f", text)
+        self.assertEqual(self.window.selected_caption.text(), "Выбрано")
+        self.assertEqual(self.window.selected_count.text(), "1")
+        self.assertFalse(self.window.selected_count.isHidden())
+
+    def test_command_bar_controls_share_one_height(self) -> None:
+        self.assertEqual(self.window.search_edit.height(), PLAQUE_HEIGHT)
+        self.assertEqual(self.window.settings_button.height(), PLAQUE_HEIGHT)
+        self.assertEqual(self.window.history_back.height(), ROUND_BUTTON_SIZE)
+        plaque = self.window.findChild(QFrame, "iconPlaque")
+        self.assertIsNotNone(plaque)
+        self.assertEqual(plaque.height(), PLAQUE_HEIGHT)
+
+    def test_command_pills_live_in_one_plaque(self) -> None:
+        plaque = self.window.findChild(QFrame, "commandPlaque")
+
+        self.assertIsNotNone(plaque)
+        self.assertEqual(plaque.height(), COMMAND_PLAQUE_HEIGHT)
+        self.assertEqual(self.window.start_button.objectName(), "primaryPill")
+        self.assertEqual(self.window.stop_button.objectName(), "ghostPill")
+        for button in (
+            self.window.start_button,
+            self.window.stop_button,
+            self.window.clear_selection_button,
+        ):
+            self.assertIs(button.parent(), plaque)
+
+    def test_history_buttons_are_icon_only(self) -> None:
+        self.assertEqual(self.window.history_back.text(), "")
+        self.assertEqual(self.window.history_forward.text(), "")
+        self.assertFalse(self.window.history_back.icon().isNull())
+        self.assertFalse(self.window.history_forward.icon().isNull())
+        self.assertIn("Ctrl+Z", self.window.history_back.toolTip())
+        self.assertIn("Ctrl+Y", self.window.history_forward.toolTip())
+
+    def test_escape_in_search_clears_it_and_returns_focus(self) -> None:
+        self.window.show()
+        self.window.search_edit.setText("поиск")
+        self.window.search_edit.setFocus()
+        self.application.processEvents()
+
+        QTest.keyClick(self.window.search_edit, Qt.Key.Key_Escape)
+        self.application.processEvents()
+
+        self.assertEqual(self.window.search_edit.text(), "")
+        self.assertTrue(self.window.table.hasFocus())
+
+    def test_click_outside_search_clears_its_focus(self) -> None:
+        self.window.show()
+        self.window._apply_filter()
+        self.window.search_edit.setFocus()
+        self.application.processEvents()
+        self.assertTrue(self.window.search_edit.hasFocus())
+
+        QTest.mouseClick(
+            self.window.centralWidget(),
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(4, 4),
+        )
+        self.application.processEvents()
+
+        self.assertFalse(self.window.search_edit.hasFocus())
+        self.assertTrue(self.window.table.hasFocus())
+
+    def test_click_on_plan_clears_search_focus(self) -> None:
+        self.window.show()
+        self.window._apply_filter()
+        self.window.search_edit.setFocus()
+        self.application.processEvents()
+        self.assertTrue(self.window.search_edit.hasFocus())
+
+        QTest.mouseClick(
+            self.window.plan_view.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(10, 10),
+        )
+        self.application.processEvents()
+
+        self.assertFalse(self.window.search_edit.hasFocus())
 
     def test_status_row_is_gone(self) -> None:
         self.assertFalse(hasattr(self.window, "status_label"))
@@ -1306,8 +1390,8 @@ class GuiQtTest(unittest.TestCase):
         )
 
 
-class StatusPanelTest(unittest.TestCase):
-    """Панель массовых статусов, отмена и клавиатурный выбор."""
+class SelectionAndHistoryTest(unittest.TestCase):
+    """ПКМ по отмеченным строкам, отмена и клавиатурный выбор."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -1347,17 +1431,29 @@ class StatusPanelTest(unittest.TestCase):
         self.window._update_counts()
         self.application.processEvents()
 
-    def test_panel_is_visible_but_disabled_until_selection(self) -> None:
-        self.assertTrue(self.window.status_panel.isVisible())
-        for button in self.window.status_buttons.values():
-            self.assertTrue(button.isVisible())
-            self.assertFalse(button.isEnabled())
+    def _menu(self, app_id: str, source: str = "row"):
+        app = next(
+            item for item in self.controller.apps if item.id == app_id
+        )
+        menu = self.window._build_menu(
+            self.window._menu_targets(app, source)
+        )
+        self.addCleanup(menu.deleteLater)
+        return menu
+
+    @staticmethod
+    def _action(menu, key: str):
+        return next(
+            action for action in menu.actions() if action.data() == key
+        )
+
+    def test_batch_buttons_are_gone_from_toolbar(self) -> None:
+        self.assertFalse(hasattr(self.window, "status_panel"))
+        self.assertFalse(hasattr(self.window, "status_buttons"))
         self.assertFalse(self.window.clear_selection_button.isEnabled())
 
         self._select("a")
 
-        for button in self.window.status_buttons.values():
-            self.assertTrue(button.isEnabled())
         self.assertTrue(self.window.clear_selection_button.isEnabled())
 
     def test_stop_button_needs_selected_running_app(self) -> None:
@@ -1403,31 +1499,74 @@ class StatusPanelTest(unittest.TestCase):
 
         self.assertFalse(self.window.stop_button.isEnabled())
 
-    def test_aggregate_reflects_selected_apps(self) -> None:
+    def test_mass_menu_header_and_status_labels(self) -> None:
         self._select("a", "b")
-        favorite = self.window.status_buttons["favorite"]
-
-        self.assertEqual(favorite.property("aggregate"), "none")
+        menu = self._menu("a")
+        header = menu.actions()[0]
+        self.assertTrue(header.isSeparator())
+        self.assertEqual(header.text(), "Выделенные приложения: 2")
+        self.assertEqual(
+            self._action(menu, "favorite").text(),
+            "Добавить в избранное",
+        )
 
         self.controller._replace_app("a", favorite=True)
-        self.window._update_counts()
-        self.assertEqual(favorite.property("aggregate"), "partial")
-        self.assertIn("1 из 2", favorite.toolTip())
-
         self.controller._replace_app("b", favorite=True)
-        self.window._update_counts()
-        self.assertEqual(favorite.property("aggregate"), "all")
-        self.assertIn("2 из 2", favorite.toolTip())
+        menu = self._menu("a")
+        self.assertEqual(
+            self._action(menu, "favorite").text(),
+            "Убрать из избранного",
+        )
 
-    def test_batch_button_changes_all_and_history_undoes_and_redoes(
+    def test_single_menu_header_is_app_name(self) -> None:
+        self._select("a", "b")
+        menu = self._menu("a", "more")
+        self.assertEqual(menu.actions()[0].text(), "Альфа")
+        self.assertEqual(
+            self._action(menu, "favorite").text(),
+            "Добавить в избранное",
+        )
+
+    def test_menu_targets_follow_checkboxes_and_source(self) -> None:
+        self._select("a", "b")
+        app_a = next(item for item in self.controller.apps if item.id == "a")
+        app_p = next(item for item in self.controller.apps if item.id == "p")
+
+        self.assertEqual(
+            sorted(
+                item.id
+                for item in self.window._menu_targets(app_a, "row")
+            ),
+            ["a", "b"],
+        )
+        self.assertEqual(
+            [item.id for item in self.window._menu_targets(app_a, "more")],
+            ["a"],
+        )
+        self.assertEqual(
+            [item.id for item in self.window._menu_targets(app_p, "row")],
+            ["p"],
+        )
+
+    def test_mass_menu_launch_and_close_counts(self) -> None:
+        self._select("a", "b")
+        self.window.model.set_running({"a"})
+        menu = self._menu("a")
+        self.assertEqual(
+            self._action(menu, "launch").text(),
+            "Запустить выбранные (1)",
+        )
+        self.assertEqual(
+            self._action(menu, "close").text(),
+            "Закрыть выбранные (1)",
+        )
+
+    def test_mass_menu_changes_all_and_history_undoes_and_redoes(
         self,
     ) -> None:
         self._select("a", "b")
-
-        QTest.mouseClick(
-            self.window.status_buttons["favorite"],
-            Qt.MouseButton.LeftButton,
-        )
+        menu = self._menu("a")
+        self._action(menu, "favorite").trigger()
         self.application.processEvents()
 
         self.assertEqual(
@@ -1477,11 +1616,11 @@ class StatusPanelTest(unittest.TestCase):
 
     def test_new_change_clears_forward_history(self) -> None:
         self._select("a")
-        self.window._on_batch_status("favorite")
+        self.window._on_mass_action("favorite", ["a"])
         self.window._on_history_back()
         self.assertTrue(self.window.history_forward.isEnabled())
 
-        self.window._on_batch_status("hidden")
+        self.window._on_mass_action("hidden", ["a"])
 
         self.assertFalse(self.window.history_forward.isEnabled())
         self.assertTrue(self.window.history_back.isEnabled())
@@ -1508,33 +1647,39 @@ class StatusPanelTest(unittest.TestCase):
         self.assertFalse(self.window.history_forward.isEnabled())
         self.assertEqual(HISTORY_LIMIT, 50)
 
-    def test_partial_batch_enables_everything(self) -> None:
+    def test_mass_menu_adds_favorite_to_everyone_on_partial(self) -> None:
         self.controller._replace_app("a", favorite=True)
         self._select("a", "b")
 
-        QTest.mouseClick(
-            self.window.status_buttons["favorite"],
-            Qt.MouseButton.LeftButton,
-        )
+        menu = self._menu("a")
+        self._action(menu, "favorite").trigger()
 
         self.assertEqual(
             self.controller.status_batches,
             [(("a", "b"), "favorite", True)],
         )
 
-    def test_locked_button_skips_system_protected(self) -> None:
-        self._select("p")
+    def test_mass_menu_lock_skips_protected(self) -> None:
+        self._select("a", "p")
 
-        locked = self.window.status_buttons["locked"]
-        self.assertFalse(locked.isEnabled())
-        self.assertIn("защищены системой", locked.toolTip())
-
-        self._select("a")
-        self.assertTrue(locked.isEnabled())
-        QTest.mouseClick(locked, Qt.MouseButton.LeftButton)
+        menu = self._menu("a")
+        self._action(menu, "locked").trigger()
 
         self.assertEqual(
             self.controller.status_batches, [(("a",), "locked", True)]
+        )
+
+        self._select("p")
+        menu = self._menu("p")
+        self.assertIsNone(
+            next(
+                (
+                    action
+                    for action in menu.actions()
+                    if action.data() == "locked"
+                ),
+                None,
+            )
         )
 
     def test_clear_selection_button_and_escape(self) -> None:
@@ -2302,6 +2447,39 @@ class RowActionsTest(unittest.TestCase):
         for action in actions:
             self.assertIsNone(action.color, action.key)
 
+    def test_mass_actions_have_fixed_order(self) -> None:
+        actions = mass_row_actions([APPS[0], MANUAL_APP], {"one"})
+
+        self.assertEqual(
+            [item.key for item in actions],
+            [
+                "launch",
+                "close",
+                "favorite",
+                "hidden",
+                "locked",
+                "run_as_admin",
+                "clear_selection",
+            ],
+        )
+
+    def test_mass_actions_need_at_least_two_apps(self) -> None:
+        self.assertEqual(mass_row_actions([APPS[0]], set()), [])
+
+    def test_mass_actions_skip_launch_for_running_group(self) -> None:
+        actions = mass_row_actions([APPS[0], MANUAL_APP], {"one", "manual"})
+        keys = [item.key for item in actions]
+
+        self.assertNotIn("launch", keys)
+        self.assertIn("close", keys)
+
+    def test_mass_actions_skip_close_for_protected_apps(self) -> None:
+        actions = mass_row_actions([APPS[0], APPS[1]], {"one", "two"})
+        close = next(item for item in actions if item.key == "close")
+
+        self.assertEqual(close.tooltip, "Закрыть выбранные (1)")
+        self.assertNotIn("launch", [item.key for item in actions])
+
     def test_folder_action_hidden_for_unavailable_paths(self) -> None:
         missing = app_row_actions(APPS[1], False)
         shell_target = AppInfo(
@@ -2640,7 +2818,7 @@ class RowActionInteractionTest(unittest.TestCase):
             self.window._on_row_menu
         )
         self.window.table.row_menu_requested.connect(
-            lambda app_id, _position: captured.append(app_id)
+            lambda app_id, _position, _source: captured.append(app_id)
         )
         return captured
 

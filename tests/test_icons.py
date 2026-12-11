@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtGui import QIcon  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from ui import icons  # noqa: E402
@@ -69,6 +70,17 @@ class IconsTest(unittest.TestCase):
 
         self.assertFalse(icon.isNull())
         self.assertFalse(icon.pixmap(icons.ICON_SIZE).isNull())
+
+    def test_icon_can_have_disabled_variant(self) -> None:
+        icon = icons.icon(
+            "undo", "#000000", disabled_color="#cccccc"
+        )
+        normal = icon.pixmap(icons.ICON_SIZE, QIcon.Mode.Normal).toImage()
+        disabled = icon.pixmap(
+            icons.ICON_SIZE, QIcon.Mode.Disabled
+        ).toImage()
+
+        self.assertNotEqual(normal, disabled)
 
     def test_unknown_icon_raises(self) -> None:
         with self.assertRaises(icons.IconError):
