@@ -30,6 +30,7 @@ EXPECTED = {
     "check",
     "refresh",
     "settings",
+    "search",
 }
 
 

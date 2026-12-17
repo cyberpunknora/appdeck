@@ -21,19 +21,20 @@ APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 SETTINGS_SCHEMA_VERSION = 1
 
 # Ширины колонок: пользователь может менять каждую перетаскиванием.
+# В умолчаниях оставлен запас под шеврон сортировки в заголовке.
 COLUMN_WIDTH_DEFAULTS: dict[str, int] = {
-    "check": 44,
-    "status": 148,
-    "name": 320,
-    "path": 300,
+    "check": 100,
+    "status": 166,
+    "name": 338,
+    "path": 318,
 }
 MIN_COLUMN_WIDTH = 40
 MAX_COLUMN_WIDTH = 4000
 
-# Сортировка списка: ключ колонки и направление. По умолчанию — по имени
-# по возрастанию.
-SORT_DEFAULTS: dict[str, Any] = {"key": "name", "descending": False}
-SORT_KEYS: tuple[str, ...] = ("name", "status", "path")
+# Сортировка списка: ключ колонки и направление. По умолчанию — состояние:
+# больше активных статусов сверху (шеврон вниз).
+SORT_DEFAULTS: dict[str, Any] = {"key": "status", "descending": True}
+SORT_KEYS: tuple[str, ...] = ("name", "status", "check", "path")
 
 # Настройки интерфейса: ключ → безопасное умолчание. Тип умолчания задаёт
 # допустимый тип значения. Список расширяется следующими шагами (фильтры,
@@ -48,9 +49,8 @@ UI_DEFAULTS: dict[str, Any] = {
     "filters_open": True,
     # Активный чип фильтра; «Все» не показывает скрытые.
     "active_filter": "all",
-    # Сортировка списка и приоритет избранных/запущенных вверху.
+    # Сортировка списка.
     "sort": dict(SORT_DEFAULTS),
-    "sort_pinned": False,
     # Геометрия окна (base64 от QMainWindow.saveGeometry). Пустая строка —
     # использовать стартовый размер из gui_qt.
     "geometry": "",
@@ -62,6 +62,8 @@ FILTER_KEYS: tuple[str, ...] = (
     "running",
     "favorite",
     "system",
+    "protected",
+    "admin",
     "hidden",
 )
 MAX_GEOMETRY_LENGTH = 4096
@@ -274,7 +276,8 @@ def normalize_filter_key(value: Any) -> str:
 def normalize_sort(value: Any) -> dict[str, Any]:
     """Сортировка списка: известный ключ и булево направление.
 
-    Мусор в файле настроек заменяется умолчанием: по имени по возрастанию.
+    Мусор в файле настроек заменяется умолчанием: состояние, больше
+    активных статусов сверху (шеврон вниз).
     """
 
     sort = dict(SORT_DEFAULTS)
@@ -316,6 +319,7 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         "collapsed_groups",
         "show_plan",
         "show_log",
+        "sort_pinned",
     ):
         ui.pop(obsolete, None)
     for key, default in UI_DEFAULTS.items():

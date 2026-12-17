@@ -108,15 +108,16 @@ ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
 SEARCH_FIELD_WIDTH = 380
 COMMAND_BUTTON_HEIGHT = 34
 COMMAND_PLAQUE_HEIGHT = COMMAND_BUTTON_HEIGHT + 6
-CHECK_COLUMN_WIDTH = 56
+CHECK_COLUMN_WIDTH = 100
 COLUMN_WIDTH_DEFAULTS = {
     "check": CHECK_COLUMN_WIDTH,
-    "status": 148,
-    "name": 320,
-    "path": 300,
+    "status": 166,
+    "name": 338,
+    "path": 318,
 }
 MIN_COLUMN_WIDTH = 40
 COLUMN_WIDTH_SAVE_DELAY_MS = 500
+SORT_SAVE_DELAY_MS = 200
 # Кнопка «•••» живёт в правой части ячейки названия.
 MORE_BUTTON_WIDTH = 30
 MORE_DOT_SIZE = 3
@@ -128,21 +129,33 @@ CELL_TOOLTIPS = {
     COLUMN_PATH: "Расположение файла",
 }
 
+SORT_HINT = (
+    "клик по заголовку — сортировка; повторный клик меняет направление; "
+    "третий клик или ПКМ — сбросить к состоянию"
+)
+
 HEADER_TOOLTIPS = {
-    COLUMN_STATUS: "Состояние: запуск, избранное, скрытие, защита, админ; "
-    "клик по заголовку — сортировка",
-    COLUMN_NAME: "Приложение: Enter — СТАРТ, F2 — переименование; "
-    "клик по заголовку — сортировка",
+    COLUMN_CHECK: f"Выбор: {SORT_HINT}",
+    COLUMN_STATUS: (
+        "Состояние: запуск, избранное, скрытие, защита, админ; "
+        f"{SORT_HINT}"
+    ),
+    COLUMN_NAME: (
+        "Приложение: Enter — СТАРТ, F2 — переименование; "
+        f"{SORT_HINT}"
+    ),
+    COLUMN_PATH: f"Путь: {SORT_HINT}",
 }
 
 # Колонки с сортировкой и ключи ui.sort.
 SORT_COLUMN_KEYS = {
+    COLUMN_CHECK: "check",
     COLUMN_STATUS: "status",
     COLUMN_NAME: "name",
     COLUMN_PATH: "path",
 }
 SORT_KEY_COLUMNS = {key: column for column, key in SORT_COLUMN_KEYS.items()}
-SORT_DEFAULTS = {"key": "name", "descending": False}
+SORT_DEFAULTS = {"key": "status", "descending": True}
 
 # «Состояние» — активные статусы по центру ячейки, «•••» — кнопка меню
 # действий в правом краю ячейки названия. Отдельной колонки действий нет.
@@ -172,15 +185,15 @@ ICON_HIDDEN = "#8250df"
 ICON_LOCK = "#8a5a00"
 ICON_ADMIN = "#0969da"
 ICON_RUNNING = "#1a7f37"
+RUNNING_TEXT = "#1f883d"
 ICON_DANGER = "#cf222e"
 ICON_RENAME = "#0969da"
 ICON_HOVER_BG = "#e8edf2"
 SELECTION_BG = "#eaf4ff"
 HOVER_ROW_BG = "#f4f7f9"
 GRID_LINE = "#e6eaef"
-# Галочка строки: размер и отступ от левого края ячейки.
+# Галочка строки: размер; положение — ровно по центру ячейки.
 CHECK_BOX_SIZE = 15
-CHECK_BOX_LEFT = 20
 NAME_EDITOR_OBJECT = "inlineRenameEditor"
 
 # Массовые статусы в ПКМ-меню по отмеченным строкам. Ключ, подпись когда
@@ -225,6 +238,8 @@ FILTER_DEFINITIONS = (
     ("running", "Запущенные"),
     ("favorite", "Избранное"),
     ("system", "Системные"),
+    ("protected", "Защищённые"),
+    ("admin", "От администратора"),
     ("hidden", "Скрытые"),
 )
 
@@ -892,25 +907,16 @@ class SettingsDialog(QDialog):
         )
         main.addWidget(self.show_checkboxes_checkbox)
 
-        self.sort_pinned_checkbox = QCheckBox(
-            "Поднимать избранные и запущенные вверх списка"
-        )
-        self.sort_pinned_checkbox.setChecked(
-            bool(settings.get("sort_pinned", False))
-        )
-        self.sort_pinned_checkbox.toggled.connect(
-            self._on_sort_pinned_toggled
-        )
-        main.addWidget(self.sort_pinned_checkbox)
-
         hint = QLabel(
             "Журнал и проверка живут в нижней панели и не теряются: "
             "после раскрытия видны события текущего сеанса. Строку можно "
             "выбирать нажатием; колонка галочек только дублирует выбор. "
             "Действия приложения открываются кнопкой «⋯» в строке и по "
-            "правому клику. Клик по заголовку «Состояние», «Приложение» "
-            "или «Путь» сортирует список; ширины колонок и сортировка "
-            "сохраняются сами."
+            "правому клику. Клик по заголовку «Выбор», «Состояние», "
+            "«Приложение» или «Путь» сортирует список; повторный клик "
+            "меняет направление, третий клик или ПКМ по заголовку "
+            "сбрасывает сортировку к состоянию (больше статусов сверху). "
+            "Ширины колонок и сортировка сохраняются сами."
         )
         hint.setObjectName("settingsHint")
         hint.setWordWrap(True)
@@ -930,9 +936,6 @@ class SettingsDialog(QDialog):
 
     def _on_show_checkboxes_toggled(self, checked: bool) -> None:
         self.setting_changed.emit("show_checkboxes", checked)
-
-    def _on_sort_pinned_toggled(self, checked: bool) -> None:
-        self.setting_changed.emit("sort_pinned", checked)
 
 
 class AppTableModel(QAbstractTableModel):
@@ -1118,10 +1121,8 @@ class AppTableModel(QAbstractTableModel):
                 return app.target
 
         if role == Qt.ItemDataRole.ForegroundRole:
-            if app.protected:
-                return QColor("#8a5a00")
             if app.id in self.running_ids:
-                return QColor("#1a7f37")
+                return QColor(RUNNING_TEXT)
         return None
 
     def flags(self, index: QModelIndex) -> Qt.ItemFlag:
@@ -1384,7 +1385,8 @@ class AppItemDelegate(QStyledItemDelegate):
         """
 
         box = QRect(
-            option.rect.left() + CHECK_BOX_LEFT,
+            option.rect.left()
+            + (option.rect.width() - CHECK_BOX_SIZE) // 2,
             option.rect.top()
             + (option.rect.height() - CHECK_BOX_SIZE) // 2,
             CHECK_BOX_SIZE,
@@ -1821,7 +1823,7 @@ class App(QMainWindow):
         self._filters_open = True
         self._active_filter = "all"
         self._sort = dict(SORT_DEFAULTS)
-        self._sort_pinned = False
+        self._saved_sort = dict(SORT_DEFAULTS)
         self._undo_stack: list[StatusSnapshot] = []
         self._redo_stack: list[StatusSnapshot] = []
         self._last_snapshot: ProcessSnapshot | None = None
@@ -1896,15 +1898,30 @@ class App(QMainWindow):
         top.addWidget(IconPlaque([self.history_back, self.history_forward]))
         top.addStretch(1)
 
+        self.search_field = QFrame()
+        self.search_field.setObjectName("searchField")
+        self.search_field.setProperty("focused", False)
+        self.search_field.setFixedSize(SEARCH_FIELD_WIDTH, PLAQUE_HEIGHT)
+        search_layout = QHBoxLayout(self.search_field)
+        search_layout.setContentsMargins(12, 2, 3, 2)
+        search_layout.setSpacing(2)
+
+        self.search_icon = QLabel()
+        self.search_icon.setObjectName("searchIcon")
+        self.search_icon.setPixmap(icons.pixmap("search", ICON_MUTED, 14))
+        self.search_icon.setFixedSize(14, 14)
+        self.search_icon.setCursor(Qt.CursorShape.IBeamCursor)
+        search_layout.addWidget(self.search_icon)
+        search_layout.addSpacing(6)
+
         self.search_edit = QLineEdit()
-        self.search_edit.setObjectName("searchField")
+        self.search_edit.setObjectName("searchInput")
         self.search_edit.setPlaceholderText("Поиск по названию")
         self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.setFixedWidth(SEARCH_FIELD_WIDTH)
-        self.search_edit.setFixedHeight(PLAQUE_HEIGHT)
         self.search_edit.textChanged.connect(self._on_search)
         self.search_edit.installEventFilter(self)
-        top.addWidget(self.search_edit)
+        self.search_icon.installEventFilter(self)
+        search_layout.addWidget(self.search_edit, 1)
 
         self.refresh_button = round_icon_button(
             icons.icon(
@@ -1913,6 +1930,7 @@ class App(QMainWindow):
             "Обновить список",
         )
         self.refresh_button.clicked.connect(self._on_refresh)
+        search_layout.addWidget(self.refresh_button)
 
         self.add_button = round_icon_button(
             icons.icon(
@@ -1920,16 +1938,14 @@ class App(QMainWindow):
             ),
             "Добавить приложение",
         )
-        self.add_button.setPopupMode(
-            QToolButton.ToolButtonPopupMode.InstantPopup
-        )
         self.add_menu = QMenu(self.add_button)
         self.add_manual_action = self.add_menu.addAction("Вручную…")
         self.add_manual_action.triggered.connect(self._on_add_app)
         self.add_running_action = self.add_menu.addAction("Из запущенных…")
         self.add_running_action.triggered.connect(self._on_add_running)
-        self.add_button.setMenu(self.add_menu)
-        top.addWidget(IconPlaque([self.refresh_button, self.add_button]))
+        self.add_button.clicked.connect(self._on_add_menu)
+        search_layout.addWidget(self.add_button)
+        top.addWidget(self.search_field)
         top.addStretch(1)
 
         self.settings_button = QToolButton()
@@ -2068,6 +2084,13 @@ class App(QMainWindow):
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
         header.sectionClicked.connect(self._on_header_clicked)
+        header.sectionDoubleClicked.connect(self._on_header_clicked)
+        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        header.customContextMenuRequested.connect(self._on_header_reset)
+        self._sort_save_timer = QTimer(self)
+        self._sort_save_timer.setSingleShot(True)
+        self._sort_save_timer.setInterval(SORT_SAVE_DELAY_MS)
+        self._sort_save_timer.timeout.connect(self._save_sort)
         self.apply_saved_column_widths()
 
         # Таблица занимает всю доступную высоту; полоса фильтров и нижняя
@@ -2351,23 +2374,66 @@ class App(QMainWindow):
         header.setSortIndicator(column, order)
 
     def _on_header_clicked(self, section: int) -> None:
-        """Клик по заголовку сортирует; повторный клик меняет направление."""
+        """Клик по заголовку сортирует; третий клик сбрасывает к умолчанию."""
 
         key = SORT_COLUMN_KEYS.get(section)
         if key is None:
             return
-        if key == self._sort["key"]:
-            descending = not self._sort["descending"]
+        if key != self._sort["key"]:
+            sort = {"key": key, "descending": True}
+        elif self._sort["descending"]:
+            sort = {"key": key, "descending": False}
         else:
-            descending = False
-        sort = {"key": key, "descending": descending}
-        if not self.controller.set_ui_setting("sort", sort):
-            self._update_sort_indicator()
-            self._log("Не удалось сохранить сортировку")
-            return
-        self._sort = sort
+            sort = dict(SORT_DEFAULTS)
+        self._set_sort(sort)
+
+    def _on_reset_sort(self) -> None:
+        """Сбросить сортировку: состояние, больше статусов сверху."""
+
+        self._set_sort(dict(SORT_DEFAULTS))
+
+    def _on_header_reset(self, _position: QPoint) -> None:
+        """ПКМ по заголовку сразу сбрасывает сортировку без меню."""
+
+        self._on_reset_sort()
+
+    def _apply_sort_only(self) -> None:
+        """Пересортировать уже отфильтрованные строки без перезагрузки."""
+
+        current = self._current_app()
+        scroll = self.table.verticalScrollBar().value()
+        apps = self.controller.sort_apps(
+            list(self.model.apps),
+            key=self._sort["key"],
+            descending=self._sort["descending"],
+            running_ids=self.model.running_ids,
+        )
+        self.visible_ids = [app.id for app in apps]
+        self.model.set_apps(apps)
+        self._restore_current_and_scroll(current, scroll)
+        self._sync_view_selection()
+
+    def _set_sort(self, sort: dict[str, Any]) -> None:
+        """Применить сортировку сразу, а записать её в файл — с задержкой."""
+
+        self._sort = dict(sort)
         self._update_sort_indicator()
-        self._apply_filter()
+        self._apply_sort_only()
+        self._sort_save_timer.start()
+
+    def _save_sort(self) -> None:
+        """Сохранить активную сортировку; при ошибке откатить индикатор."""
+
+        if self._sort == self._saved_sort:
+            return
+        sort = dict(self._sort)
+        if self.controller.set_ui_setting("sort", sort):
+            self._saved_sort = sort
+            return
+        self._sort = dict(self._saved_sort)
+        self._update_sort_indicator()
+        self._apply_sort_only()
+        self._log("Не удалось сохранить сортировку")
 
     def _install_shortcuts(self) -> None:
         """Клавиатурные дубли быстрых действий для выделенной строки."""
@@ -2403,18 +2469,39 @@ class App(QMainWindow):
         self.search_edit.setFocus()
         self.search_edit.selectAll()
 
+    def _set_search_focus(self, focused: bool) -> None:
+        if getattr(self, "search_field", None) is None:
+            return
+        self.search_field.setProperty("focused", focused)
+        style = self.search_field.style()
+        if style is not None:
+            style.unpolish(self.search_field)
+            style.polish(self.search_field)
+
     def eventFilter(self, watched: Any, event: Any) -> bool:
-        """Esc в поиске и снятие фокуса кликом мимо поля."""
+        """Esc в поиске, фокус по лупе и снятие фокуса кликом мимо поля."""
 
         if (
-            watched is self.search_edit
-            and event.type() == QEvent.Type.KeyPress
-            and event.key() == Qt.Key.Key_Escape
+            watched is getattr(self, "search_icon", None)
+            and event.type() == QEvent.Type.MouseButtonPress
         ):
-            if self.search_edit.text():
-                self.search_edit.clear()
-            self.table.setFocus()
+            self.search_edit.setFocus()
             return True
+
+        search_edit = getattr(self, "search_edit", None)
+        if search_edit is not None and watched is search_edit:
+            if (
+                event.type() == QEvent.Type.KeyPress
+                and event.key() == Qt.Key.Key_Escape
+            ):
+                if self.search_edit.text():
+                    self.search_edit.clear()
+                self.table.setFocus()
+                return True
+            if event.type() == QEvent.Type.FocusIn:
+                self._set_search_focus(True)
+            elif event.type() == QEvent.Type.FocusOut:
+                self._set_search_focus(False)
 
         if (
             event.type() == QEvent.Type.MouseButtonPress
@@ -2422,8 +2509,12 @@ class App(QMainWindow):
             and self.isVisible()
             and self.search_edit.hasFocus()
             and (watched is self or self.isAncestorOf(watched))
-            and watched is not self.search_edit
-            and not self.search_edit.isAncestorOf(watched)
+            and not (
+                watched is self.search_edit
+                or self.search_edit.isAncestorOf(watched)
+                or watched is self.search_field
+                or watched is self.search_icon
+            )
         ):
             # Клик по фону, заголовку, панелям или таблице: фокус уходит
             # из поиска, а таблица остаётся управляемой с клавиатуры.
@@ -2500,10 +2591,23 @@ class App(QMainWindow):
             QLineEdit:focus {
                 border-color: #0969da;
             }
-            QLineEdit#searchField {
+            QFrame#searchField {
+                background: #ffffff;
+                border: 1px solid #d8dee4;
                 border-radius: 18px;
-                padding: 0 14px;
-                min-height: 34px;
+            }
+            QFrame#searchField[focused="true"] {
+                border-color: #0969da;
+            }
+            QLineEdit#searchInput {
+                background: transparent;
+                border: none;
+                border-radius: 0;
+                padding: 0;
+                min-height: 0;
+            }
+            QLabel#searchIcon {
+                background: transparent;
             }
             QLineEdit#inlineRenameEditor {
                 border: 1px solid #0969da;
@@ -2822,7 +2926,9 @@ class App(QMainWindow):
 
     # ------------------------------------------------------------------ список
 
-    def _apply_filter(self, *, take_snapshot: bool = False) -> None:
+    def _apply_filter(
+        self, *, take_snapshot: bool = False, sync_chips: bool = True
+    ) -> None:
         """Перестроить плоский список по фильтру и поиску, обновить сводку."""
 
         if take_snapshot:
@@ -2840,12 +2946,22 @@ class App(QMainWindow):
             key=self._sort["key"],
             descending=self._sort["descending"],
             running_ids=self.model.running_ids,
-            pinned=self._sort_pinned,
         )
         self.visible_ids = [app.id for app in apps]
         self.model.set_apps(apps)
         self._update_empty_state()
-        self._sync_filter_chips()
+        if sync_chips:
+            self._sync_filter_chips()
+
+        self._restore_current_and_scroll(current, scroll)
+        self._sync_view_selection()
+        self._update_counts()
+        self._update_summary()
+
+    def _restore_current_and_scroll(
+        self, current: AppInfo | None, scroll: int
+    ) -> None:
+        """Вернуть текущую строку по id и позицию прокрутки после сортировки."""
 
         if current is not None:
             row = self.model.app_row(current.id)
@@ -2856,9 +2972,6 @@ class App(QMainWindow):
             else:
                 self.table.setCurrentIndex(QModelIndex())
         self.table.verticalScrollBar().setValue(scroll)
-        self._sync_view_selection()
-        self._update_counts()
-        self._update_summary()
 
     def _update_empty_state(self) -> None:
         """Заглушка, когда таблица пуста, поиск или фильтр ничего не нашли."""
@@ -2959,6 +3072,7 @@ class App(QMainWindow):
         self.clear_selection_button.setToolTip(
             f"Снять выбор с {selected}" if selected else "Снять выбор"
         )
+        self._update_start_button()
         self._update_stop_button()
         self._schedule_plan_update()
 
@@ -3026,7 +3140,24 @@ class App(QMainWindow):
         self.plan_view.setHtml(plan_preview_html(preview))
         scrollbar.setValue(scroll)
 
-    # --------------------------------------------------------- кнопка СТОП
+    # ------------------------------------------------- кнопки СТАРТ и СТОП
+
+    def _update_start_button(self, busy: bool | None = None) -> None:
+        """СТАРТ активен только при отмеченных приложениях."""
+
+        if busy is None:
+            busy = self.controller.busy
+        count = self.controller.selected_count()
+        self.start_button.setEnabled(not busy and count > 0)
+        if not count:
+            self.start_button.setToolTip(
+                "Отметьте приложения для запуска"
+            )
+            return
+        self.start_button.setToolTip(
+            "Запустить выбранные: "
+            f"{count} {_plural(count, 'приложение', 'приложения', 'приложений')}"
+        )
 
     def _stop_targets(self) -> list[AppInfo]:
         """Выбранные запущенные незащищённые приложения: цели СТОП."""
@@ -3203,7 +3334,8 @@ class App(QMainWindow):
         self._sync_view_selection()
 
     def _on_search(self, _text: str) -> None:
-        self._apply_filter()
+        # Счётчики чипов от строки поиска не зависят.
+        self._apply_filter(sync_chips=False)
 
     # ------------------------------------------------------- выбор строки
 
@@ -3220,6 +3352,10 @@ class App(QMainWindow):
     def _refresh_selection_views(self) -> None:
         """Перерисовать галочки строк после смены выбора."""
 
+        if self._sort["key"] == "check":
+            self._apply_sort_only()
+            self._update_counts()
+            return
         self.model.refresh_checks(self.visible_ids)
         self._sync_view_selection()
         self._update_counts()
@@ -3448,6 +3584,17 @@ class App(QMainWindow):
 
     # --------------------------------------------------------------- действия
 
+    def _on_add_menu(self) -> None:
+        """Открыть меню добавления без штатного шеврона у кнопки."""
+
+        if self.controller.busy:
+            return
+        self.add_menu.popup(
+            self.add_button.mapToGlobal(
+                QPoint(0, self.add_button.height())
+            )
+        )
+
     def _on_add_app(self) -> None:
         if self.controller.busy:
             return
@@ -3613,8 +3760,6 @@ class App(QMainWindow):
             self._log(f"Не удалось сохранить настройку «{key}»")
             return
         self._apply_ui_settings()
-        if key == "sort_pinned":
-            self._apply_filter()
 
     def _apply_ui_settings(self) -> None:
         """Применить настройки интерфейса к уже построенному окну."""
@@ -3641,8 +3786,9 @@ class App(QMainWindow):
             descending = raw_sort.get("descending")
             if type(descending) is bool:
                 sort["descending"] = descending
-        self._sort = sort
-        self._sort_pinned = bool(settings.get("sort_pinned", False))
+        self._saved_sort = dict(sort)
+        if not self._sort_save_timer.isActive():
+            self._sort = sort
         self._update_sort_indicator()
 
         show_path = bool(settings.get("show_path", False))
@@ -3680,7 +3826,6 @@ class App(QMainWindow):
         if reapply and changed and (
             self._active_filter == "running"
             or self._sort["key"] == "status"
-            or self._sort_pinned
         ):
             self._apply_filter()
 
@@ -3688,16 +3833,12 @@ class App(QMainWindow):
         self._refresh_running()
 
     def _set_busy(self, busy: bool) -> None:
-        for button in (
-            self.start_button,
-            self.stop_button,
-            self.refresh_button,
-            self.add_button,
-        ):
+        for button in (self.refresh_button, self.add_button):
             button.setEnabled(not busy)
         self.clear_selection_button.setEnabled(
             not busy and bool(self.controller.selected_ids)
         )
+        self._update_start_button(busy)
         self._update_stop_button(busy)
         self._update_history_buttons()
         if not busy:
@@ -3732,6 +3873,9 @@ class App(QMainWindow):
         if self._column_save_timer.isActive():
             self._column_save_timer.stop()
             self._save_column_widths()
+        if self._sort_save_timer.isActive():
+            self._sort_save_timer.stop()
+            self._save_sort()
         self._save_geometry()
         self.controller.save_settings()
         super().closeEvent(event)

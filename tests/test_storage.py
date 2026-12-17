@@ -148,7 +148,7 @@ class NormalizeSettingsTest(StorageTestBase):
         )
 
         expected = dict(COLUMN_WIDTH_DEFAULTS)
-        expected.update(check=60, status=150, name=280, path=300)
+        expected.update(check=60, status=150, name=280)
         self.assertEqual(normalized["ui"]["column_widths"], expected)
 
     def test_column_widths_are_clamped(self) -> None:
@@ -156,7 +156,7 @@ class NormalizeSettingsTest(StorageTestBase):
             {
                 "ui": {
                     "column_widths": {
-                        "check": 44,
+                        "check": 1,
                         "status": 1,
                         "name": 1,
                         "path": 100_000,
@@ -167,6 +167,7 @@ class NormalizeSettingsTest(StorageTestBase):
 
         expected = dict(COLUMN_WIDTH_DEFAULTS)
         expected.update(
+            check=MIN_COLUMN_WIDTH,
             status=MIN_COLUMN_WIDTH,
             name=MIN_COLUMN_WIDTH,
             path=MAX_COLUMN_WIDTH,
@@ -284,7 +285,15 @@ class NormalizeSettingsTest(StorageTestBase):
                     ]["active_filter"],
                     "all",
                 )
-        for key in ("running", "favorite", "system", "hidden", "all"):
+        for key in (
+            "running",
+            "favorite",
+            "system",
+            "protected",
+            "admin",
+            "hidden",
+            "all",
+        ):
             with self.subTest(key=key):
                 self.assertEqual(
                     normalize_settings({"ui": {"active_filter": key}})[
@@ -296,51 +305,40 @@ class NormalizeSettingsTest(StorageTestBase):
     def test_sort_defaults_and_validates(self) -> None:
         self.assertEqual(
             normalize_settings({})["ui"]["sort"],
-            {"key": "name", "descending": False},
+            {"key": "status", "descending": True},
         )
         for bogus in (None, 5, "name", ["status"]):
             with self.subTest(raw=bogus):
                 self.assertEqual(
                     normalize_settings({"ui": {"sort": bogus}})["ui"]["sort"],
-                    {"key": "name", "descending": False},
+                    {"key": "status", "descending": True},
                 )
-        for key in ("name", "status", "path"):
+        for key in ("name", "status", "check", "path"):
             with self.subTest(key=key):
                 sort = normalize_settings(
                     {
                         "ui": {
                             "sort": {
                                 "key": key,
-                                "descending": True,
+                                "descending": False,
                                 "extra": "x",
                             }
                         }
                     }
                 )["ui"]["sort"]
                 self.assertEqual(
-                    sort, {"key": key, "descending": True}
+                    sort, {"key": key, "descending": False}
                 )
         self.assertEqual(
             normalize_settings(
                 {"ui": {"sort": {"key": "bogus", "descending": "да"}}}
             )["ui"]["sort"],
-            {"key": "name", "descending": False},
+            {"key": "status", "descending": True},
         )
 
-    def test_sort_pinned_defaults_to_false(self) -> None:
-        self.assertIs(normalize_settings({})["ui"]["sort_pinned"], False)
-        self.assertIs(
-            normalize_settings({"ui": {"sort_pinned": "да"}})["ui"][
-                "sort_pinned"
-            ],
-            False,
-        )
-        self.assertIs(
-            normalize_settings({"ui": {"sort_pinned": True}})["ui"][
-                "sort_pinned"
-            ],
-            True,
-        )
+    def test_sort_pinned_obsolete_setting_is_dropped(self) -> None:
+        normalized = normalize_settings({"ui": {"sort_pinned": True}})
+        self.assertNotIn("sort_pinned", normalized["ui"])
 
     def test_obsolete_layout_keys_are_dropped(self) -> None:
         normalized = normalize_settings(
@@ -353,6 +351,7 @@ class NormalizeSettingsTest(StorageTestBase):
                     "collapsed_groups": {"hidden": True},
                     "show_plan": True,
                     "show_log": False,
+                    "sort_pinned": True,
                     "details_open": True,
                 }
             }
@@ -366,6 +365,7 @@ class NormalizeSettingsTest(StorageTestBase):
             "collapsed_groups",
             "show_plan",
             "show_log",
+            "sort_pinned",
         ):
             self.assertNotIn(key, normalized["ui"])
         self.assertIs(normalized["ui"]["details_open"], True)

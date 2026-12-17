@@ -131,18 +131,18 @@ def sort_apps(
     apps: Iterable[AppInfo],
     *,
     key: str = "name",
-    descending: bool = False,
+    descending: bool = True,
     running_ids: Iterable[str] = (),
-    pinned: bool = False,
+    selected_ids: Iterable[str] = (),
 ) -> list[AppInfo]:
     """Отсортировать приложения без изменения исходного списка.
 
-    ``key`` — ``name`` (по имени, без учёта регистра), ``status`` (по
-    набору активных статусов: запущено, избранное, скрытое, защита,
-    админ) или ``path`` (по пути запуска). Сортировка стабильная: при
-    равных ключах сохраняется исходный порядок. ``pinned`` поднимает
-    избранные и запущенные приложения вверх независимо от направления.
-    Неизвестный ключ ведёт себя как ``name``.
+    ``descending=True`` — основной порядок (шеврон вниз): ``name`` и
+    ``path`` по алфавиту, ``status`` — по большему количеству активных
+    статусов (запущено, избранное, скрытое, защита, админ), ``check`` —
+    отмеченные выше. ``descending=False`` меняет порядок на обратный.
+    При равных ключах порядок — по имени в том же направлении.
+    Неизвестный ключ ведёт себя как ``name``. Сортировка стабильная.
     """
 
     items = list(apps)
@@ -152,38 +152,46 @@ def sort_apps(
         key = "name"
 
     running = frozenset(running_ids)
+    selected = frozenset(selected_ids)
+    name_reverse = not descending
     if key == "status":
 
-        def sort_key(app: AppInfo) -> tuple[bool, ...]:
-            return (
-                app.id in running,
-                app.favorite,
-                app.hidden,
-                app.is_protected,
-                app.run_as_admin,
+        def count(app: AppInfo) -> int:
+            return sum(
+                (
+                    app.id in running,
+                    app.favorite,
+                    app.hidden,
+                    app.is_protected,
+                    app.run_as_admin,
+                )
             )
 
-    elif key == "path":
+        ordered = sorted(
+            items, key=lambda app: _sort_text(app.name), reverse=name_reverse
+        )
+        return sorted(ordered, key=count, reverse=descending)
 
-        def sort_key(app: AppInfo) -> str:
-            return _sort_text(app.target)
-
-    else:
-
-        def sort_key(app: AppInfo) -> str:
-            return _sort_text(app.name)
-
-    if pinned:
-        pinned_apps = [
-            app for app in items if app.favorite or app.id in running
-        ]
-        others = [
-            app for app in items if not (app.favorite or app.id in running)
-        ]
+    if key == "check":
+        ordered = sorted(
+            items, key=lambda app: _sort_text(app.name), reverse=name_reverse
+        )
         return sorted(
-            pinned_apps, key=sort_key, reverse=descending
-        ) + sorted(others, key=sort_key, reverse=descending)
-    return sorted(items, key=sort_key, reverse=descending)
+            ordered,
+            key=lambda app: app.id in selected,
+            reverse=descending,
+        )
+
+    if key == "path":
+        return sorted(
+            items,
+            key=lambda app: (_sort_text(app.target), _sort_text(app.name)),
+            reverse=name_reverse,
+        )
+
+    return sorted(
+        items, key=lambda app: _sort_text(app.name), reverse=name_reverse
+    )
 
 
 def matches_filter(
@@ -205,6 +213,10 @@ def matches_filter(
         return app.favorite
     if filter_key == "system":
         return app.system
+    if filter_key == "protected":
+        return app.is_protected
+    if filter_key == "admin":
+        return app.run_as_admin
     return True
 
 
@@ -391,18 +403,21 @@ class AppController:
         apps: Iterable[AppInfo],
         *,
         key: str = "name",
-        descending: bool = False,
+        descending: bool = True,
         running_ids: Iterable[str] = (),
-        pinned: bool = False,
+        selected_ids: Iterable[str] | None = None,
     ) -> list[AppInfo]:
         """Отсортировать переданный список; см. ``sort_apps`` модуля."""
 
+        if selected_ids is None:
+            with self._lock:
+                selected_ids = frozenset(self.selected_ids)
         return sort_apps(
             apps,
             key=key,
             descending=descending,
             running_ids=running_ids,
-            pinned=pinned,
+            selected_ids=selected_ids,
         )
 
     # ------------------------------------------------------------ статусы

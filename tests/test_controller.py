@@ -294,10 +294,24 @@ class SelectionTest(ControllerTestBase):
             target=r"C:\Windows\System32\mstsc.exe",
             system=True,
         )
-        controller = self.make_controller([NOTEPAD, CALC, system])
+        locked = AppInfo(
+            id="locked",
+            name="С защитой",
+            target=r"C:\Apps\locked.exe",
+            protected=True,
+        )
+        admin = AppInfo(
+            id="admin",
+            name="Админ",
+            target=r"C:\Apps\admin.exe",
+        )
+        controller = self.make_controller(
+            [NOTEPAD, CALC, system, locked, admin]
+        )
         controller.start()
         controller.set_app_status(NOTEPAD.id, "favorite", True)
         controller.set_app_status(CALC.id, "hidden", True)
+        controller.set_app_status(admin.id, "run_as_admin", True)
 
         def ids(query: str = "", key: str | None = None, running=()) -> list[str]:
             return [
@@ -305,11 +319,17 @@ class SelectionTest(ControllerTestBase):
                 for app in controller.visible_apps(query, key, running)
             ]
 
-        self.assertEqual(ids(), ["notepad", "calc", "system"])
-        self.assertEqual(ids("", "all"), ["notepad", "system"])
+        self.assertEqual(
+            ids(), ["notepad", "calc", "system", "locked", "admin"]
+        )
+        self.assertEqual(
+            ids("", "all"), ["notepad", "system", "locked", "admin"]
+        )
         self.assertEqual(ids("", "hidden"), ["calc"])
         self.assertEqual(ids("", "favorite"), ["notepad"])
         self.assertEqual(ids("", "system"), ["system"])
+        self.assertEqual(ids("", "protected"), ["locked"])
+        self.assertEqual(ids("", "admin"), ["admin"])
         self.assertEqual(ids("", "running", {"notepad"}), ["notepad"])
         self.assertEqual(ids("", "running", {"calc"}), [])
         self.assertEqual(ids("блок", "all"), ["notepad"])
@@ -340,7 +360,7 @@ class SortAppsTest(ControllerTestBase):
             ["orange", "banana", "ezh", "elka", "apple"],
         )
         self.assertEqual(
-            self.ids(apps, descending=True),
+            self.ids(apps, descending=False),
             ["apple", "elka", "ezh", "banana", "orange"],
         )
 
@@ -352,37 +372,59 @@ class SortAppsTest(ControllerTestBase):
         ]
         self.assertEqual(self.ids(apps), ["three", "one", "two"])
         self.assertEqual(
-            self.ids(apps, descending=True),
+            self.ids(apps, descending=False),
             ["one", "two", "three"],
         )
 
-    def test_status_sort_orders_flags_and_keeps_stability(self) -> None:
+    def test_status_sort_orders_by_status_count(self) -> None:
         apps = [
-            self.app("plain", "A"),
-            self.app("admin", "B", run_as_admin=True),
-            self.app("prot", "C", protected=True),
-            self.app("hid", "D", hidden=True),
-            self.app("fav", "E", favorite=True),
-            self.app("run", "F"),
+            self.app("plain", "Альфа"),
+            self.app("admin", "Бета", run_as_admin=True),
+            self.app("prot", "Гамма", protected=True),
+            self.app("hid", "Дельта", hidden=True),
+            self.app("fav", "Епсилон", favorite=True),
+            self.app("two", "Жета", favorite=True, run_as_admin=True),
+            self.app("run", "Зета"),
         ]
         self.assertEqual(
             self.ids(apps, key="status", running_ids={"run"}),
-            ["plain", "admin", "prot", "hid", "fav", "run"],
+            ["two", "admin", "prot", "hid", "fav", "run", "plain"],
         )
         self.assertEqual(
             self.ids(
-                apps, key="status", descending=True, running_ids={"run"}
+                apps, key="status", descending=False, running_ids={"run"}
             ),
-            ["run", "fav", "hid", "prot", "admin", "plain"],
+            ["plain", "run", "fav", "hid", "prot", "admin", "two"],
         )
-        ordinary = [self.app("first", "X"), self.app("second", "Y")]
+        ordinary = [self.app("first", "Яблоко"), self.app("second", "Абрикос")]
         self.assertEqual(
-            self.ids(ordinary, key="status"), ["first", "second"]
+            self.ids(ordinary, key="status"), ["second", "first"]
         )
         self.assertEqual(
-            self.ids(ordinary, key="status", descending=True),
+            self.ids(ordinary, key="status", descending=False),
             ["first", "second"],
         )
+
+    def test_check_sort_puts_selected_first_and_breaks_ties_by_name(self) -> None:
+        apps = [
+            self.app("b", "Бета"),
+            self.app("a", "Альфа"),
+            self.app("c", "Вектор"),
+        ]
+        self.assertEqual(
+            self.ids(apps, key="check", selected_ids={"c", "b"}),
+            ["b", "c", "a"],
+        )
+        self.assertEqual(
+            self.ids(
+                apps,
+                key="check",
+                descending=False,
+                selected_ids={"c", "b"},
+            ),
+            ["a", "c", "b"],
+        )
+        self.assertEqual(self.ids(apps, key="check"), ["a", "b", "c"])
 
     def test_path_sort_is_case_insensitive(self) -> None:
         apps = [
@@ -392,29 +434,21 @@ class SortAppsTest(ControllerTestBase):
         ]
         self.assertEqual(self.ids(apps, key="path"), ["a", "b", "d"])
         self.assertEqual(
-            self.ids(apps, key="path", descending=True), ["d", "b", "a"]
+            self.ids(apps, key="path", descending=False), ["d", "b", "a"]
         )
 
-    def test_pinned_puts_favorites_and_running_first(self) -> None:
+    def test_path_sort_uses_full_path_and_name_as_tiebreak(self) -> None:
         apps = [
-            self.app("fav", "Яблоко", favorite=True),
-            self.app("run", "Апельсин"),
-            self.app("plain1", "Банан"),
-            self.app("plain2", "Абрикос"),
+            self.app("z", "Яблоко", target=r"C:\One\same.exe"),
+            self.app("a", "Абрикос", target=r"C:\One\same.exe"),
+            self.app("other", "Другое", target=r"C:\Two\other.exe"),
         ]
-        kwargs = {"running_ids": {"run"}}
         self.assertEqual(
-            self.ids(apps, pinned=True, **kwargs),
-            ["run", "fav", "plain2", "plain1"],
+            self.ids(apps, key="path"), ["a", "z", "other"]
         )
         self.assertEqual(
-            self.ids(apps, pinned=True, descending=True, **kwargs),
-            ["fav", "run", "plain1", "plain2"],
-        )
-        # Без настройки приоритета запущенный не поднимается.
-        self.assertEqual(
-            self.ids(apps, **kwargs),
-            ["plain2", "run", "plain1", "fav"],
+            self.ids(apps, key="path", descending=False),
+            ["other", "z", "a"],
         )
 
     def test_empty_unknown_key_and_source_not_mutated(self) -> None:
@@ -1176,8 +1210,7 @@ class SettingsTest(ControllerTestBase):
                 "details_open": False,
                 "filters_open": True,
                 "active_filter": "all",
-                "sort": {"key": "name", "descending": False},
-                "sort_pinned": False,
+                "sort": {"key": "status", "descending": True},
                 "geometry": "",
             },
         )
@@ -1206,28 +1239,38 @@ class SettingsTest(ControllerTestBase):
         self.assertEqual(controller.ui_settings()["filters_open"], False)
         self.assertEqual(controller.ui_settings()["active_filter"], "hidden")
 
+        self.assertTrue(controller.set_ui_setting("active_filter", "protected"))
+        self.assertTrue(controller.set_ui_setting("active_filter", "admin"))
+        self.assertEqual(controller.ui_settings()["active_filter"], "admin")
         self.assertFalse(controller.set_ui_setting("active_filter", "bogus"))
         self.assertFalse(controller.set_ui_setting("active_filter", 1))
-        self.assertEqual(controller.ui_settings()["active_filter"], "hidden")
+        self.assertEqual(controller.ui_settings()["active_filter"], "admin")
         restored = self.make_controller()
         self.assertEqual(restored.ui_settings()["filters_open"], False)
-        self.assertEqual(restored.ui_settings()["active_filter"], "hidden")
+        self.assertEqual(restored.ui_settings()["active_filter"], "admin")
 
     def test_sort_settings_are_saved_and_validated(self) -> None:
         controller = self.make_controller()
 
         self.assertTrue(
             controller.set_ui_setting(
-                "sort", {"key": "status", "descending": True, "extra": 1}
+                "sort", {"key": "path", "descending": False, "extra": 1}
             )
         )
         self.assertEqual(
             controller.ui_settings()["sort"],
-            {"key": "status", "descending": True},
+            {"key": "path", "descending": False},
         )
         raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
         self.assertEqual(
-            raw["ui"]["sort"], {"key": "status", "descending": True}
+            raw["ui"]["sort"], {"key": "path", "descending": False}
+        )
+        self.assertTrue(
+            controller.set_ui_setting("sort", {"key": "check", "descending": True})
+        )
+        self.assertEqual(
+            controller.ui_settings()["sort"],
+            {"key": "check", "descending": True},
         )
         self.assertFalse(
             controller.set_ui_setting("sort", {"key": "bogus", "descending": True})
@@ -1238,13 +1281,14 @@ class SettingsTest(ControllerTestBase):
         self.assertFalse(controller.set_ui_setting("sort", "path"))
         self.assertEqual(
             self.make_controller().ui_settings()["sort"],
-            {"key": "status", "descending": True},
+            {"key": "check", "descending": True},
         )
 
-        self.assertTrue(controller.set_ui_setting("sort_pinned", True))
-        self.assertFalse(controller.set_ui_setting("sort_pinned", "да"))
-        self.assertTrue(controller.ui_settings()["sort_pinned"])
-        self.assertTrue(self.make_controller().ui_settings()["sort_pinned"])
+        self.assertFalse(controller.set_ui_setting("sort_pinned", True))
+        self.assertNotIn("sort_pinned", controller.ui_settings())
+        self.assertNotIn(
+            "sort_pinned", self.make_controller().ui_settings()
+        )
 
     def test_wrong_ui_setting_type_is_rejected(self) -> None:
         controller = self.make_controller()
