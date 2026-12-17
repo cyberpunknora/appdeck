@@ -59,6 +59,8 @@ from gui_qt import (  # noqa: E402
     COLUMN_STATUS,
     COMMAND_BUTTON_HEIGHT,
     COMMAND_PLAQUE_HEIGHT,
+    FILTER_BAR_HEIGHT,
+    FILTER_CHIP_HEIGHT,
     GRID_LINE,
     HEADERS,
     MORE_BUTTON_WIDTH,
@@ -116,13 +118,36 @@ class FakeController:
     def start(self) -> bool:
         return False
 
-    def visible_apps(self, query: str = "") -> list[AppInfo]:
+    def visible_apps(
+        self,
+        query: str = "",
+        filter_key: str | None = None,
+        running_ids: Iterable[str] = (),
+    ) -> list[AppInfo]:
+        apps = list(self.apps)
+        if filter_key is not None:
+            running = frozenset(running_ids)
+
+            def matches(app: AppInfo) -> bool:
+                if filter_key == "hidden":
+                    return app.hidden
+                if app.hidden:
+                    return False
+                if filter_key == "running":
+                    return app.id in running
+                if filter_key == "favorite":
+                    return app.favorite
+                if filter_key == "system":
+                    return app.system
+                return True
+
+            apps = [app for app in apps if matches(app)]
         normalized = (query or "").strip().casefold()
         if not normalized:
-            return list(self.apps)
+            return apps
         return [
             app
-            for app in self.apps
+            for app in apps
             if normalized in app.name.casefold()
             or normalized in (app.original_name or "").casefold()
         ]
@@ -323,12 +348,22 @@ class FakeController:
                 "path": widths.get("path", 300),
             },
             "details_open": ui.get("details_open", False),
+            "filters_open": ui.get("filters_open", True),
+            "active_filter": ui.get("active_filter", "all"),
             "geometry": ui.get("geometry", ""),
         }
 
     def set_ui_setting(self, key: str, value: Any) -> bool:
-        if key in ("show_path", "show_checkboxes", "details_open"):
+        if key in (
+            "show_path",
+            "show_checkboxes",
+            "details_open",
+            "filters_open",
+        ):
             if not isinstance(value, bool):
+                return False
+        elif key == "active_filter":
+            if value not in ("all", "running", "favorite", "system", "hidden"):
                 return False
         elif key == "column_widths":
             if not isinstance(value, dict):
@@ -1383,6 +1418,249 @@ class GuiQtTest(unittest.TestCase):
         ]
         self.assertEqual(
             keys, [item.key for item in app_row_actions(APPS[0], False)]
+        )
+
+
+class FilterChipsTest(unittest.TestCase):
+    """Полоса чипов: фильтрация, счётчики, скрытые и выбор вне фильтра."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.apps = [
+            AppInfo(id="plain", name="Блокнот", target=EXISTING_TARGET),
+            AppInfo(id="fav", name="Chrome", target=MISSING_TARGET, favorite=True),
+            AppInfo(
+                id="sys",
+                name="Системная утилита",
+                target=r"C:\Windows\System32\cmd.exe",
+                system=True,
+            ),
+            AppInfo(id="hid", name="Скрытая", target=EXISTING_TARGET, hidden=True),
+        ]
+        self.controller = FakeController(self.apps)
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window._apply_filter()
+
+    def tearDown(self) -> None:
+        self.window.close()
+        self.window.deleteLater()
+
+    def _visible_ids(self) -> list[str]:
+        return list(self.window.visible_ids)
+
+    def test_filter_bar_has_five_chips_with_counts(self) -> None:
+        self.window.show()
+        self.application.processEvents()
+
+        self.assertEqual(self.window.filter_bar.height(), FILTER_BAR_HEIGHT)
+        self.assertEqual(
+            [chip.caption for chip in self.window.filter_chips.values()],
+            ["Все", "Запущенные", "Избранное", "Системные", "Скрытые"],
+        )
+        counts = {
+            key: chip.count_label.text()
+            for key, chip in self.window.filter_chips.items()
+        }
+        self.assertEqual(
+            counts,
+            {
+                "all": "3",
+                "running": "0",
+                "favorite": "1",
+                "system": "1",
+                "hidden": "1",
+            },
+        )
+        for chip in self.window.filter_chips.values():
+            self.assertEqual(chip.height(), FILTER_CHIP_HEIGHT)
+        self.assertTrue(self.window.filter_chips["all"].isChecked())
+        self.assertFalse(self.window.filter_chips["hidden"].isChecked())
+
+    def test_all_excludes_hidden_and_hidden_chip_shows_only_hidden(self) -> None:
+        self.assertEqual(self._visible_ids(), ["plain", "fav", "sys"])
+
+        self.window._on_filter_clicked("hidden")
+
+        self.assertEqual(self._visible_ids(), ["hid"])
+        self.assertEqual(self.window._active_filter, "hidden")
+        self.assertEqual(
+            self.controller.ui_settings()["active_filter"], "hidden"
+        )
+        self.assertTrue(self.window.filter_chips["hidden"].isChecked())
+        self.assertFalse(self.window.filter_chips["all"].isChecked())
+        self.assertEqual(self.window.found_label.text(), "Найдено: 1")
+
+        self.window._on_filter_clicked("all")
+
+        self.assertEqual(self._visible_ids(), ["plain", "fav", "sys"])
+        self.assertEqual(self.window.found_label.text(), "Найдено: 3")
+
+    def test_found_label_follows_filter_and_search(self) -> None:
+        self.window.search_edit.setText("Chrome")
+        self.assertEqual(self._visible_ids(), ["fav"])
+        self.assertEqual(self.window.found_label.text(), "Найдено: 1")
+
+        self.window._on_filter_clicked("hidden")
+        self.assertEqual(self._visible_ids(), [])
+        self.assertEqual(self.window.found_label.text(), "Найдено: 0")
+
+        self.window._on_filter_clicked("favorite")
+        self.assertEqual(self._visible_ids(), ["fav"])
+        self.assertEqual(self.window.found_label.text(), "Найдено: 1")
+
+        self.window.search_edit.setText("нет такого")
+        self.assertEqual(self._visible_ids(), [])
+        self.assertEqual(self.window.found_label.text(), "Найдено: 0")
+        self.assertIn(
+            "Ничего не найдено",
+            self.window.table.empty_label.text(),
+        )
+
+        self.window.search_edit.clear()
+        self.assertEqual(self.window.found_label.text(), "Найдено: 1")
+
+    def test_counts_recalculate_after_status_change(self) -> None:
+        self.window._on_row_action("hidden", "plain")
+
+        self.assertEqual(self.window.filter_chips["all"].count_label.text(), "2")
+        self.assertEqual(
+            self.window.filter_chips["hidden"].count_label.text(), "2"
+        )
+        self.assertNotIn("plain", self._visible_ids())
+        self.assertEqual(self.window.found_label.text(), "Найдено: 2")
+
+        self.window._on_filter_clicked("hidden")
+
+        self.assertEqual(self._visible_ids(), ["plain", "hid"])
+
+    def test_filters_toggle_hides_bar_and_persists(self) -> None:
+        self.window.show()
+        self.application.processEvents()
+        self.assertTrue(self.window.filter_bar.isVisible())
+        self.assertTrue(self.window.filters_button.isChecked())
+
+        self.window.filters_button.click()
+        self.application.processEvents()
+
+        self.assertFalse(self.window._filters_open)
+        self.assertFalse(self.window.filter_bar.isVisible())
+        self.assertFalse(self.window.filters_button.isChecked())
+        self.assertFalse(self.controller.ui_settings()["filters_open"])
+
+        self.window.filters_button.click()
+        self.application.processEvents()
+
+        self.assertTrue(self.window._filters_open)
+        self.assertTrue(self.window.filter_bar.isVisible())
+        self.assertTrue(self.window.filters_button.isChecked())
+        self.assertTrue(self.controller.ui_settings()["filters_open"])
+
+    def test_failed_filters_toggle_reverts_and_logs(self) -> None:
+        with patch.object(
+            self.controller, "set_ui_setting", return_value=False
+        ):
+            self.window.filters_button.click()
+
+        self.assertTrue(self.window._filters_open)
+        self.assertTrue(self.window.filters_button.isChecked())
+        self.assertIn(
+            "Не удалось сохранить", self.window.log_text.toPlainText()
+        )
+
+    def test_failed_filter_click_keeps_previous_filter(self) -> None:
+        with patch.object(
+            self.controller, "set_ui_setting", return_value=False
+        ):
+            self.window._on_filter_clicked("hidden")
+
+        self.assertEqual(self.window._active_filter, "all")
+        self.assertEqual(self._visible_ids(), ["plain", "fav", "sys"])
+        self.assertTrue(self.window.filter_chips["all"].isChecked())
+        self.assertFalse(self.window.filter_chips["hidden"].isChecked())
+        self.assertIn(
+            "Не удалось сохранить", self.window.log_text.toPlainText()
+        )
+
+    def test_filter_state_restored_from_settings(self) -> None:
+        self.controller.settings["ui"] = {
+            "active_filter": "hidden",
+            "filters_open": False,
+        }
+        window = App(self.controller)  # type: ignore[arg-type]
+        self.addCleanup(window.deleteLater)
+        window.show()
+        self.application.processEvents()
+        window._apply_filter()
+
+        self.assertEqual(window._active_filter, "hidden")
+        self.assertFalse(window._filters_open)
+        self.assertFalse(window.filter_bar.isVisible())
+        self.assertFalse(window.filters_button.isChecked())
+        self.assertTrue(window.filter_chips["hidden"].isChecked())
+        self.assertEqual(window.visible_ids, ["hid"])
+
+    def test_selected_outside_filter_shown_in_counter(self) -> None:
+        self.controller.selected_ids.update({"hid", "plain"})
+        self.window._update_counts()
+
+        self.assertEqual(
+            self.window.selected_count.text(), "2 (1 вне фильтра)"
+        )
+        self.assertIn("вне текущего фильтра", self.window.selected_count.toolTip())
+
+        self.window._on_filter_clicked("hidden")
+
+        self.assertEqual(
+            self.window.selected_count.text(), "2 (1 вне фильтра)"
+        )
+
+        self.controller.selected_ids.clear()
+        self.controller.selected_ids.add("hid")
+        self.window._update_counts()
+
+        self.assertEqual(self.window.selected_count.text(), "1")
+        self.assertEqual(
+            self.window.selected_count.toolTip(), "Выбрано: 1"
+        )
+
+    def test_ctrl_a_selects_only_filtered_rows(self) -> None:
+        self.window._shortcut_select_all()
+
+        self.assertEqual(
+            self.controller.selected_ids, {"plain", "fav", "sys"}
+        )
+        self.assertNotIn("hid", self.controller.selected_ids)
+
+        self.window._on_clear_selection()
+        self.window._on_filter_clicked("hidden")
+        self.window._shortcut_select_all()
+
+        self.assertEqual(self.controller.selected_ids, {"hid"})
+
+    def test_running_chip_uses_snapshot_running_ids(self) -> None:
+        self.window.model.set_running({"fav"})
+        self.window._apply_filter()
+
+        self.assertEqual(
+            self.window.filter_chips["running"].count_label.text(), "1"
+        )
+
+        self.window._on_filter_clicked("running")
+
+        self.assertEqual(self._visible_ids(), ["fav"])
+        self.assertEqual(self.window.found_label.text(), "Найдено: 1")
+
+    def test_empty_filter_shows_filter_hint_not_empty_list(self) -> None:
+        self.window._on_filter_clicked("running")
+
+        self.assertEqual(self._visible_ids(), [])
+        self.assertFalse(self.window.table.empty_label.isHidden())
+        self.assertIn(
+            "В этом фильтре нет приложений",
+            self.window.table.empty_label.text(),
         )
 
 

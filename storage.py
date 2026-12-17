@@ -39,11 +39,23 @@ UI_DEFAULTS: dict[str, Any] = {
     "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
     # Нижняя панель «Проверка и журнал» раскрыта; по умолчанию свёрнута.
     "details_open": False,
+    # Полоса фильтров-чипов под таблицей; по умолчанию раскрыта, как в макете.
+    "filters_open": True,
+    # Активный чип фильтра; «Все» не показывает скрытые.
+    "active_filter": "all",
     # Геометрия окна (base64 от QMainWindow.saveGeometry). Пустая строка —
     # использовать стартовый размер из gui_qt.
     "geometry": "",
 }
 
+# Допустимые значения ui.active_filter: ключ чипа.
+FILTER_KEYS: tuple[str, ...] = (
+    "all",
+    "running",
+    "favorite",
+    "system",
+    "hidden",
+)
 MAX_GEOMETRY_LENGTH = 4096
 
 # Пользовательские статусы приложений. Хранятся в settings.json → app_state
@@ -243,6 +255,14 @@ def normalize_geometry(value: Any) -> str:
     return text
 
 
+def normalize_filter_key(value: Any) -> str:
+    """Ключ активного фильтра: только известные чипы, иначе «Все»."""
+
+    if isinstance(value, str) and value in FILTER_KEYS:
+        return value
+    return "all"
+
+
 def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     """Привести настройки к текущей схеме, не теряя незнакомые ключи.
 
@@ -281,6 +301,7 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         # ручные ширины всех колонок начинаем с умолчаний.
         raw_widths = None
     ui["column_widths"] = normalize_column_widths(raw_widths)
+    ui["active_filter"] = normalize_filter_key(ui.get("active_filter"))
     ui["geometry"] = normalize_geometry(ui.get("geometry"))
     normalized["ui"] = ui
 

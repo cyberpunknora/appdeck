@@ -379,7 +379,7 @@ class App:
 
         for app in apps:
             self.visible_ids.append(app.id)
-            is_running = snapshot.matches(app)
+            is_running = snapshot.matches(app, self.controller.apps)
             tag = "protected" if app.protected else ("running" if is_running else "")
             self.tree.insert(
                 "",
@@ -639,7 +639,9 @@ class App:
         if not self.controller.busy and self.controller.apps:
             snapshot = self.controller.refresh_snapshot()
             for app in self.controller.apps:
-                is_running = snapshot.matches(app)
+                is_running = snapshot.matches(
+                    app, self.controller.apps
+                )
                 tag = "protected" if app.protected else ("running" if is_running else "")
                 try:
                     self.tree.set(

@@ -217,30 +217,66 @@ def _norm_dir(path: str | Path) -> str:
     return os.path.normcase(os.path.normpath(str(path)))
 
 
+def _normalized_arg(value: str) -> str:
+    text = str(value).strip()
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        text = text[1:-1].strip()
+    return text.casefold()
+
+
+def _args_cover(expected: Iterable[str], actual: Iterable[str]) -> bool:
+    """Все аргументы приложения присутствуют в командной строке процесса."""
+
+    wanted = {_normalized_arg(item) for item in expected if _normalized_arg(item)}
+    if not wanted:
+        return True
+    have = {_normalized_arg(item) for item in actual if _normalized_arg(item)}
+    return wanted <= have
+
+
 @dataclass(frozen=True)
 class ProcessSnapshot:
-    """Снимок процессов: имена и каталоги exe.
+    """Снимок процессов: имена, каталоги exe и аргументы командной строки.
 
     Нужен, чтобы за один проход по системе ответить, запущено ли каждое
     приложение, включая вспомогательные процессы с другим именем.
+    ``arguments`` хранит аргументы каждого процесса (cmdline[1:]) по имени;
+    пустой словарь — старый снимок без аргументов, для него работает
+    прежнее сопоставление только по имени и каталогу.
     """
 
     names: set[str] = field(default_factory=set)
     by_dir: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    arguments: dict[str, tuple[tuple[str, ...], ...]] = field(
+        default_factory=dict
+    )
 
-    def matches(self, app: AppInfo) -> bool:
+    def matches(
+        self, app: AppInfo, siblings: Iterable[AppInfo] = ()
+    ) -> bool:
         wanted = app.process_names
         if wanted & PROTECTED_PROCESSES:
             return False
+
+        # Один exe с разными аргументами — разные режимы (Riot Client,
+        # League of Legends, TFT). Если запущен только один режим, остальные
+        # не должны выглядеть запущенными: сверяем аргументы процесса.
+        if self.arguments and _is_launcher_preset(app, siblings):
+            for name in wanted:
+                for process_args in self.arguments.get(name, ()):
+                    if _args_cover(app.args, process_args):
+                        return True
+            return False
+
         if wanted & self.names:
             return True
 
-        siblings = self.by_dir.get(_norm_dir(Path(app.target).parent))
-        if not siblings:
+        dir_siblings = self.by_dir.get(_norm_dir(Path(app.target).parent))
+        if not dir_siblings:
             return False
 
         prefix = app_family_prefix(app)
-        return any(name.startswith(prefix) for name in siblings)
+        return any(name.startswith(prefix) for name in dir_siblings)
 
 
 PLAN_RUNNING = "running"
@@ -362,12 +398,13 @@ def _iter_processes(attrs: list[str]):
 
 
 def running_process_snapshot() -> ProcessSnapshot:
-    """Один проход по процессам: имена и каталоги запущенных exe."""
+    """Один проход по процессам: имена, каталоги запущенных exe и аргументы."""
 
     names: set[str] = set()
     by_dir: dict[str, list[str]] = {}
+    arguments: dict[str, list[tuple[str, ...]]] = {}
 
-    for process in _iter_processes(["pid", "name", "exe"]):
+    for process in _iter_processes(["pid", "name", "exe", "cmdline"]):
         try:
             name = (process.info.get("name") or "").casefold()
             if not name or name in PROTECTED_PROCESSES:
@@ -376,12 +413,22 @@ def running_process_snapshot() -> ProcessSnapshot:
             exe = process.info.get("exe")
             if exe:
                 by_dir.setdefault(_norm_dir(Path(exe).parent), []).append(name)
+            raw_cmdline = process.info.get("cmdline")
+            process_args = (
+                tuple(str(part) for part in raw_cmdline[1:])
+                if raw_cmdline
+                else ()
+            )
+            arguments.setdefault(name, []).append(process_args)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
 
     return ProcessSnapshot(
         names=names,
         by_dir={directory: tuple(items) for directory, items in by_dir.items()},
+        arguments={
+            name: tuple(items) for name, items in arguments.items()
+        },
     )
 
 
@@ -1142,15 +1189,21 @@ def _force_terminate(
     denied: list[ProcessIdentity] | None,
     record_denied: Callable[[psutil.Process], None],
     errors: list[str],
-) -> None:
-    """Принудительное завершение оставшихся процессов."""
+) -> list[psutil.Process]:
+    """Принудительное завершение оставшихся процессов.
 
+    Возвращает процессы, которые остались живы после kill (не считая
+    переданных повышенному помощнику через ``denied``).
+    """
+
+    denied_here: set[int] = set()
     for process in processes:
         try:
             process.terminate()
         except psutil.NoSuchProcess:
             continue
         except psutil.AccessDenied:
+            denied_here.add(process.pid)
             record_denied(process)
             if denied is None:
                 errors.append(
@@ -1168,9 +1221,13 @@ def _force_terminate(
         # просто проверяем, кто ещё жив, и добиваем.
         alive = [process for process in processes if _process_alive(process)]
 
+    killed: list[psutil.Process] = []
     for process in alive:
+        if process.pid in denied_here:
+            continue
         try:
             process.kill()
+            killed.append(process)
         except psutil.NoSuchProcess:
             continue
         except psutil.AccessDenied:
@@ -1182,6 +1239,21 @@ def _force_terminate(
                 )
         except psutil.Error as error:
             errors.append(f"{app.name}: {error}")
+
+    unresolved: list[psutil.Process] = []
+    if killed:
+        try:
+            _, still_alive = psutil.wait_procs(killed, timeout=2)
+        except psutil.Error:
+            still_alive = [
+                process for process in killed if _process_alive(process)
+            ]
+        for process in still_alive:
+            if not _process_alive(process):
+                continue
+            errors.append(f"{app.name}: процесс {process.pid} не завершился")
+            unresolved.append(process)
+    return unresolved
 
 
 def close_app(
@@ -1296,7 +1368,18 @@ def close_app(
 
     remaining = [process for process in ordered if _process_alive(process)]
     if remaining:
-        _force_terminate(remaining, app, denied, record_denied, outcome.errors)
+        errors_before = len(outcome.errors)
+        leftover = _force_terminate(
+            remaining, app, denied, record_denied, outcome.errors
+        )
+        if leftover:
+            outcome.forced_closed = False
+            outcome.graceful_closed = False
+            if len(outcome.errors) == errors_before:
+                pids = ", ".join(str(process.pid) for process in leftover)
+                outcome.errors.append(
+                    f"{app.name}: процессы остались запущенными: {pids}"
+                )
 
     return outcome
 
@@ -1384,7 +1467,7 @@ def plan_actions(
         if not chosen:
             continue
 
-        if not any(snapshot.matches(app) for app in group):
+        if not any(snapshot.matches(app, group) for app in group):
             # Запускаем только один вариант: самый конкретный (с аргументами).
             # При равенстве остаётся первый по порядку списка.
             to_launch.append(max(chosen, key=lambda app: len(app.args)))
@@ -1525,7 +1608,7 @@ def plan_close_actions(
         chosen = [app for app in group if app.id in selected]
         if not chosen:
             continue
-        if not any(snapshot.matches(app) for app in group):
+        if not any(snapshot.matches(app, group) for app in group):
             not_running.extend(chosen)
             continue
 
@@ -1566,7 +1649,7 @@ def plan_stop_rows(
         for app in apps_list
         if app.id not in closing_ids
         and app_group_key(app) not in closing_groups
-        and snapshot.matches(app)
+        and snapshot.matches(app, apps_list)
     ]
 
     notes: list[str] = []
@@ -1650,6 +1733,10 @@ def _close_apps(
             continue
         if outcome.awaiting_user:
             result.awaiting_user.append(app.name)
+            continue
+        if not outcome.graceful_closed and not outcome.forced_closed:
+            # Процессы не подтвердили завершение: ошибки уже в result.errors,
+            # закрытым приложение не считаем.
             continue
         result.closed.append(app.name)
         if outcome.forced_closed and not outcome.graceful_closed:

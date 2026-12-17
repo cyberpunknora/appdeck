@@ -322,6 +322,60 @@ class UniversalMatchingTest(unittest.TestCase):
         )
         self.assertFalse(ProcessSnapshot(names={"explorer.exe"}).matches(explorer))
 
+    def test_launcher_variants_require_matching_process_arguments(self) -> None:
+        league_args = (
+            "--launch-product=league_of_legends",
+            "--launch-patchline=live",
+        )
+        riot_running = ProcessSnapshot(
+            names={"riotclientservices.exe"},
+            arguments={"riotclientservices.exe": ((),)},
+        )
+
+        self.assertTrue(riot_running.matches(RIOT, RIOT_GROUP))
+        self.assertFalse(riot_running.matches(LEAGUE, RIOT_GROUP))
+        self.assertFalse(riot_running.matches(TFT, RIOT_GROUP))
+
+        league_running = ProcessSnapshot(
+            names={"riotclientservices.exe"},
+            arguments={
+                "riotclientservices.exe": (
+                    (league_args[0], league_args[1], "--extra"),
+                )
+            },
+        )
+        self.assertTrue(league_running.matches(LEAGUE, RIOT_GROUP))
+        self.assertFalse(league_running.matches(TFT, RIOT_GROUP))
+        self.assertTrue(league_running.matches(RIOT, RIOT_GROUP))
+
+    def test_argument_match_ignores_case_and_quotes(self) -> None:
+        snapshot = ProcessSnapshot(
+            names={"riotclientservices.exe"},
+            arguments={
+                "riotclientservices.exe": (
+                    (
+                        '"--launch-product=league_of_legends"',
+                        "--LAUNCH-PATCHLINE=live",
+                    ),
+                )
+            },
+        )
+        self.assertTrue(snapshot.matches(LEAGUE, RIOT_GROUP))
+        self.assertFalse(snapshot.matches(TFT, RIOT_GROUP))
+
+    def test_single_app_with_arguments_still_matches_by_name(self) -> None:
+        chrome = make_app(
+            "Google Chrome",
+            r"C:\Program Files\Google\Chrome\chrome.exe",
+            args=("--source-shortcut-location=taskbar",),
+            processes=("chrome.exe",),
+        )
+        snapshot = ProcessSnapshot(
+            names={"chrome.exe"},
+            arguments={"chrome.exe": ((),)},
+        )
+        self.assertTrue(snapshot.matches(chrome, [chrome]))
+
     def test_plan_does_not_close_unselected_running_app(self) -> None:
         snapshot = ProcessSnapshot(
             names={"riotclientcrashhandler.exe"},
@@ -926,6 +980,36 @@ class DetectionAndProtectionTest(unittest.TestCase):
 
         self.assertIn("windowsterminal.exe", snapshot.names)
 
+    def test_snapshot_captures_process_arguments(self) -> None:
+        process = mock.Mock()
+        process.info = {
+            "pid": 1200,
+            "name": "RiotClientServices.exe",
+            "exe": RIOT_TARGET,
+            "cmdline": [
+                RIOT_TARGET,
+                "--launch-product=league_of_legends",
+                "--launch-patchline=live",
+            ],
+        }
+
+        with mock.patch(
+            "app_control._iter_processes", return_value=[process]
+        ):
+            snapshot = running_process_snapshot()
+
+        self.assertEqual(
+            snapshot.arguments["riotclientservices.exe"],
+            (
+                (
+                    "--launch-product=league_of_legends",
+                    "--launch-patchline=live",
+                ),
+            ),
+        )
+        self.assertTrue(snapshot.matches(LEAGUE, RIOT_GROUP))
+        self.assertFalse(snapshot.matches(TFT, RIOT_GROUP))
+
     def test_protected_child_is_not_terminated(self) -> None:
         parent = mock.Mock(pid=100)
         parent.create_time.return_value = 1.0
@@ -1319,6 +1403,47 @@ class CloseOnlyApplyTest(unittest.TestCase):
         )
         self.assertEqual(result.errors, [])
 
+    def test_mass_close_runs_sequentially_in_queue(self) -> None:
+        first = make_app("Первый", r"C:\A\a.exe")
+        second = make_app("Второй", r"C:\B\b.exe")
+        third = make_app("Третий", r"C:\C\c.exe")
+        apps = [first, second, third]
+        snapshot = ProcessSnapshot(names={"a.exe", "b.exe", "c.exe"})
+        calls: list[str] = []
+
+        def fake_close(app, **_options):
+            calls.append(app.name)
+            return CloseOutcome(matched=1, graceful_closed=True)
+
+        with mock.patch("app_control.close_app", side_effect=fake_close):
+            result = apply_close_actions(
+                [app.id for app in apps], apps, running=snapshot
+            )
+
+        self.assertEqual(calls, ["Первый", "Второй", "Третий"])
+        self.assertEqual(result.closed, ["Первый", "Второй", "Третий"])
+        self.assertEqual(result.errors, [])
+
+    def test_mass_launch_runs_sequentially_in_queue(self) -> None:
+        first = make_app("Первый", r"C:\A\a.exe")
+        second = make_app("Второй", r"C:\B\b.exe")
+        third = make_app("Третий", r"C:\C\c.exe")
+        apps = [first, second, third]
+        calls: list[str] = []
+
+        def fake_launch(app, **_options):
+            calls.append(app.name)
+            return True, ""
+
+        with mock.patch("app_control.launch_app", side_effect=fake_launch):
+            result = apply_actions(
+                [app.id for app in apps], apps, running=set()
+            )
+
+        self.assertEqual(calls, ["Первый", "Второй", "Третий"])
+        self.assertEqual(result.launched, ["Первый", "Второй", "Третий"])
+        self.assertEqual(result.errors, [])
+
     def test_selected_dependent_does_not_keep_launcher_open(self) -> None:
         steam = make_app(
             "Steam",
@@ -1578,7 +1703,8 @@ class GracefulCloseTest(unittest.TestCase):
         ), mock.patch(
             "app_control._uwp_window_pids", return_value={process.pid}
         ), mock.patch("app_control._post_wm_close") as post, mock.patch(
-            "app_control.psutil.wait_procs", return_value=([], [process])
+            "app_control.psutil.wait_procs",
+            side_effect=[([], [process]), ([], [])],
         ):
             outcome = close_app(self.app, graceful_timeout=0)
 
@@ -1600,7 +1726,8 @@ class GracefulCloseTest(unittest.TestCase):
         ), mock.patch(
             "app_control._post_wm_close", return_value=1
         ), mock.patch(
-            "app_control.psutil.wait_procs", return_value=([], [process])
+            "app_control.psutil.wait_procs",
+            side_effect=[([], [process]), ([], [])],
         ):
             outcome = close_app(self.app, graceful_timeout=0)
 
@@ -1652,7 +1779,8 @@ class GracefulCloseTest(unittest.TestCase):
         ), mock.patch(
             "app_control._blocking_window_handles", return_value=[(100, process.pid)]
         ), mock.patch("app_control._post_wm_close", return_value=1), mock.patch(
-            "app_control.psutil.wait_procs", return_value=([], [process])
+            "app_control.psutil.wait_procs",
+            side_effect=[([], [process]), ([], [])],
         ):
             outcome = close_app(
                 self.app,

@@ -286,6 +286,35 @@ class SelectionTest(ControllerTestBase):
         self.assertEqual([app.id for app in controller.visible_apps("  ")], [NOTEPAD.id, CALC.id])
         self.assertEqual(controller.visible_apps("нет такого"), [])
 
+    def test_visible_apps_filters_by_chip_and_running_state(self) -> None:
+        system = AppInfo(
+            id="system",
+            name="Системная утилита",
+            target=r"C:\Windows\System32\mstsc.exe",
+            system=True,
+        )
+        controller = self.make_controller([NOTEPAD, CALC, system])
+        controller.start()
+        controller.set_app_status(NOTEPAD.id, "favorite", True)
+        controller.set_app_status(CALC.id, "hidden", True)
+
+        def ids(query: str = "", key: str | None = None, running=()) -> list[str]:
+            return [
+                app.id
+                for app in controller.visible_apps(query, key, running)
+            ]
+
+        self.assertEqual(ids(), ["notepad", "calc", "system"])
+        self.assertEqual(ids("", "all"), ["notepad", "system"])
+        self.assertEqual(ids("", "hidden"), ["calc"])
+        self.assertEqual(ids("", "favorite"), ["notepad"])
+        self.assertEqual(ids("", "system"), ["system"])
+        self.assertEqual(ids("", "running", {"notepad"}), ["notepad"])
+        self.assertEqual(ids("", "running", {"calc"}), [])
+        self.assertEqual(ids("блок", "all"), ["notepad"])
+        self.assertEqual(ids("кальк", "all"), [])
+        self.assertEqual(ids("кальк", "hidden"), ["calc"])
+
 
 class ManualAppTest(ControllerTestBase):
     def make_exe(self, name: str = "tool.exe", folder: str = "Tools") -> Path:
@@ -1027,6 +1056,8 @@ class SettingsTest(ControllerTestBase):
                 "show_checkboxes": True,
                 "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
                 "details_open": False,
+                "filters_open": True,
+                "active_filter": "all",
                 "geometry": "",
             },
         )
@@ -1046,6 +1077,21 @@ class SettingsTest(ControllerTestBase):
 
         self.assertFalse(controller.set_ui_setting("details_opened", True))
         self.assertFalse(self.settings_path.exists())
+
+    def test_filter_settings_are_saved_and_validated(self) -> None:
+        controller = self.make_controller()
+
+        self.assertTrue(controller.set_ui_setting("filters_open", False))
+        self.assertTrue(controller.set_ui_setting("active_filter", "hidden"))
+        self.assertEqual(controller.ui_settings()["filters_open"], False)
+        self.assertEqual(controller.ui_settings()["active_filter"], "hidden")
+
+        self.assertFalse(controller.set_ui_setting("active_filter", "bogus"))
+        self.assertFalse(controller.set_ui_setting("active_filter", 1))
+        self.assertEqual(controller.ui_settings()["active_filter"], "hidden")
+        restored = self.make_controller()
+        self.assertEqual(restored.ui_settings()["filters_open"], False)
+        self.assertEqual(restored.ui_settings()["active_filter"], "hidden")
 
     def test_wrong_ui_setting_type_is_rejected(self) -> None:
         controller = self.make_controller()

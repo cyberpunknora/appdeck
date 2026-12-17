@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QLabel,
+    QPushButton,
     QSizePolicy,
     QToolButton,
     QWidget,
@@ -62,3 +64,54 @@ class IconPlaque(QFrame):
             button.setFixedSize(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
             layout.addWidget(button)
         self.setFixedHeight(PLAQUE_HEIGHT)
+
+
+class FilterChip(QPushButton):
+    """Чип фильтра: подпись и счётчик в скруглённой пилюле.
+
+    Подпись и число — отдельные QLabel внутри кнопки, поэтому счётчик
+    можно оформить тише подписи, а активный чип подсветить целиком.
+    """
+
+    def __init__(self, caption: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.caption = caption
+        self.setObjectName("filterChip")
+        self.setCheckable(True)
+        self.setAccessibleName(caption)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 0, 12, 0)
+        layout.setSpacing(5)
+        self.caption_label = QLabel(caption)
+        self.caption_label.setObjectName("filterChipCaption")
+        self.count_label = QLabel("0")
+        self.count_label.setObjectName("filterChipCount")
+        for label in (self.caption_label, self.count_label):
+            label.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
+            layout.addWidget(label)
+        self.set_active(False)
+
+    def set_count(self, count: int) -> None:
+        self.count_label.setText(str(count))
+
+    def set_active(self, active: bool) -> None:
+        self.setChecked(active)
+        for label in (self.caption_label, self.count_label):
+            label.setProperty("active", active)
+            style = label.style()
+            if style is not None:
+                style.unpolish(label)
+                style.polish(label)
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        layout = self.layout()
+        if layout is None:
+            return hint
+        layout_hint = layout.sizeHint()
+        return QSize(
+            max(hint.width(), layout_hint.width()),
+            max(hint.height(), layout_hint.height()),
+        )

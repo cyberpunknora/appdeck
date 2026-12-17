@@ -116,6 +116,28 @@ def _spawn_thread(worker: Callable[[], None]) -> None:
     threading.Thread(target=worker, daemon=True).start()
 
 
+def matches_filter(
+    app: AppInfo, filter_key: str, running_ids: set[str] | frozenset[str]
+) -> bool:
+    """Подходит ли приложение активному чипу фильтра.
+
+    Скрытые видны только в чипе «Скрытые»; остальные чипы их не показывают.
+    «Все» — все нескрытые приложения. Неизвестный ключ ведёт себя как «Все».
+    """
+
+    if filter_key == "hidden":
+        return app.hidden
+    if app.hidden:
+        return False
+    if filter_key == "running":
+        return app.id in running_ids
+    if filter_key == "favorite":
+        return app.favorite
+    if filter_key == "system":
+        return app.system
+    return True
+
+
 class AppController:
     """Единственное место, где живёт состояние приложения."""
 
@@ -258,17 +280,31 @@ class AppController:
                 return len(self.selected_ids)
             return sum(1 for app_id in app_ids if app_id in self.selected_ids)
 
-    def visible_apps(self, query: str = "") -> list[AppInfo]:
-        """Отфильтровать список по новому или исходному имени.
+    def visible_apps(
+        self,
+        query: str = "",
+        filter_key: str | None = None,
+        running_ids: Iterable[str] = (),
+    ) -> list[AppInfo]:
+        """Отфильтровать список по поиску и активному чипу фильтра.
 
-        Поиск идёт по обоим именам без учёта регистра: после переименования
-        пользователь может помнить как старое название, так и новое.
-        Скрытые приложения тоже возвращаются: представление раскладывает
-        их в отдельную группу «Скрытые».
+        Поиск идёт по новому или исходному имени без учёта регистра: после
+        переименования пользователь может помнить как старое название, так
+        и новое. ``filter_key=None`` — без фильтра чипа (старое поведение
+        Tk-версии); ``"all"`` не показывает скрытые, скрытые видны только
+        в чипе ``"hidden"``. ``running_ids`` нужен чипу «Запущенные».
         """
 
         with self._lock:
             apps = list(self.apps)
+
+        if filter_key is not None:
+            running = frozenset(running_ids)
+            apps = [
+                app
+                for app in apps
+                if matches_filter(app, filter_key, running)
+            ]
 
         normalized = (query or "").strip().casefold()
         if not normalized:
@@ -1087,6 +1123,9 @@ class AppController:
             return False
         if key == "column_widths":
             value = storage.normalize_column_widths(value)
+        elif key == "active_filter":
+            if value not in storage.FILTER_KEYS:
+                return False
         elif key == "geometry":
             value = storage.normalize_geometry(value)
 

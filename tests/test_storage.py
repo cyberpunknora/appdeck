@@ -259,6 +259,40 @@ class NormalizeSettingsTest(StorageTestBase):
             "QUJD",
         )
 
+    def test_filters_open_defaults_to_true_and_validates_type(self) -> None:
+        self.assertIs(normalize_settings({})["ui"]["filters_open"], True)
+        self.assertIs(
+            normalize_settings({"ui": {"filters_open": "нет"}})["ui"][
+                "filters_open"
+            ],
+            True,
+        )
+        self.assertIs(
+            normalize_settings({"ui": {"filters_open": False}})["ui"][
+                "filters_open"
+            ],
+            False,
+        )
+
+    def test_active_filter_defaults_to_all_and_validates_key(self) -> None:
+        self.assertEqual(normalize_settings({})["ui"]["active_filter"], "all")
+        for bogus in (None, 5, True, "bogus", ["hidden"]):
+            with self.subTest(raw=bogus):
+                self.assertEqual(
+                    normalize_settings({"ui": {"active_filter": bogus}})[
+                        "ui"
+                    ]["active_filter"],
+                    "all",
+                )
+        for key in ("running", "favorite", "system", "hidden", "all"):
+            with self.subTest(key=key):
+                self.assertEqual(
+                    normalize_settings({"ui": {"active_filter": key}})[
+                        "ui"
+                    ]["active_filter"],
+                    key,
+                )
+
     def test_obsolete_layout_keys_are_dropped(self) -> None:
         normalized = normalize_settings(
             {

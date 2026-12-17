@@ -88,7 +88,12 @@ from controller import (
     StatusSnapshot,
 )
 from ui import icons
-from ui.widgets import IconPlaque, PLAQUE_HEIGHT, round_icon_button
+from ui.widgets import (
+    FilterChip,
+    IconPlaque,
+    PLAQUE_HEIGHT,
+    round_icon_button,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -200,6 +205,17 @@ PLAN_EMPTY_SELECTION_WARNING = (
 DETAILS_COLLAPSED_HEIGHT = 36
 DETAILS_EXPANDED_HEIGHT = 200
 DETAILS_AGE_UPDATE_MS = 30_000
+
+# Полоса фильтров-чипов под таблицей. Ключи совпадают с ui.active_filter.
+FILTER_BAR_HEIGHT = 42
+FILTER_CHIP_HEIGHT = 30
+FILTER_DEFINITIONS = (
+    ("all", "Все"),
+    ("running", "Запущенные"),
+    ("favorite", "Избранное"),
+    ("system", "Системные"),
+    ("hidden", "Скрытые"),
+)
 
 
 def status_aggregate(apps: Iterable[AppInfo], key: str) -> str:
@@ -1775,6 +1791,8 @@ class App(QMainWindow):
         self.visible_ids: list[str] = []
         self._details_open = False
         self._details_tab = "plan"
+        self._filters_open = True
+        self._active_filter = "all"
         self._undo_stack: list[StatusSnapshot] = []
         self._redo_stack: list[StatusSnapshot] = []
         self._last_snapshot: ProcessSnapshot | None = None
@@ -1896,9 +1914,9 @@ class App(QMainWindow):
 
         layout.addLayout(top)
 
-        # Вторая строка: слева «Фильтры» (заглушка-переключатель под
-        # будущую полосу чипов), справа «Выбрано: N», отдельная капсула
-        # «Снять выбор» и капсула «СТАРТ / СТОП».
+        # Вторая строка: слева «Фильтры» (раскрывает полосу чипов под
+        # таблицей), справа «Выбрано: N», отдельная капсула «Снять выбор»
+        # и капсула «СТАРТ / СТОП».
         second = QHBoxLayout()
         second.setSpacing(8)
 
@@ -1912,6 +1930,7 @@ class App(QMainWindow):
         self.filters_button.setToolTip(
             "Показать или скрыть полосу фильтров"
         )
+        self.filters_button.clicked.connect(self._on_filters_toggled)
         second.addWidget(self.filters_button)
         second.addStretch(1)
 
@@ -2019,9 +2038,11 @@ class App(QMainWindow):
         header.sectionResized.connect(self._on_section_resized)
         self.apply_saved_column_widths()
 
-        # Таблица занимает всю доступную высоту; нижняя панель в потоке:
-        # при раскрытии сжимает таблицу, а не перекрывает её.
+        # Таблица занимает всю доступную высоту; полоса фильтров и нижняя
+        # панель в потоке: при раскрытии нижняя панель сжимает таблицу,
+        # а не перекрывает её.
         layout.addWidget(self.table, 1)
+        layout.addWidget(self._build_filter_bar())
         layout.addWidget(self._build_details_panel())
 
         self._apply_details_state()
@@ -2033,6 +2054,33 @@ class App(QMainWindow):
         self.plan_timer.setSingleShot(True)
         self.plan_timer.setInterval(PLAN_UPDATE_DELAY_MS)
         self.plan_timer.timeout.connect(self._update_plan_panel)
+
+    def _build_filter_bar(self) -> QFrame:
+        """Полоса чипов фильтров между таблицей и нижней панелью."""
+
+        bar = QFrame()
+        bar.setObjectName("filterBar")
+        bar.setFixedHeight(FILTER_BAR_HEIGHT)
+        bar.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(4, 2, 4, 6)
+        layout.setSpacing(6)
+        self.filter_chips: dict[str, FilterChip] = {}
+        for key, caption in FILTER_DEFINITIONS:
+            chip = FilterChip(caption)
+            chip.setFixedHeight(FILTER_CHIP_HEIGHT)
+            chip.clicked.connect(
+                lambda _checked=False, chip_key=key: self._on_filter_clicked(
+                    chip_key
+                )
+            )
+            layout.addWidget(chip)
+            self.filter_chips[key] = chip
+        layout.addStretch(1)
+        self.filter_bar = bar
+        return bar
 
     def _build_details_panel(self) -> QFrame:
         """Нижняя раскрывающаяся панель «Проверка и журнал»."""
@@ -2207,6 +2255,55 @@ class App(QMainWindow):
         self._details_tab = tab
         self._apply_details_state()
 
+    # ------------------------------------------------------------ фильтры
+
+    def _apply_filters_state(self) -> None:
+        """Показать или скрыть полосу чипов и синхронизировать кнопку."""
+
+        self.filter_bar.setVisible(self._filters_open)
+        self.filters_button.setChecked(self._filters_open)
+        self.filters_button.setToolTip(
+            "Скрыть полосу фильтров"
+            if self._filters_open
+            else "Показать полосу фильтров"
+        )
+
+    def _sync_filter_chips(self) -> None:
+        """Обновить счётчики и активность чипов по данным контроллера."""
+
+        running = self.model.running_ids
+        for key, chip in self.filter_chips.items():
+            count = len(self.controller.visible_apps("", key, running))
+            chip.set_count(count)
+            chip.set_active(key == self._active_filter)
+
+    def _on_filters_toggled(self, _checked: bool = False) -> None:
+        """Показать или скрыть полосу чипов и запомнить состояние."""
+
+        opened = not self._filters_open
+        if not self.controller.set_ui_setting("filters_open", opened):
+            self.filters_button.setChecked(self._filters_open)
+            self._log("Не удалось сохранить состояние полосы фильтров")
+            return
+        self._filters_open = opened
+        self._apply_filters_state()
+
+    def _on_filter_clicked(self, key: str) -> None:
+        """Выбрать чип фильтра и перестроить список."""
+
+        if key not in self.filter_chips:
+            return
+        if key == self._active_filter:
+            self._sync_filter_chips()
+            return
+        if not self.controller.set_ui_setting("active_filter", key):
+            self._sync_filter_chips()
+            self._log("Не удалось сохранить активный фильтр")
+            return
+        self._active_filter = key
+        self._sync_filter_chips()
+        self._apply_filter()
+
     def _install_shortcuts(self) -> None:
         """Клавиатурные дубли быстрых действий для выделенной строки."""
 
@@ -2290,7 +2387,7 @@ class App(QMainWindow):
             self._on_row_toggled(app.id)
 
     def _shortcut_select_all(self) -> None:
-        """Ctrl+A: отметить все строки, прошедшие поиск."""
+        """Ctrl+A: отметить все строки активного фильтра и поиска."""
 
         if self.controller.busy or not self.visible_ids:
             return
@@ -2466,6 +2563,47 @@ class App(QMainWindow):
             QPushButton#filtersToggle:checked {
                 background: #e1e6ec;
             }
+            QFrame#filterBar {
+                background: transparent;
+                border: none;
+            }
+            QPushButton#filterChip {
+                background: #eceff3;
+                border: 1px solid #d0d7de;
+                border-radius: 15px;
+                padding: 0;
+                color: #57606a;
+            }
+            QPushButton#filterChip:hover {
+                background: #f3f4f6;
+                border-color: #afb8c1;
+                color: #24292f;
+            }
+            QPushButton#filterChip:pressed {
+                background: #e1e6ec;
+            }
+            QPushButton#filterChip:checked {
+                background: #ddf4ff;
+                border-color: #54aeff;
+                color: #0969da;
+            }
+            QLabel#filterChipCaption {
+                background: transparent;
+                color: #57606a;
+                font-size: 9pt;
+            }
+            QLabel#filterChipCaption[active="true"] {
+                color: #0969da;
+                font-weight: 600;
+            }
+            QLabel#filterChipCount {
+                background: transparent;
+                color: #8c959f;
+                font-size: 8pt;
+            }
+            QLabel#filterChipCount[active="true"] {
+                color: #0969da;
+            }
             QLabel#countCaption, QLabel#selectedCount {
                 color: #24292f;
             }
@@ -2620,17 +2758,22 @@ class App(QMainWindow):
     # ------------------------------------------------------------------ список
 
     def _apply_filter(self, *, take_snapshot: bool = False) -> None:
-        """Перестроить плоский список по поиску и обновить сводку."""
+        """Перестроить плоский список по фильтру и поиску, обновить сводку."""
 
         if take_snapshot:
-            self._refresh_running()
+            self._refresh_running(reapply=False)
         current = self._current_app()
         scroll = self.table.verticalScrollBar().value()
 
-        apps = self.controller.visible_apps(self.search_edit.text())
+        apps = self.controller.visible_apps(
+            self.search_edit.text(),
+            self._active_filter,
+            self.model.running_ids,
+        )
         self.visible_ids = [app.id for app in apps]
         self.model.set_apps(apps)
         self._update_empty_state()
+        self._sync_filter_chips()
 
         if current is not None:
             row = self.model.app_row(current.id)
@@ -2646,7 +2789,7 @@ class App(QMainWindow):
         self._update_summary()
 
     def _update_empty_state(self) -> None:
-        """Заглушка, когда таблица пуста или поиск ничего не нашёл."""
+        """Заглушка, когда таблица пуста, поиск или фильтр ничего не нашли."""
 
         if self.model.rowCount() > 0:
             self.table.set_empty_text("")
@@ -2654,6 +2797,8 @@ class App(QMainWindow):
         query = self.search_edit.text().strip()
         if query:
             text = f"Ничего не найдено по запросу «{query}»."
+        elif self.controller.apps:
+            text = "В этом фильтре нет приложений."
         elif self.controller.busy:
             text = "Обновление списка приложений…"
         else:
@@ -2730,10 +2875,12 @@ class App(QMainWindow):
             self._log("Не удалось сохранить ширины колонок")
 
     def _update_counts(self) -> None:
-        """Счётчик выбранных и доступность «Снять выбор»."""
+        """Счётчик выбранных, выбранные вне фильтра и «Снять выбор»."""
 
         selected = self.controller.selected_count()
-        self._set_selection_summary("Выбрано", selected)
+        inside = self.controller.selected_count(self.visible_ids)
+        outside = max(selected - inside, 0)
+        self._set_selection_summary("Выбрано", selected, outside=outside)
         self.clear_selection_button.setEnabled(
             not self.controller.busy and selected > 0
         )
@@ -2753,14 +2900,30 @@ class App(QMainWindow):
         self._update_refresh_tooltip()
 
     def _set_selection_summary(
-        self, caption: str, count: int | None
+        self, caption: str, count: int | None, *, outside: int = 0
     ) -> None:
-        """Подпись и число выбранных; во время операции числа нет."""
+        """Подпись и число выбранных; выбранные вне фильтра — в скобках.
+
+        Во время операции числа нет, как и раньше.
+        """
 
         self.selected_caption.setText(
             f"{caption}:" if count is not None else caption
         )
-        self.selected_count.setText("" if count is None else str(count))
+        if count is None:
+            text = ""
+            tooltip = ""
+        elif outside > 0:
+            text = f"{count} ({outside} вне фильтра)"
+            tooltip = (
+                f"Выбрано: {count}, из них {outside} вне текущего фильтра "
+                "или поиска"
+            )
+        else:
+            text = str(count)
+            tooltip = f"Выбрано: {count}"
+        self.selected_count.setText(text)
+        self.selected_count.setToolTip(tooltip)
         self.selected_count.setVisible(count is not None)
 
     # ------------------------------------------------------------ живой план
@@ -3387,6 +3550,14 @@ class App(QMainWindow):
         self._details_open = bool(settings.get("details_open", False))
         self._apply_details_state()
 
+        self._filters_open = bool(settings.get("filters_open", True))
+        self._apply_filters_state()
+        active = settings.get("active_filter", "all")
+        self._active_filter = (
+            active if active in self.filter_chips else "all"
+        )
+        self._sync_filter_chips()
+
         show_path = bool(settings.get("show_path", False))
         self.table.setColumnHidden(COLUMN_PATH, not show_path)
         self.table.setColumnHidden(
@@ -3399,7 +3570,7 @@ class App(QMainWindow):
 
     # ------------------------------------------------------------- оформление
 
-    def _refresh_running(self) -> None:
+    def _refresh_running(self, *, reapply: bool = True) -> None:
         if self.controller.busy or not self.controller.apps:
             return
         try:
@@ -3408,15 +3579,19 @@ class App(QMainWindow):
             LOG.exception("Ошибка снимка процессов")
             return
         self._last_snapshot = snapshot
-        self.model.set_running(
+        apps = self.controller.apps
+        changed = self.model.set_running(
             {
                 app.id
-                for app in self.controller.apps
-                if snapshot.matches(app)
+                for app in apps
+                if snapshot.matches(app, apps)
             }
         )
+        self._sync_filter_chips()
         self._update_summary()
         self._schedule_plan_update()
+        if reapply and changed and self._active_filter == "running":
+            self._apply_filter()
 
     def _refresh_statuses(self) -> None:
         self._refresh_running()
