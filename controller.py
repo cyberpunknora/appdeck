@@ -16,6 +16,7 @@ import logging
 import os
 import queue
 import threading
+import unicodedata
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -114,6 +115,75 @@ def _close_message(app: AppInfo, outcome: CloseOutcome) -> tuple[bool, str]:
 
 def _spawn_thread(worker: Callable[[], None]) -> None:
     threading.Thread(target=worker, daemon=True).start()
+
+
+def _sort_text(value: str) -> str:
+    """Нормализованный текст для сортировки: без учёта регистра и формы."""
+
+    return (
+        unicodedata.normalize("NFC", value or "")
+        .casefold()
+        .replace("ё", "е")
+    )
+
+
+def sort_apps(
+    apps: Iterable[AppInfo],
+    *,
+    key: str = "name",
+    descending: bool = False,
+    running_ids: Iterable[str] = (),
+    pinned: bool = False,
+) -> list[AppInfo]:
+    """Отсортировать приложения без изменения исходного списка.
+
+    ``key`` — ``name`` (по имени, без учёта регистра), ``status`` (по
+    набору активных статусов: запущено, избранное, скрытое, защита,
+    админ) или ``path`` (по пути запуска). Сортировка стабильная: при
+    равных ключах сохраняется исходный порядок. ``pinned`` поднимает
+    избранные и запущенные приложения вверх независимо от направления.
+    Неизвестный ключ ведёт себя как ``name``.
+    """
+
+    items = list(apps)
+    if not items:
+        return []
+    if key not in storage.SORT_KEYS:
+        key = "name"
+
+    running = frozenset(running_ids)
+    if key == "status":
+
+        def sort_key(app: AppInfo) -> tuple[bool, ...]:
+            return (
+                app.id in running,
+                app.favorite,
+                app.hidden,
+                app.is_protected,
+                app.run_as_admin,
+            )
+
+    elif key == "path":
+
+        def sort_key(app: AppInfo) -> str:
+            return _sort_text(app.target)
+
+    else:
+
+        def sort_key(app: AppInfo) -> str:
+            return _sort_text(app.name)
+
+    if pinned:
+        pinned_apps = [
+            app for app in items if app.favorite or app.id in running
+        ]
+        others = [
+            app for app in items if not (app.favorite or app.id in running)
+        ]
+        return sorted(
+            pinned_apps, key=sort_key, reverse=descending
+        ) + sorted(others, key=sort_key, reverse=descending)
+    return sorted(items, key=sort_key, reverse=descending)
 
 
 def matches_filter(
@@ -315,6 +385,25 @@ class AppController:
             if normalized in app.name.casefold()
             or normalized in (app.original_name or "").casefold()
         ]
+
+    def sort_apps(
+        self,
+        apps: Iterable[AppInfo],
+        *,
+        key: str = "name",
+        descending: bool = False,
+        running_ids: Iterable[str] = (),
+        pinned: bool = False,
+    ) -> list[AppInfo]:
+        """Отсортировать переданный список; см. ``sort_apps`` модуля."""
+
+        return sort_apps(
+            apps,
+            key=key,
+            descending=descending,
+            running_ids=running_ids,
+            pinned=pinned,
+        )
 
     # ------------------------------------------------------------ статусы
 
@@ -1126,6 +1215,18 @@ class AppController:
         elif key == "active_filter":
             if value not in storage.FILTER_KEYS:
                 return False
+        elif key == "sort":
+            if not isinstance(value, dict):
+                return False
+            sort_key = value.get("key")
+            descending = value.get("descending")
+            if (
+                not isinstance(sort_key, str)
+                or sort_key not in storage.SORT_KEYS
+                or type(descending) is not bool
+            ):
+                return False
+            value = {"key": sort_key, "descending": descending}
         elif key == "geometry":
             value = storage.normalize_geometry(value)
 

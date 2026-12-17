@@ -30,6 +30,11 @@ COLUMN_WIDTH_DEFAULTS: dict[str, int] = {
 MIN_COLUMN_WIDTH = 40
 MAX_COLUMN_WIDTH = 4000
 
+# Сортировка списка: ключ колонки и направление. По умолчанию — по имени
+# по возрастанию.
+SORT_DEFAULTS: dict[str, Any] = {"key": "name", "descending": False}
+SORT_KEYS: tuple[str, ...] = ("name", "status", "path")
+
 # Настройки интерфейса: ключ → безопасное умолчание. Тип умолчания задаёт
 # допустимый тип значения. Список расширяется следующими шагами (фильтры,
 # тема), старые файлы без секции ui получают умолчания при загрузке.
@@ -43,6 +48,9 @@ UI_DEFAULTS: dict[str, Any] = {
     "filters_open": True,
     # Активный чип фильтра; «Все» не показывает скрытые.
     "active_filter": "all",
+    # Сортировка списка и приоритет избранных/запущенных вверху.
+    "sort": dict(SORT_DEFAULTS),
+    "sort_pinned": False,
     # Геометрия окна (base64 от QMainWindow.saveGeometry). Пустая строка —
     # использовать стартовый размер из gui_qt.
     "geometry": "",
@@ -263,6 +271,24 @@ def normalize_filter_key(value: Any) -> str:
     return "all"
 
 
+def normalize_sort(value: Any) -> dict[str, Any]:
+    """Сортировка списка: известный ключ и булево направление.
+
+    Мусор в файле настроек заменяется умолчанием: по имени по возрастанию.
+    """
+
+    sort = dict(SORT_DEFAULTS)
+    if not isinstance(value, dict):
+        return sort
+    key = value.get("key")
+    if isinstance(key, str) and key in SORT_KEYS:
+        sort["key"] = key
+    descending = value.get("descending")
+    if type(descending) is bool:
+        sort["descending"] = descending
+    return sort
+
+
 def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     """Привести настройки к текущей схеме, не теряя незнакомые ключи.
 
@@ -302,6 +328,7 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         raw_widths = None
     ui["column_widths"] = normalize_column_widths(raw_widths)
     ui["active_filter"] = normalize_filter_key(ui.get("active_filter"))
+    ui["sort"] = normalize_sort(ui.get("sort"))
     ui["geometry"] = normalize_geometry(ui.get("geometry"))
     normalized["ui"] = ui
 

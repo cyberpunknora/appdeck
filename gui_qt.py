@@ -129,9 +129,20 @@ CELL_TOOLTIPS = {
 }
 
 HEADER_TOOLTIPS = {
-    COLUMN_STATUS: "Состояние: запуск, избранное, скрытие, защита, админ",
-    COLUMN_NAME: "Приложение: Enter — СТАРТ, F2 — переименование",
+    COLUMN_STATUS: "Состояние: запуск, избранное, скрытие, защита, админ; "
+    "клик по заголовку — сортировка",
+    COLUMN_NAME: "Приложение: Enter — СТАРТ, F2 — переименование; "
+    "клик по заголовку — сортировка",
 }
+
+# Колонки с сортировкой и ключи ui.sort.
+SORT_COLUMN_KEYS = {
+    COLUMN_STATUS: "status",
+    COLUMN_NAME: "name",
+    COLUMN_PATH: "path",
+}
+SORT_KEY_COLUMNS = {key: column for column, key in SORT_COLUMN_KEYS.items()}
+SORT_DEFAULTS = {"key": "name", "descending": False}
 
 # «Состояние» — активные статусы по центру ячейки, «•••» — кнопка меню
 # действий в правом краю ячейки названия. Отдельной колонки действий нет.
@@ -881,12 +892,25 @@ class SettingsDialog(QDialog):
         )
         main.addWidget(self.show_checkboxes_checkbox)
 
+        self.sort_pinned_checkbox = QCheckBox(
+            "Поднимать избранные и запущенные вверх списка"
+        )
+        self.sort_pinned_checkbox.setChecked(
+            bool(settings.get("sort_pinned", False))
+        )
+        self.sort_pinned_checkbox.toggled.connect(
+            self._on_sort_pinned_toggled
+        )
+        main.addWidget(self.sort_pinned_checkbox)
+
         hint = QLabel(
             "Журнал и проверка живут в нижней панели и не теряются: "
             "после раскрытия видны события текущего сеанса. Строку можно "
             "выбирать нажатием; колонка галочек только дублирует выбор. "
             "Действия приложения открываются кнопкой «⋯» в строке и по "
-            "правому клику. Ширины колонок сохраняются сами."
+            "правому клику. Клик по заголовку «Состояние», «Приложение» "
+            "или «Путь» сортирует список; ширины колонок и сортировка "
+            "сохраняются сами."
         )
         hint.setObjectName("settingsHint")
         hint.setWordWrap(True)
@@ -906,6 +930,9 @@ class SettingsDialog(QDialog):
 
     def _on_show_checkboxes_toggled(self, checked: bool) -> None:
         self.setting_changed.emit("show_checkboxes", checked)
+
+    def _on_sort_pinned_toggled(self, checked: bool) -> None:
+        self.setting_changed.emit("sort_pinned", checked)
 
 
 class AppTableModel(QAbstractTableModel):
@@ -1793,6 +1820,8 @@ class App(QMainWindow):
         self._details_tab = "plan"
         self._filters_open = True
         self._active_filter = "all"
+        self._sort = dict(SORT_DEFAULTS)
+        self._sort_pinned = False
         self._undo_stack: list[StatusSnapshot] = []
         self._redo_stack: list[StatusSnapshot] = []
         self._last_snapshot: ProcessSnapshot | None = None
@@ -2036,6 +2065,9 @@ class App(QMainWindow):
         self._column_save_timer.setInterval(COLUMN_WIDTH_SAVE_DELAY_MS)
         self._column_save_timer.timeout.connect(self._save_column_widths)
         header.sectionResized.connect(self._on_section_resized)
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.sectionClicked.connect(self._on_header_clicked)
         self.apply_saved_column_widths()
 
         # Таблица занимает всю доступную высоту; полоса фильтров и нижняя
@@ -2302,6 +2334,39 @@ class App(QMainWindow):
             return
         self._active_filter = key
         self._sync_filter_chips()
+        self._apply_filter()
+
+    # ------------------------------------------------------------ сортировка
+
+    def _update_sort_indicator(self) -> None:
+        """Показать стрелку сортировки в заголовке активной колонки."""
+
+        header = self.table.horizontalHeader()
+        column = SORT_KEY_COLUMNS.get(self._sort["key"], COLUMN_NAME)
+        order = (
+            Qt.SortOrder.DescendingOrder
+            if self._sort["descending"]
+            else Qt.SortOrder.AscendingOrder
+        )
+        header.setSortIndicator(column, order)
+
+    def _on_header_clicked(self, section: int) -> None:
+        """Клик по заголовку сортирует; повторный клик меняет направление."""
+
+        key = SORT_COLUMN_KEYS.get(section)
+        if key is None:
+            return
+        if key == self._sort["key"]:
+            descending = not self._sort["descending"]
+        else:
+            descending = False
+        sort = {"key": key, "descending": descending}
+        if not self.controller.set_ui_setting("sort", sort):
+            self._update_sort_indicator()
+            self._log("Не удалось сохранить сортировку")
+            return
+        self._sort = sort
+        self._update_sort_indicator()
         self._apply_filter()
 
     def _install_shortcuts(self) -> None:
@@ -2769,6 +2834,13 @@ class App(QMainWindow):
             self.search_edit.text(),
             self._active_filter,
             self.model.running_ids,
+        )
+        apps = self.controller.sort_apps(
+            apps,
+            key=self._sort["key"],
+            descending=self._sort["descending"],
+            running_ids=self.model.running_ids,
+            pinned=self._sort_pinned,
         )
         self.visible_ids = [app.id for app in apps]
         self.model.set_apps(apps)
@@ -3541,6 +3613,8 @@ class App(QMainWindow):
             self._log(f"Не удалось сохранить настройку «{key}»")
             return
         self._apply_ui_settings()
+        if key == "sort_pinned":
+            self._apply_filter()
 
     def _apply_ui_settings(self) -> None:
         """Применить настройки интерфейса к уже построенному окну."""
@@ -3557,6 +3631,19 @@ class App(QMainWindow):
             active if active in self.filter_chips else "all"
         )
         self._sync_filter_chips()
+
+        raw_sort = settings.get("sort")
+        sort = dict(SORT_DEFAULTS)
+        if isinstance(raw_sort, dict):
+            sort_key = raw_sort.get("key")
+            if isinstance(sort_key, str) and sort_key in SORT_KEY_COLUMNS:
+                sort["key"] = sort_key
+            descending = raw_sort.get("descending")
+            if type(descending) is bool:
+                sort["descending"] = descending
+        self._sort = sort
+        self._sort_pinned = bool(settings.get("sort_pinned", False))
+        self._update_sort_indicator()
 
         show_path = bool(settings.get("show_path", False))
         self.table.setColumnHidden(COLUMN_PATH, not show_path)
@@ -3590,7 +3677,11 @@ class App(QMainWindow):
         self._sync_filter_chips()
         self._update_summary()
         self._schedule_plan_update()
-        if reapply and changed and self._active_filter == "running":
+        if reapply and changed and (
+            self._active_filter == "running"
+            or self._sort["key"] == "status"
+            or self._sort_pinned
+        ):
             self._apply_filter()
 
     def _refresh_statuses(self) -> None:

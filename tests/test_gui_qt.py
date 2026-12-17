@@ -45,6 +45,7 @@ from controller import (  # noqa: E402
     ControllerEvent,
     ManualAppError,
     StatusSnapshot,
+    sort_apps,
 )
 from gui_qt import (  # noqa: E402
     ACTION_ICON_SIZE,
@@ -350,8 +351,38 @@ class FakeController:
             "details_open": ui.get("details_open", False),
             "filters_open": ui.get("filters_open", True),
             "active_filter": ui.get("active_filter", "all"),
+            "sort": {
+                "key": (
+                    ui.get("sort", {}).get("key", "name")
+                    if isinstance(ui.get("sort"), dict)
+                    else "name"
+                ),
+                "descending": (
+                    bool(ui.get("sort", {}).get("descending", False))
+                    if isinstance(ui.get("sort"), dict)
+                    else False
+                ),
+            },
+            "sort_pinned": bool(ui.get("sort_pinned", False)),
             "geometry": ui.get("geometry", ""),
         }
+
+    def sort_apps(
+        self,
+        apps: Iterable[AppInfo],
+        *,
+        key: str = "name",
+        descending: bool = False,
+        running_ids: Iterable[str] = (),
+        pinned: bool = False,
+    ) -> list[AppInfo]:
+        return sort_apps(
+            apps,
+            key=key,
+            descending=descending,
+            running_ids=running_ids,
+            pinned=pinned,
+        )
 
     def set_ui_setting(self, key: str, value: Any) -> bool:
         if key in (
@@ -359,12 +390,24 @@ class FakeController:
             "show_checkboxes",
             "details_open",
             "filters_open",
+            "sort_pinned",
         ):
             if not isinstance(value, bool):
                 return False
         elif key == "active_filter":
             if value not in ("all", "running", "favorite", "system", "hidden"):
                 return False
+        elif key == "sort":
+            if (
+                not isinstance(value, dict)
+                or value.get("key") not in ("name", "status", "path")
+                or type(value.get("descending")) is not bool
+            ):
+                return False
+            value = {
+                "key": value["key"],
+                "descending": value["descending"],
+            }
         elif key == "column_widths":
             if not isinstance(value, dict):
                 return False
@@ -468,7 +511,7 @@ class GuiQtTest(unittest.TestCase):
         self.window._apply_filter()
 
         self.assertEqual(self.window.model.rowCount(), 2)
-        self.assertEqual(self.window.visible_ids, ["one", "two"])
+        self.assertEqual(self.window.visible_ids, ["two", "one"])
         self.assertFalse(hasattr(self.window.model, "group_at"))
 
         self.window.search_edit.setText("блок")
@@ -1480,7 +1523,7 @@ class FilterChipsTest(unittest.TestCase):
         self.assertFalse(self.window.filter_chips["hidden"].isChecked())
 
     def test_all_excludes_hidden_and_hidden_chip_shows_only_hidden(self) -> None:
-        self.assertEqual(self._visible_ids(), ["plain", "fav", "sys"])
+        self.assertEqual(self._visible_ids(), ["fav", "plain", "sys"])
 
         self.window._on_filter_clicked("hidden")
 
@@ -1495,7 +1538,7 @@ class FilterChipsTest(unittest.TestCase):
 
         self.window._on_filter_clicked("all")
 
-        self.assertEqual(self._visible_ids(), ["plain", "fav", "sys"])
+        self.assertEqual(self._visible_ids(), ["fav", "plain", "sys"])
         self.assertEqual(self.window.found_label.text(), "Найдено: 3")
 
     def test_found_label_follows_filter_and_search(self) -> None:
@@ -1577,7 +1620,7 @@ class FilterChipsTest(unittest.TestCase):
             self.window._on_filter_clicked("hidden")
 
         self.assertEqual(self.window._active_filter, "all")
-        self.assertEqual(self._visible_ids(), ["plain", "fav", "sys"])
+        self.assertEqual(self._visible_ids(), ["fav", "plain", "sys"])
         self.assertTrue(self.window.filter_chips["all"].isChecked())
         self.assertFalse(self.window.filter_chips["hidden"].isChecked())
         self.assertIn(
@@ -1662,6 +1705,191 @@ class FilterChipsTest(unittest.TestCase):
             "В этом фильтре нет приложений",
             self.window.table.empty_label.text(),
         )
+
+
+class SortTest(unittest.TestCase):
+    """Сортировка по заголовкам, индикатор, память и приоритет."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.apps = [
+            AppInfo(
+                id="b",
+                name="Блокнот",
+                target=r"C:\Apps\b.exe",
+            ),
+            AppInfo(
+                id="a",
+                name="Chrome",
+                target=r"C:\Apps\a.exe",
+            ),
+            AppInfo(
+                id="c",
+                name="калькулятор",
+                target=r"D:\Apps\c.exe",
+                favorite=True,
+            ),
+        ]
+        self.controller = FakeController(self.apps)
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window._apply_filter()
+
+    def tearDown(self) -> None:
+        self.window.close()
+        self.window.deleteLater()
+
+    def test_default_sort_by_name_with_indicator(self) -> None:
+        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+        self.assertEqual(
+            self.window._sort, {"key": "name", "descending": False}
+        )
+        header = self.window.table.horizontalHeader()
+        self.assertTrue(header.isSortIndicatorShown())
+        self.assertEqual(header.sortIndicatorSection(), COLUMN_NAME)
+        self.assertEqual(
+            header.sortIndicatorOrder(), Qt.SortOrder.AscendingOrder
+        )
+
+    def test_click_header_toggles_direction_and_saves(self) -> None:
+        self.window._on_header_clicked(COLUMN_NAME)
+
+        self.assertEqual(self.window.visible_ids, ["c", "b", "a"])
+        self.assertEqual(
+            self.window._sort, {"key": "name", "descending": True}
+        )
+        self.assertEqual(
+            self.controller.ui_settings()["sort"],
+            {"key": "name", "descending": True},
+        )
+        header = self.window.table.horizontalHeader()
+        self.assertEqual(
+            header.sortIndicatorOrder(), Qt.SortOrder.DescendingOrder
+        )
+
+        self.window._on_header_clicked(COLUMN_NAME)
+
+        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+        self.assertEqual(
+            self.window._sort, {"key": "name", "descending": False}
+        )
+
+    def test_click_status_and_path_headers_sorts(self) -> None:
+        self.window._on_header_clicked(COLUMN_PATH)
+        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+        self.assertEqual(self.window._sort["key"], "path")
+        header = self.window.table.horizontalHeader()
+        self.assertEqual(header.sortIndicatorSection(), COLUMN_PATH)
+        self.assertEqual(
+            header.sortIndicatorOrder(), Qt.SortOrder.AscendingOrder
+        )
+
+        self.window._on_header_clicked(COLUMN_STATUS)
+        self.assertEqual(
+            self.window._sort, {"key": "status", "descending": False}
+        )
+        self.assertEqual(self.window.visible_ids, ["b", "a", "c"])
+        self.assertEqual(header.sortIndicatorSection(), COLUMN_STATUS)
+
+        self.window._on_header_clicked(COLUMN_STATUS)
+        self.assertEqual(self.window.visible_ids, ["c", "b", "a"])
+        self.assertEqual(
+            self.controller.ui_settings()["sort"],
+            {"key": "status", "descending": True},
+        )
+
+    def test_click_checkbox_header_does_not_sort(self) -> None:
+        before = dict(self.window._sort)
+        self.window._on_header_clicked(COLUMN_CHECK)
+        self.assertEqual(self.window._sort, before)
+        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+
+    def test_failed_sort_save_reverts_and_logs(self) -> None:
+        with patch.object(
+            self.controller, "set_ui_setting", return_value=False
+        ):
+            self.window._on_header_clicked(COLUMN_NAME)
+
+        self.assertEqual(
+            self.window._sort, {"key": "name", "descending": False}
+        )
+        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+        header = self.window.table.horizontalHeader()
+        self.assertEqual(header.sortIndicatorSection(), COLUMN_NAME)
+        self.assertEqual(
+            header.sortIndicatorOrder(), Qt.SortOrder.AscendingOrder
+        )
+        self.assertIn(
+            "Не удалось сохранить сортировку",
+            self.window.log_text.toPlainText(),
+        )
+
+    def test_sort_restored_from_settings(self) -> None:
+        self.controller.settings["ui"] = {
+            "sort": {"key": "path", "descending": True}
+        }
+        window = App(self.controller)  # type: ignore[arg-type]
+        self.addCleanup(window.deleteLater)
+        window._apply_filter()
+
+        self.assertEqual(window.visible_ids, ["c", "b", "a"])
+        header = window.table.horizontalHeader()
+        self.assertEqual(header.sortIndicatorSection(), COLUMN_PATH)
+        self.assertEqual(
+            header.sortIndicatorOrder(), Qt.SortOrder.DescendingOrder
+        )
+
+    def test_pinned_setting_lifts_favorites_and_running(self) -> None:
+        self.window._on_setting_changed("sort_pinned", True)
+
+        self.assertEqual(self.window.visible_ids, ["c", "a", "b"])
+        self.assertTrue(self.controller.ui_settings()["sort_pinned"])
+        self.assertTrue(self.window._sort_pinned)
+
+        self.window._on_setting_changed("sort_pinned", False)
+
+        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+        self.assertFalse(self.controller.ui_settings()["sort_pinned"])
+
+    def test_status_sort_follows_running_change(self) -> None:
+        self.window._on_header_clicked(COLUMN_STATUS)
+        self.window._on_header_clicked(COLUMN_STATUS)
+        self.assertEqual(self.window.visible_ids, ["c", "b", "a"])
+
+        with patch.object(
+            self.controller,
+            "refresh_snapshot",
+            return_value=ProcessSnapshot(names={"b.exe"}),
+        ):
+            self.window._refresh_running()
+
+        self.assertEqual(self.window.visible_ids, ["b", "c", "a"])
+
+    def test_empty_list_keeps_sort_setting(self) -> None:
+        self.controller.apps = []
+        self.window._apply_filter()
+        self.window._on_header_clicked(COLUMN_PATH)
+
+        self.assertEqual(self.window.visible_ids, [])
+        self.assertEqual(
+            self.controller.ui_settings()["sort"],
+            {"key": "path", "descending": False},
+        )
+
+    def test_settings_dialog_sort_pinned_checkbox(self) -> None:
+        dialog = SettingsDialog({"sort_pinned": True}, self.window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertTrue(dialog.sort_pinned_checkbox.isChecked())
+
+        emitted: list[tuple[str, bool]] = []
+        dialog.setting_changed.connect(
+            lambda key, value: emitted.append((key, value))
+        )
+        dialog.sort_pinned_checkbox.setChecked(False)
+
+        self.assertEqual(emitted, [("sort_pinned", False)])
 
 
 class SelectionAndHistoryTest(unittest.TestCase):

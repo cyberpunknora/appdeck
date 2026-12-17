@@ -293,6 +293,55 @@ class NormalizeSettingsTest(StorageTestBase):
                     key,
                 )
 
+    def test_sort_defaults_and_validates(self) -> None:
+        self.assertEqual(
+            normalize_settings({})["ui"]["sort"],
+            {"key": "name", "descending": False},
+        )
+        for bogus in (None, 5, "name", ["status"]):
+            with self.subTest(raw=bogus):
+                self.assertEqual(
+                    normalize_settings({"ui": {"sort": bogus}})["ui"]["sort"],
+                    {"key": "name", "descending": False},
+                )
+        for key in ("name", "status", "path"):
+            with self.subTest(key=key):
+                sort = normalize_settings(
+                    {
+                        "ui": {
+                            "sort": {
+                                "key": key,
+                                "descending": True,
+                                "extra": "x",
+                            }
+                        }
+                    }
+                )["ui"]["sort"]
+                self.assertEqual(
+                    sort, {"key": key, "descending": True}
+                )
+        self.assertEqual(
+            normalize_settings(
+                {"ui": {"sort": {"key": "bogus", "descending": "да"}}}
+            )["ui"]["sort"],
+            {"key": "name", "descending": False},
+        )
+
+    def test_sort_pinned_defaults_to_false(self) -> None:
+        self.assertIs(normalize_settings({})["ui"]["sort_pinned"], False)
+        self.assertIs(
+            normalize_settings({"ui": {"sort_pinned": "да"}})["ui"][
+                "sort_pinned"
+            ],
+            False,
+        )
+        self.assertIs(
+            normalize_settings({"ui": {"sort_pinned": True}})["ui"][
+                "sort_pinned"
+            ],
+            True,
+        )
+
     def test_obsolete_layout_keys_are_dropped(self) -> None:
         normalized = normalize_settings(
             {
