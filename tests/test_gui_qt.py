@@ -49,7 +49,6 @@ from controller import (  # noqa: E402
 from gui_qt import (  # noqa: E402
     ACTION_ICON_SIZE,
     ACTION_SPACING,
-    ALL_GROUP_KEY,
     APP_ROLE,
     BUSY_ROLE,
     CHECK_BOX_LEFT,
@@ -58,6 +57,7 @@ from gui_qt import (  # noqa: E402
     COLUMN_NAME,
     COLUMN_PATH,
     COLUMN_STATUS,
+    COMMAND_BUTTON_HEIGHT,
     COMMAND_PLAQUE_HEIGHT,
     GRID_LINE,
     HEADERS,
@@ -314,8 +314,6 @@ class FakeController:
         widths = ui.get("column_widths")
         widths = dict(widths) if isinstance(widths, dict) else {}
         return {
-            "show_log": ui.get("show_log", True),
-            "show_plan": ui.get("show_plan", True),
             "show_path": ui.get("show_path", False),
             "show_checkboxes": ui.get("show_checkboxes", True),
             "column_widths": {
@@ -324,47 +322,19 @@ class FakeController:
                 "name": widths.get("name", 320),
                 "path": widths.get("path", 300),
             },
-            "collapsed_groups": {
-                key: bool(
-                    (ui.get("collapsed_groups") or {}).get(
-                        key, key == "hidden"
-                    )
-                )
-                for key in (
-                    "all",
-                    "running",
-                    "favorite",
-                    "other",
-                    "system",
-                    "hidden",
-                )
-            },
+            "details_open": ui.get("details_open", False),
             "geometry": ui.get("geometry", ""),
-            "body_splitter_sizes": list(
-                ui.get("body_splitter_sizes") or []
-            ),
-            "side_splitter_sizes": list(
-                ui.get("side_splitter_sizes") or []
-            ),
         }
 
     def set_ui_setting(self, key: str, value: Any) -> bool:
-        if key in (
-            "show_log",
-            "show_plan",
-            "show_path",
-            "show_checkboxes",
-        ):
+        if key in ("show_path", "show_checkboxes", "details_open"):
             if not isinstance(value, bool):
                 return False
-        elif key in ("column_widths", "collapsed_groups"):
+        elif key == "column_widths":
             if not isinstance(value, dict):
                 return False
         elif key == "geometry":
             if not isinstance(value, str):
-                return False
-        elif key in ("body_splitter_sizes", "side_splitter_sizes"):
-            if not isinstance(value, list):
                 return False
         else:
             return False
@@ -459,27 +429,24 @@ class GuiQtTest(unittest.TestCase):
             "Не запущено: Блокнот", self.window.log_text.toPlainText()
         )
 
-    def test_filter_fills_model_and_search_narrows_it(self) -> None:
+    def test_filter_fills_flat_model_and_search_narrows_it(self) -> None:
         self.window._apply_filter()
 
-        # «Все» и «Пользовательские»: по заголовку и строке.
-        self.assertEqual(self.window.model.rowCount(), 4)
+        self.assertEqual(self.window.model.rowCount(), 2)
         self.assertEqual(self.window.visible_ids, ["one", "two"])
-        self.assertEqual(self.window.model.group_at(0).key, "all")
-        self.assertEqual(self.window.model.group_at(1).key, "other")
+        self.assertFalse(hasattr(self.window.model, "group_at"))
 
         self.window.search_edit.setText("блок")
-        self.assertEqual(self.window.model.rowCount(), 3)
+        self.assertEqual(self.window.model.rowCount(), 1)
         row = self.window.model.app_row("one")
         assert row is not None
         self.assertEqual(
             self.window.model.data(self.window.model.index(row, COLUMN_NAME)),
             "Блокнот",
         )
-        self.assertEqual(self.window.model.group_at(1).key, "other")
 
         self.window.search_edit.clear()
-        self.assertEqual(self.window.model.rowCount(), 4)
+        self.assertEqual(self.window.model.rowCount(), 2)
         self.assertTrue(self.window.table.empty_label.isHidden())
 
     def test_empty_search_shows_hint(self) -> None:
@@ -495,7 +462,7 @@ class GuiQtTest(unittest.TestCase):
         )
 
         self.window.search_edit.clear()
-        self.assertEqual(self.window.model.rowCount(), 4)
+        self.assertEqual(self.window.model.rowCount(), 2)
         self.assertTrue(self.window.table.empty_label.isHidden())
 
     def test_checkbox_goes_through_controller(self) -> None:
@@ -944,14 +911,22 @@ class GuiQtTest(unittest.TestCase):
         self.assertIn("Обновлено только что", tip)
         self.assertIn("Обновлено:", tip)
 
-    def test_selected_count_is_a_badge(self) -> None:
+    def test_selected_count_is_plain_text_in_second_row(self) -> None:
         self.window._apply_filter()
         self.controller.selected_ids.add("one")
         self.window._update_counts()
 
-        self.assertEqual(self.window.selected_caption.text(), "Выбрано")
+        self.assertEqual(self.window.selected_caption.text(), "Выбрано:")
         self.assertEqual(self.window.selected_count.text(), "1")
         self.assertFalse(self.window.selected_count.isHidden())
+
+        self.controller.selected_ids.clear()
+        self.window._update_counts()
+        self.assertEqual(self.window.selected_count.text(), "0")
+
+        self.window._set_selection_summary("Запуск…", None)
+        self.assertEqual(self.window.selected_caption.text(), "Запуск…")
+        self.assertTrue(self.window.selected_count.isHidden())
 
     def test_command_bar_controls_share_one_height(self) -> None:
         self.assertEqual(self.window.search_edit.height(), PLAQUE_HEIGHT)
@@ -960,20 +935,43 @@ class GuiQtTest(unittest.TestCase):
         plaque = self.window.findChild(QFrame, "iconPlaque")
         self.assertIsNotNone(plaque)
         self.assertEqual(plaque.height(), PLAQUE_HEIGHT)
+        self.assertEqual(
+            self.window.filters_button.height(), COMMAND_BUTTON_HEIGHT
+        )
 
     def test_command_pills_live_in_one_plaque(self) -> None:
         plaque = self.window.findChild(QFrame, "commandPlaque")
 
         self.assertIsNotNone(plaque)
         self.assertEqual(plaque.height(), COMMAND_PLAQUE_HEIGHT)
+        self.assertEqual(self.window.start_button.text(), "СТАРТ")
         self.assertEqual(self.window.start_button.objectName(), "primaryPill")
         self.assertEqual(self.window.stop_button.objectName(), "ghostPill")
         for button in (
             self.window.start_button,
             self.window.stop_button,
-            self.window.clear_selection_button,
         ):
             self.assertIs(button.parent(), plaque)
+        self.assertIsNot(
+            self.window.clear_selection_button.parent(), plaque
+        )
+        self.assertEqual(
+            self.window.clear_selection_button.objectName(), "ghostPill"
+        )
+
+    def test_second_row_has_filters_and_selection_group(self) -> None:
+        self.assertTrue(self.window.filters_button.isChecked())
+        self.assertEqual(self.window.filters_button.text(), "Фильтры")
+        self.assertFalse(self.window.filters_button.icon().isNull())
+        self.assertEqual(
+            self.window.filters_button.height(), COMMAND_BUTTON_HEIGHT
+        )
+        self.assertEqual(
+            self.window.clear_selection_button.height(),
+            COMMAND_BUTTON_HEIGHT,
+        )
+        self.assertFalse(hasattr(self.window, "body_splitter"))
+        self.assertFalse(hasattr(self.window, "side_splitter"))
 
     def test_history_buttons_are_icon_only(self) -> None:
         self.assertEqual(self.window.history_back.text(), "")
@@ -1039,115 +1037,111 @@ class GuiQtTest(unittest.TestCase):
         self.assertFalse(self.window.settings_button.icon().isNull())
         self.assertEqual(self.window.settings_button.toolTip(), "Настройки")
 
-    def test_log_is_visible_by_default(self) -> None:
-        self.assertFalse(self.window.log_box.isHidden())
+    def test_details_panel_is_collapsed_by_default(self) -> None:
+        self.window.show()
+        self.window._apply_filter()
+        self.application.processEvents()
 
-    def test_log_is_hidden_when_setting_disabled(self) -> None:
-        self.controller.settings["ui"] = {"show_log": False}
+        self.assertEqual(self.window.details_panel.height(), 36)
+        self.assertFalse(self.window._details_open)
+        self.assertTrue(self.window.summary_widget.isVisible())
+        self.assertFalse(self.window.details_tabs.isVisible())
+        self.assertFalse(self.window.plan_box.isVisible())
+        self.assertFalse(self.window.log_box.isVisible())
+        self.assertEqual(
+            self.window.found_label.text(), "Найдено: 2"
+        )
+        self.assertEqual(self.window.running_label.text(), "Запущено: 0")
+        self.assertIn("Обновлено:", self.window.updated_label.text())
+        self.assertEqual(
+            self.window.details_toggle_button.text(), "Проверка и журнал"
+        )
+
+    def test_details_toggle_expands_in_flow_and_saves(self) -> None:
+        self.window.show()
+        self.window._apply_filter()
+        self.application.processEvents()
+        table_height = self.window.table.height()
+
+        self.window.details_toggle_button.click()
+        self.application.processEvents()
+
+        self.assertTrue(self.window._details_open)
+        self.assertTrue(self.controller.ui_settings()["details_open"])
+        self.assertEqual(self.window.details_panel.height(), 200)
+        self.assertFalse(self.window.summary_widget.isVisible())
+        self.assertTrue(self.window.details_tabs.isVisible())
+        self.assertTrue(self.window.plan_box.isVisible())
+        self.assertFalse(self.window.log_box.isVisible())
+        self.assertEqual(
+            self.window.details_toggle_button.text(), "Свернуть"
+        )
+        self.assertEqual(
+            self.window.details_panel.height(), 200
+        )
+        self.assertLess(self.window.table.height(), table_height)
+
+        self.window.details_toggle_button.click()
+        self.application.processEvents()
+
+        self.assertFalse(self.window._details_open)
+        self.assertEqual(self.window.details_panel.height(), 36)
+        self.assertEqual(self.window.table.height(), table_height)
+
+    def test_details_open_restored_from_settings(self) -> None:
+        self.controller.settings["ui"] = {"details_open": True}
         window = App(self.controller)  # type: ignore[arg-type]
         self.addCleanup(window.deleteLater)
-
-        self.assertTrue(window.log_box.isHidden())
-
-    def test_setting_change_hides_and_shows_log(self) -> None:
-        self.window.show()
+        window.show()
         self.application.processEvents()
 
-        self.window._on_setting_changed("show_log", False)
+        self.assertTrue(window._details_open)
+        self.assertEqual(window.details_panel.height(), 200)
+        self.assertTrue(window.plan_box.isVisible())
 
-        self.assertTrue(self.window.log_box.isHidden())
-        self.assertFalse(self.controller.ui_settings()["show_log"])
-        self.assertEqual(self.controller.saved, 1)
-
-        self.window._on_setting_changed("show_log", True)
-
-        self.assertFalse(self.window.log_box.isHidden())
-        self.assertTrue(self.controller.ui_settings()["show_log"])
-
-    def test_show_plan_setting_hides_panel_and_log_fills(self) -> None:
+    def test_details_tabs_switch_plan_and_log(self) -> None:
         self.window.show()
         self.window._apply_filter()
+        self.window._details_open = True
+        self.window._apply_details_state()
         self.application.processEvents()
 
-        self.window._on_setting_changed("show_plan", False)
+        self.window.log_tab_button.click()
         self.application.processEvents()
 
-        self.assertTrue(self.window.plan_box.isHidden())
-        self.assertFalse(self.window.log_box.isHidden())
-        self.assertFalse(self.window.side_splitter.isHidden())
-        self.assertEqual(self.window.side_splitter.sizes()[0], 0)
+        self.assertEqual(self.window._details_tab, "log")
+        self.assertFalse(self.window.plan_box.isVisible())
+        self.assertTrue(self.window.log_box.isVisible())
+        self.assertTrue(self.window.log_tab_button.isChecked())
+        self.assertFalse(self.window.plan_tab_button.isChecked())
 
-        self.window._on_setting_changed("show_plan", True)
+        self.window.plan_tab_button.click()
         self.application.processEvents()
+        self.assertTrue(self.window.plan_box.isVisible())
+        self.assertFalse(self.window.log_box.isVisible())
 
-        self.assertFalse(self.window.plan_box.isHidden())
-        self.assertFalse(self.window.log_box.isHidden())
-        self.assertGreater(self.window.side_splitter.sizes()[0], 0)
+        self.window._select_details_tab("bogus")
+        self.assertEqual(self.window._details_tab, "plan")
 
-    def test_show_log_false_makes_plan_fill(self) -> None:
-        self.window.show()
-        self.window._apply_filter()
-        self.application.processEvents()
+    def test_failed_details_toggle_is_logged_and_stays_collapsed(self) -> None:
+        with patch.object(
+            self.controller, "set_ui_setting", return_value=False
+        ):
+            self.window._on_details_toggled()
 
-        self.window._on_setting_changed("show_log", False)
-        self.application.processEvents()
-
-        self.assertFalse(self.window.plan_box.isHidden())
-        self.assertTrue(self.window.log_box.isHidden())
-        self.assertFalse(self.window.side_splitter.isHidden())
-        self.assertEqual(self.window.side_splitter.sizes()[1], 0)
-
-    def test_both_panels_hidden_collapses_side_column(self) -> None:
-        self.window.show()
-        self.window._apply_filter()
-        self.application.processEvents()
-
-        self.window._on_setting_changed("show_plan", False)
-        self.window._on_setting_changed("show_log", False)
-        self.application.processEvents()
-
-        self.assertTrue(self.window.side_splitter.isHidden())
-        table_width = self.window.table.width()
-
-        self.window._on_setting_changed("show_plan", True)
-        self.application.processEvents()
-
-        self.assertFalse(self.window.side_splitter.isHidden())
-        self.assertGreater(self.window.side_splitter.width(), 0)
-        self.assertLess(self.window.table.width(), table_width)
+        self.assertFalse(self.window._details_open)
+        self.assertIn(
+            "Не удалось сохранить", self.window.log_text.toPlainText()
+        )
 
     def test_failed_setting_change_is_logged(self) -> None:
         with patch.object(
             self.controller, "set_ui_setting", return_value=False
         ):
-            self.window._on_setting_changed("show_log", False)
+            self.window._on_setting_changed("show_path", True)
 
-        self.assertFalse(self.window.log_box.isHidden())
+        self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
         self.assertIn("Не удалось сохранить", self.window.log_text.toPlainText())
-
-    def test_settings_dialog_shows_state_and_emits_changes(self) -> None:
-        dialog = SettingsDialog({"show_log": False}, self.window)
-        self.addCleanup(dialog.deleteLater)
-
-        self.assertFalse(dialog.show_log_checkbox.isChecked())
-
-        emitted: list[tuple[str, bool]] = []
-        dialog.setting_changed.connect(
-            lambda key, value: emitted.append((key, value))
-        )
-        dialog.show_log_checkbox.setChecked(True)
-
-        self.assertEqual(emitted, [("show_log", True)])
-
-    def test_settings_dialog_closes_without_extra_save(self) -> None:
-        dialog = SettingsDialog({"show_log": True}, self.window)
-        self.addCleanup(dialog.deleteLater)
-
-        dialog.show_log_checkbox.setChecked(False)
-        dialog.close_button.click()
-
-        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
-        self.assertEqual(self.controller.saved, 0)
 
     def test_show_path_setting_reveals_column(self) -> None:
         self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
@@ -1185,17 +1179,15 @@ class GuiQtTest(unittest.TestCase):
 
         self.assertEqual(emitted, [("show_checkboxes", False)])
 
-    def test_settings_dialog_emits_plan_toggle(self) -> None:
-        dialog = SettingsDialog({"show_plan": True}, self.window)
+    def test_settings_dialog_closes_without_extra_save(self) -> None:
+        dialog = SettingsDialog({"show_path": False}, self.window)
         self.addCleanup(dialog.deleteLater)
 
-        emitted: list[tuple[str, bool]] = []
-        dialog.setting_changed.connect(
-            lambda key, value: emitted.append((key, value))
-        )
-        dialog.show_plan_checkbox.setChecked(False)
+        dialog.show_path_checkbox.setChecked(True)
+        dialog.close_button.click()
 
-        self.assertEqual(emitted, [("show_plan", False)])
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        self.assertEqual(self.controller.saved, 0)
 
     def test_table_fills_window_and_all_columns_are_resizable(self) -> None:
         self.window.show()
@@ -1219,17 +1211,21 @@ class GuiQtTest(unittest.TestCase):
         )
 
         table = self.window.table
-        body = self.window.body_splitter
-        # Таблица занимает всю ширину окна за вычетом правой колонки.
-        self.assertEqual(table.width(), body.sizes()[0])
-        self.assertGreater(self.window.side_splitter.width(), 0)
+        # Поля компоновки центрального виджета: 16 px слева и справа.
+        margins = self.window.centralWidget().layout().contentsMargins()
+        expected_width = (
+            self.window.centralWidget().width()
+            - margins.left()
+            - margins.right()
+        )
+        self.assertEqual(table.width(), expected_width)
         width = table.width()
 
         self.window.resize(1200, 500)
         self.application.processEvents()
 
-        self.assertGreater(table.width(), width)
-        self.assertEqual(table.width(), body.sizes()[0])
+        self.assertGreaterEqual(table.width(), width)
+        self.assertGreater(table.width(), 800)
 
     def test_columns_have_starting_widths(self) -> None:
         self.window._on_setting_changed("show_path", True)
@@ -1731,29 +1727,21 @@ class SelectionAndHistoryTest(unittest.TestCase):
             self.controller.selected_ids, {"a", "b", "p"}
         )
 
-    def test_geometry_and_splitter_sizes_are_saved_on_close(self) -> None:
+    def test_geometry_is_saved_on_close(self) -> None:
         self.window.resize(912, 640)
-        self.window.body_splitter.setSizes([520, 340])
-        self.window.side_splitter.setSizes([250, 250])
         self.application.processEvents()
-        expected_body = self.window.body_splitter.sizes()
-        expected_side = self.window.side_splitter.sizes()
 
         self.window.close()
 
         ui = self.controller.settings["ui"]
         self.assertTrue(ui["geometry"])
-        self.assertEqual(ui["body_splitter_sizes"], expected_body)
-        self.assertEqual(ui["side_splitter_sizes"], expected_side)
+        self.assertFalse(hasattr(self.window, "body_splitter"))
+        self.assertFalse(hasattr(self.window, "side_splitter"))
 
     def test_saved_geometry_is_restored(self) -> None:
         # Offscreen-экран 800×600: окно шире него Qt подрежет при восстановлении.
         self.window.resize(760, 560)
-        self.window.body_splitter.setSizes([480, 260])
-        self.window.side_splitter.setSizes([180, 180])
         self.application.processEvents()
-        expected_body = self.window.body_splitter.sizes()
-        expected_side = self.window.side_splitter.sizes()
         self.window.close()
         saved = dict(self.controller.settings["ui"])
 
@@ -1763,14 +1751,6 @@ class SelectionAndHistoryTest(unittest.TestCase):
         self.application.processEvents()
 
         self.assertEqual(second.size().width(), 760)
-        # Ширина правой колонки сохраняется точно, таблица забирает
-        # остальное место. Пропорция «проверка / журнал» сохраняется,
-        # а не пиксели: сплиттер пересчитывает её под высоту окна.
-        self.assertEqual(second.body_splitter.sizes()[1], expected_body[1])
-        plan_height, log_height = second.side_splitter.sizes()
-        self.assertEqual(plan_height, log_height)
-        self.assertEqual(saved["body_splitter_sizes"], expected_body)
-        self.assertEqual(saved["side_splitter_sizes"], expected_side)
         second.close()
         second.deleteLater()
 
@@ -1786,7 +1766,7 @@ class SelectionAndHistoryTest(unittest.TestCase):
 
 
 class PlanPanelTest(unittest.TestCase):
-    """Правая панель «При следующем ПУСКЕ»."""
+    """Нижняя панель «Проверка и журнал»: вкладка «Проверка»."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -1832,7 +1812,6 @@ class PlanPanelTest(unittest.TestCase):
         )
         self.window._update_plan_panel()
 
-        self.assertEqual(self.window.plan_box.title(), "Проверка")
         text = self._text()
         self.assertIn("Ничего не выбрано", text)
         self.assertIn("Откроется", text)
@@ -1844,7 +1823,7 @@ class PlanPanelTest(unittest.TestCase):
         self.window._update_plan_panel()
 
         text = self._text()
-        self.assertIn("При нажатии на ПУСК", text)
+        self.assertIn("При нажатии на СТАРТ", text)
         self.assertIn("При нажатии на СТОП", text)
         self.assertIn("Откроется: 1", text)
         self.assertEqual(text.count("Закроется: 1"), 1)
@@ -1900,497 +1879,6 @@ class PlanPanelTest(unittest.TestCase):
         self.assertTrue(self.window.plan_timer.isSingleShot())
         self.assertEqual(self.window.plan_timer.interval(), 275)
 
-    def test_right_column_has_equal_panels_aligned_with_table(self) -> None:
-        self.window.show()
-        self.application.processEvents()
-
-        side = self.window.side_splitter
-        self.assertIs(side.widget(0), self.window.plan_box)
-        self.assertIs(side.widget(1), self.window.log_box)
-        plan_height, log_height = side.sizes()
-        self.assertLessEqual(abs(plan_height - log_height), 2)
-        # Верх панели проверки совпадает с верхом таблицы.
-        self.assertEqual(
-            self.window.plan_box.mapTo(self.window, QPoint(0, 0)).y(),
-            self.window.table.mapTo(self.window, QPoint(0, 0)).y(),
-        )
-
-    def test_splitter_sizes_are_saved_and_restored(self) -> None:
-        self.window.body_splitter.setSizes([700, 240])
-        self.window.side_splitter.setSizes([200, 300])
-        self.application.processEvents()
-        expected_body = self.window.body_splitter.sizes()
-        expected_side = self.window.side_splitter.sizes()
-
-        self.window.close()
-
-        ui = self.controller.settings["ui"]
-        self.assertEqual(ui["body_splitter_sizes"], expected_body)
-        self.assertEqual(ui["side_splitter_sizes"], expected_side)
-        saved = dict(ui)
-
-        second_controller = FakeController(list(self.controller.apps))
-        second_controller.settings["ui"] = dict(saved)
-        second = App(second_controller)  # type: ignore[arg-type]
-        self.application.processEvents()
-
-        self.assertEqual(second.body_splitter.sizes()[1], expected_body[1])
-        expected_ratio = expected_side[0] / sum(expected_side)
-        actual_ratio = second.side_splitter.sizes()[0] / sum(
-            second.side_splitter.sizes()
-        )
-        self.assertAlmostEqual(actual_ratio, expected_ratio, delta=0.02)
-        second.close()
-        second.deleteLater()
-
-
-class GroupingTest(unittest.TestCase):
-    """Группы: порядок, счётчики, сворачивание и выбор видимых."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.application = QApplication.instance() or QApplication([])
-
-    def setUp(self) -> None:
-        self.apps = [
-            AppInfo(
-                id="fav",
-                name="Избранное",
-                target=r"C:\fav.exe",
-                favorite=True,
-            ),
-            AppInfo(id="run", name="Запущенное", target=r"C:\run.exe"),
-            AppInfo(
-                id="prot",
-                name="Защищённое",
-                target=r"C:\prot.exe",
-                protected=True,
-            ),
-            AppInfo(
-                id="sys",
-                name="Системное",
-                target=r"C:\sys.exe",
-                system=True,
-            ),
-            AppInfo(id="plain", name="Пользовательское", target=r"C:\plain.exe"),
-            AppInfo(
-                id="hid",
-                name="Скрытое",
-                target=r"C:\hid.exe",
-                hidden=True,
-            ),
-        ]
-        self.controller = FakeController(self.apps)
-        self.window = App(self.controller)  # type: ignore[arg-type]
-        self.window.resize(1000, 500)
-        self.window.model.set_running({"run"})
-        self.window._apply_filter()
-        self.window.show()
-        self.application.processEvents()
-
-    def tearDown(self) -> None:
-        self.window.close()
-        self.window.deleteLater()
-
-    def _headers(self):
-        model = self.window.model
-        return [
-            header
-            for row in range(model.rowCount())
-            if (header := model.group_at(row)) is not None
-        ]
-
-    def _group_of(self, app_id: str) -> str | None:
-        model = self.window.model
-        row = model.app_row(app_id)
-        if row is None:
-            return None
-        for number in range(row, -1, -1):
-            header = model.group_at(number)
-            if header is not None:
-                return header.key
-        return None
-
-    def test_groups_are_ordered_with_counters(self) -> None:
-        headers = self._headers()
-
-        self.assertEqual(
-            [header.key for header in headers],
-            ["all", "running", "favorite", "other", "system", "hidden"],
-        )
-        self.assertEqual(
-            [header.text for header in headers],
-            [
-                "Все (6)",
-                "Запущенные (1)",
-                "Избранное (1)",
-                "Пользовательские (2)",
-                "Системные (1)",
-                "Скрытые (1)",
-            ],
-        )
-        self.assertEqual(self._group_of("fav"), "favorite")
-        self.assertEqual(self._group_of("run"), "running")
-        # Отдельной группы защищённых больше нет.
-        self.assertEqual(self._group_of("prot"), "other")
-        self.assertEqual(self._group_of("sys"), "system")
-        self.assertEqual(self._group_of("plain"), "other")
-
-    def test_hidden_group_is_collapsed_by_default(self) -> None:
-        headers = {header.key: header for header in self._headers()}
-
-        self.assertFalse(headers["other"].collapsed)
-        self.assertTrue(headers["hidden"].collapsed)
-        self.assertIsNone(self.window.model.app_row("hid"))
-        self.assertNotIn("hid", [app.id for app in self.window.model.apps])
-
-    def test_group_click_toggles_and_saves(self) -> None:
-        model = self.window.model
-        row = next(
-            number
-            for number in range(model.rowCount())
-            if (header := model.group_at(number)) is not None
-            and header.key == "other"
-        )
-        rect = self.window.table.visualRect(model.index(row, 0))
-        self.assertFalse(rect.isEmpty())
-
-        QTest.mouseClick(
-            self.window.table.viewport(),
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-            rect.center(),
-        )
-        self.application.processEvents()
-
-        self.assertIn("other", self.window.collapsed_groups)
-        self.assertIsNone(model.app_row("plain"))
-        saved = self.controller.ui_settings()["collapsed_groups"]
-        self.assertTrue(saved["other"])
-        self.assertTrue(saved["hidden"])
-        self.assertFalse(saved["favorite"])
-
-        self.window._on_group_toggled("hidden")
-
-        self.assertNotIn("hidden", self.window.collapsed_groups)
-        self.assertIsNotNone(model.app_row("hid"))
-
-    def test_empty_groups_are_not_shown(self) -> None:
-        controller = FakeController([APPS[0]])
-        window = App(controller)  # type: ignore[arg-type]
-        self.addCleanup(window.deleteLater)
-        window._apply_filter()
-
-        headers = [
-            header
-            for row in range(window.model.rowCount())
-            if (header := window.model.group_at(row)) is not None
-        ]
-        self.assertEqual([header.key for header in headers], ["all", "other"])
-        self.assertEqual(headers[0].text, "Все (1)")
-        self.assertEqual(headers[1].text, "Пользовательские (1)")
-
-    def test_group_header_is_not_selectable(self) -> None:
-        model = self.window.model
-        header_row = next(
-            number
-            for number in range(model.rowCount())
-            if model.group_at(number) is not None
-        )
-        index = model.index(header_row, COLUMN_NAME)
-
-        self.assertFalse(
-            bool(model.flags(index) & Qt.ItemFlag.ItemIsSelectable)
-        )
-        self.assertIsNone(model.data(index, SELECTED_ROLE))
-        self.assertIsNone(model.data(index, APP_ROLE))
-
-    def test_all_checkbox_selects_every_visible_app(self) -> None:
-        self.window._on_group_check_toggled(ALL_GROUP_KEY)
-
-        self.assertEqual(
-            self.controller.selected_ids,
-            {"fav", "run", "prot", "sys", "plain", "hid"},
-        )
-        headers = {header.key: header for header in self._headers()}
-        self.assertTrue(headers["all"].selected)
-
-        self.window._on_group_check_toggled(ALL_GROUP_KEY)
-        self.assertEqual(self.controller.selected_ids, set())
-
-    def test_group_checkbox_selects_only_its_group(self) -> None:
-        self.window._on_group_check_toggled("other")
-
-        self.assertEqual(self.controller.selected_ids, {"prot", "plain"})
-        headers = {header.key: header for header in self._headers()}
-        self.assertTrue(headers["other"].selected)
-        self.assertFalse(headers["system"].selected)
-        # «Все» объединяет остальные группы, поэтому в нём тоже есть выбор.
-        self.assertTrue(headers["all"].selected)
-
-        # Повторное нажатие на включённую галочку снимает выбор группы.
-        self.window._on_group_check_toggled("other")
-        self.assertEqual(self.controller.selected_ids, set())
-
-    def test_group_checkbox_has_three_states(self) -> None:
-        headers = {header.key: header for header in self._headers()}
-        self.assertEqual(
-            headers["other"].check_state, Qt.CheckState.Unchecked
-        )
-
-        self.window._on_row_toggled("plain")
-        headers = {header.key: header for header in self._headers()}
-        self.assertEqual(
-            headers["other"].check_state, Qt.CheckState.PartiallyChecked
-        )
-        self.assertTrue(headers["other"].partial)
-        self.assertEqual(
-            headers["all"].check_state, Qt.CheckState.PartiallyChecked
-        )
-
-        self.window._on_row_toggled("prot")
-        headers = {header.key: header for header in self._headers()}
-        self.assertEqual(
-            headers["other"].check_state, Qt.CheckState.Checked
-        )
-        self.assertFalse(headers["other"].partial)
-
-    def test_partial_group_checkbox_click_clears_group(self) -> None:
-        self.window._on_row_toggled("plain")
-        headers = {header.key: header for header in self._headers()}
-        self.assertEqual(
-            headers["other"].check_state, Qt.CheckState.PartiallyChecked
-        )
-
-        self.window._on_group_check_toggled("other")
-
-        self.assertEqual(self.controller.selected_ids, set())
-
-    def test_row_and_group_checkboxes_share_column(self) -> None:
-        model = self.window.model
-        group_row = next(
-            number
-            for number in range(model.rowCount())
-            if model.group_at(number) is not None
-        )
-        group_box = self.window.table.app_delegate.group_check_rect(
-            self.window.table.visualRect(model.index(group_row, 0))
-        )
-        app_row = model.app_row("plain")
-        assert app_row is not None
-        cell = self.window.table.visualRect(
-            model.index(app_row, COLUMN_CHECK)
-        )
-
-        self.assertEqual(
-            group_box.left(), cell.left() + CHECK_BOX_LEFT
-        )
-        self.assertEqual(group_box.width(), CHECK_BOX_SIZE)
-        self.assertEqual(group_box.height(), CHECK_BOX_SIZE)
-
-    def test_group_checkbox_checked_when_any_app_selected(self) -> None:
-        self.window._on_row_toggled("plain")
-
-        headers = {header.key: header for header in self._headers()}
-        self.assertTrue(headers["other"].selected)
-
-        self.window._on_row_toggled("plain")
-        headers = {header.key: header for header in self._headers()}
-        self.assertFalse(headers["other"].selected)
-
-    def test_group_checkbox_click_is_hit_by_checkbox_square(self) -> None:
-        model = self.window.model
-        row = next(
-            number
-            for number in range(model.rowCount())
-            if (header := model.group_at(number)) is not None
-            and header.key == "other"
-        )
-        index = model.index(row, 0)
-        rect = self.window.table.visualRect(index)
-        box = self.window.table.app_delegate.group_check_rect(rect)
-
-        QTest.mouseClick(
-            self.window.table.viewport(),
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-            box.center(),
-        )
-        self.application.processEvents()
-
-        self.assertEqual(self.controller.selected_ids, {"prot", "plain"})
-        # Клик по галочке не сворачивает группу.
-        self.assertNotIn("other", self.window.collapsed_groups)
-        self.assertIsNotNone(model.app_row("plain"))
-        self.assertIsNotNone(model.app_row("prot"))
-
-    def test_group_row_click_outside_checkbox_collapses(self) -> None:
-        model = self.window.model
-        row = next(
-            number
-            for number in range(model.rowCount())
-            if (header := model.group_at(number)) is not None
-            and header.key == "other"
-        )
-        rect = self.window.table.visualRect(model.index(row, 0))
-
-        QTest.mouseClick(
-            self.window.table.viewport(),
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-            QPoint(rect.right() - 10, rect.center().y()),
-        )
-        self.application.processEvents()
-
-        self.assertIn("other", self.window.collapsed_groups)
-        self.assertEqual(self.controller.selected_ids, set())
-
-    def test_status_change_regroups_on_running_snapshot(self) -> None:
-        self.window.model.set_running({"plain"})
-        self.window._apply_filter()
-
-        self.assertEqual(self._group_of("plain"), "running")
-        self.assertEqual(self._group_of("run"), "other")
-
-    def test_search_expands_groups_without_losing_collapse_state(self) -> None:
-        self.window.search_edit.setText("скрыт")
-
-        self.assertIsNotNone(self.window.model.app_row("hid"))
-        self.assertIn("hidden", self.window.collapsed_groups)
-
-        self.window.search_edit.clear()
-
-        self.assertIsNone(self.window.model.app_row("hid"))
-        self.assertIn("hidden", self.window.collapsed_groups)
-
-    def test_checkbox_survives_move_between_groups(self) -> None:
-        self.window._on_row_toggled("plain")
-        self.assertIn("plain", self.controller.selected_ids)
-
-        self.window.model.set_running({"plain"})
-        self.window._apply_filter()
-
-        row = self.window.model.app_row("plain")
-        assert row is not None
-        self.assertEqual(self._group_of("plain"), "running")
-        self.assertEqual(
-            self.window.model.data(
-                self.window.model.index(row, COLUMN_CHECK),
-                Qt.ItemDataRole.CheckStateRole,
-            ),
-            Qt.CheckState.Checked,
-        )
-
-    def test_checkbox_column_click_toggles_selection(self) -> None:
-        """Клик по самому квадрату галочки переключает выбор (баг шага 14)."""
-
-        model = self.window.model
-        row = model.app_row("plain")
-        assert row is not None
-        rect = self.window.table.visualRect(model.index(row, COLUMN_CHECK))
-
-        QTest.mouseClick(
-            self.window.table.viewport(),
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-            rect.center(),
-        )
-        self.application.processEvents()
-        self.assertIn("plain", self.controller.selected_ids)
-
-        QTest.mouseClick(
-            self.window.table.viewport(),
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-            rect.center(),
-        )
-        self.application.processEvents()
-        self.assertNotIn("plain", self.controller.selected_ids)
-
-    def test_drag_over_rows_applies_first_state(self) -> None:
-        model = self.window.model
-        first = model.app_row("plain")
-        second = model.app_row("prot")
-        assert first is not None and second is not None
-
-        self._drag(first, second)
-        self.assertEqual(self.controller.selected_ids, {"prot", "plain"})
-
-        self._drag(first, second)
-        self.assertEqual(self.controller.selected_ids, set())
-
-    def test_drag_covers_rows_skipped_by_fast_mouse(self) -> None:
-        """Одно событие движения через несколько строк выбирает весь путь."""
-
-        model = self.window.model
-        first = model.app_row("prot")
-        last = model.app_row("sys")
-        assert first is not None and last is not None
-        start = self.window.table.visualRect(
-            model.index(first, COLUMN_NAME)
-        ).center()
-        end = self.window.table.visualRect(
-            model.index(last, COLUMN_NAME)
-        ).center()
-
-        self.window.table.mousePressEvent(
-            self._mouse(
-                QEvent.Type.MouseButtonPress, start, Qt.MouseButton.LeftButton
-            )
-        )
-        self.window.table.mouseMoveEvent(
-            self._mouse(QEvent.Type.MouseMove, end, Qt.MouseButton.NoButton)
-        )
-        self.application.processEvents()
-
-        self.assertEqual(self.controller.selected_ids, {"prot", "plain", "sys"})
-
-    @staticmethod
-    def _mouse(
-        kind: QEvent.Type, point: QPoint, button: Qt.MouseButton
-    ) -> QMouseEvent:
-        buttons = (
-            Qt.MouseButton.LeftButton
-            if kind != QEvent.Type.MouseButtonRelease
-            else Qt.MouseButton.NoButton
-        )
-        return QMouseEvent(
-            kind,
-            QPointF(point),
-            QPointF(point),
-            button,
-            buttons,
-            Qt.KeyboardModifier.NoModifier,
-        )
-
-    def _drag(self, first_row: int, second_row: int) -> None:
-        table = self.window.table
-        model = self.window.model
-        start = table.visualRect(model.index(first_row, COLUMN_NAME)).center()
-        end = table.visualRect(model.index(second_row, COLUMN_NAME)).center()
-
-        QTest.mousePress(
-            table.viewport(),
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-            start,
-        )
-        move = QMouseEvent(
-            QEvent.Type.MouseMove,
-            QPointF(end),
-            QPointF(table.viewport().mapToGlobal(end)),
-            Qt.MouseButton.NoButton,
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-        )
-        QApplication.sendEvent(table.viewport(), move)
-        QTest.mouseRelease(
-            table.viewport(),
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-            end,
-        )
-        self.application.processEvents()
 
 
 class RowActionsTest(unittest.TestCase):

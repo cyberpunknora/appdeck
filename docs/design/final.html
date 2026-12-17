@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>App Opener — финальный макет</title>
+  <link rel="stylesheet" href="final.css">
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true">
+  <defs>
+    <symbol id="i-undo" viewBox="0 0 20 20">
+      <path d="M8 5 4.5 8.5 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M4.6 8.5h7.6a4.2 4.2 0 1 1 0 8.4H8.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-redo" viewBox="0 0 20 20">
+      <path d="M12 5 15.5 8.5 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M15.4 8.5H7.8a4.2 4.2 0 1 0 0 8.4h3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 20 20">
+      <circle cx="8.6" cy="8.6" r="5.2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M12.5 12.5 16.2 16.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 20 20">
+      <path d="M15.8 9.3A6 6 0 1 1 15.7 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      <path d="M16.1 4.5v4.4h-4.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 20 20">
+      <path d="M10 4.5v11M4.5 10h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 20 20">
+      <path d="M3.4 5.8h4.2M12 5.8h4.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="9.8" cy="5.8" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M3.4 10h6.9M14.8 10h1.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="12.6" cy="10" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M3.4 14.2h2.2M10.1 14.2h6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="7.8" cy="14.2" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+    </symbol>
+    <symbol id="i-filter" viewBox="0 0 20 20">
+      <path d="M3.8 5.2h12.4l-4.7 5.5v4l-3 1.5v-5.5L3.8 5.2Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-play" viewBox="0 0 20 20">
+      <path d="M7.1 5.2c0-.63.7-1.02 1.24-.69l7.15 4.72c.5.33.5 1.05 0 1.38L8.34 15.3c-.53.35-1.24-.04-1.24-.67V5.2Z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-stop" viewBox="0 0 20 20">
+      <rect x="6" y="6" width="8" height="8" rx="1.7" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-star" viewBox="0 0 20 20">
+      <path d="M10 2.9l2.2 4.45 4.9.72-3.55 3.45.84 4.88L10 14.1l-4.39 2.3.84-4.88L2.9 8.07l4.9-.72L10 2.9Z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 20 20">
+      <rect x="4.8" y="9" width="10.4" height="7.6" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M7.4 9V7.2a2.6 2.6 0 0 1 5.2 0V9" fill="none" stroke="currentColor" stroke-width="1.5"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 20 20">
+      <path d="M4.6 10.5l3.3 3.3 7.5-7.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 20 20">
+      <path d="M6 8.2l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 20 20">
+      <path d="M6 11.8l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-dots" viewBox="0 0 20 20">
+      <circle cx="4.6" cy="10" r="1.4" fill="currentColor"/>
+      <circle cx="10" cy="10" r="1.4" fill="currentColor"/>
+      <circle cx="15.4" cy="10" r="1.4" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 20 20">
+      <path d="M5.6 5.6l8.8 8.8M14.4 5.6l-8.8 8.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-min" viewBox="0 0 20 20">
+      <path d="M5.5 10h9" fill="none" stroke="currentColor" stroke-width="1.3"/>
+    </symbol>
+    <symbol id="i-max" viewBox="0 0 20 20">
+      <rect x="5.7" y="5.7" width="8.6" height="8.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/>
+    </symbol>
+    <symbol id="i-sun" viewBox="0 0 20 20">
+      <circle cx="10" cy="10" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M10 2.6v1.6M10 15.8v1.6M2.6 10h1.6M15.8 10h1.6M4.8 4.8l1.1 1.1M14.1 14.1l1.1 1.1M4.8 15.2l1.1-1.1M14.1 5.9l1.1-1.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-moon" viewBox="0 0 20 20">
+      <path d="M15.5 12.3A6.1 6.1 0 0 1 7.7 4.5a6.2 6.2 0 1 0 7.8 7.8Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="stage">
+  <div class="caption">
+    <span class="cap-dot"></span>
+    финальный макет · три секции · фильтры · нижняя вкладка
+  </div>
+
+  <div class="window" id="appWindow">
+    <header class="titlebar">
+      <span class="app-mark"><svg><use href="#i-play"/></svg></span>
+      <span class="app-title">App Opener</span>
+      <div class="win-controls">
+        <button class="win-btn" title="Свернуть"><svg><use href="#i-min"/></svg></button>
+        <button class="win-btn" title="Развернуть"><svg><use href="#i-max"/></svg></button>
+        <button class="win-btn close" title="Закрыть"><svg><use href="#i-close"/></svg></button>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <div class="toolbar-row first">
+        <div class="row-left">
+          <div class="plaque">
+            <button class="icon-btn" title="Отменить (Ctrl+Z)"><svg><use href="#i-undo"/></svg></button>
+            <button class="icon-btn is-off" title="Повторить (Ctrl+Y)"><svg><use href="#i-redo"/></svg></button>
+          </div>
+        </div>
+
+        <div class="row-center">
+          <label class="search">
+            <svg><use href="#i-search"/></svg>
+            <input type="text" placeholder="Поиск приложений" readonly>
+            <kbd>Ctrl F</kbd>
+          </label>
+
+          <div class="plaque">
+            <button class="icon-btn" title="Обновить список"><svg><use href="#i-refresh"/></svg></button>
+            <button class="icon-btn" title="Добавить приложение"><svg><use href="#i-plus"/></svg></button>
+          </div>
+        </div>
+
+        <div class="row-right">
+          <button class="icon-btn settings-btn" title="Настройки"><svg><use href="#i-gear"/></svg></button>
+        </div>
+      </div>
+
+      <div class="toolbar-row second">
+        <div class="row-left">
+          <button class="capsule-btn filter-toggle" id="filtersToggle" aria-pressed="true" title="Показать или скрыть фильтры">
+            <svg><use href="#i-filter"/></svg>
+            <span>Фильтры</span>
+            <svg class="chev"><use href="#i-chevron-down"/></svg>
+          </button>
+
+          <div class="plaque profiles-group" id="profilesFilled">
+            <button class="profile-chip"><span class="dot" style="--dot:#2e6bf5"></span>Работа</button>
+            <button class="profile-chip"><span class="dot" style="--dot:#8a5cf6"></span>Учёба</button>
+            <button class="profile-add" title="Создать профиль"><svg><use href="#i-plus"/></svg></button>
+          </div>
+
+          <div class="plaque profiles-group" id="profilesEmpty" hidden>
+            <button class="profile-chip profile-create">
+              <svg><use href="#i-plus"/></svg>
+              Создать профиль
+            </button>
+          </div>
+        </div>
+
+        <div class="row-right">
+          <span class="sel-caption">Выбрано: <b id="selectedCount">3</b></span>
+          <button class="capsule-btn" id="clearSelection">Снять выбор</button>
+          <div class="plaque launch-group">
+            <button class="btn primary"><svg><use href="#i-play"/></svg>СТАРТ</button>
+            <button class="btn stop"><svg><use href="#i-stop"/></svg>СТОП</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="table">
+      <div class="thead">
+        <div class="th"></div>
+        <div class="th">Состояние</div>
+        <div class="th sortable">Приложение<svg class="sort-ico"><use href="#i-chevron-up"/></svg></div>
+        <div class="th path-col">Путь</div>
+        <div class="th"></div>
+      </div>
+
+      <div class="rows" id="rows">
+        <div class="row is-selected" data-running="true">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"><span class="status-dot"></span><span class="status-text">Запущено</span></div>
+          <div class="cell app" title="Google Chrome"><span class="app-ico" style="--tile:linear-gradient(135deg,#e3ecf7,#cfdff2)">🌐</span><span class="app-name">Google Chrome</span></div>
+          <div class="cell path" title="C:\Program Files\Google\Chrome\Application\chrome.exe">C:\Program Files\Google\Chrome\Application\chrome.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row" data-running="true" data-favorite="true">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state">
+            <span class="state-ico is-fav"><svg><use href="#i-star"/></svg></span>
+            <span class="status-dot"></span><span class="status-text">Запущено</span>
+          </div>
+          <div class="cell app" title="Visual Studio Code"><span class="app-ico" style="--tile:linear-gradient(135deg,#dfe9f7,#c9d9ee)">💻</span><span class="app-name">Visual Studio Code</span></div>
+          <div class="cell path" title="C:\Users\User\AppData\Local\Programs\Microsoft VS Code\Code.exe">C:\Users\User\AppData\Local\Programs\Microsoft VS Code\Code.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row is-selected">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"></div>
+          <div class="cell app" title="Блокнот"><span class="app-ico" style="--tile:linear-gradient(135deg,#e2edf4,#cfe0ea)">📝</span><span class="app-name">Блокнот</span></div>
+          <div class="cell path" title="C:\Windows\System32\notepad.exe">C:\Windows\System32\notepad.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row is-selected">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"></div>
+          <div class="cell app" title="GTA San Andreas"><span class="app-ico" style="--tile:linear-gradient(135deg,#f3e7d7,#e8d4ba)">🚗</span><span class="app-name">GTA San Andreas</span></div>
+          <div class="cell path" title="D:\Games\GTA San Andreas\gta_sa.exe">D:\Games\GTA San Andreas\gta_sa.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row" data-running="true" data-favorite="true">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state">
+            <span class="state-ico is-fav"><svg><use href="#i-star"/></svg></span>
+            <span class="status-dot"></span><span class="status-text">Запущено</span>
+          </div>
+          <div class="cell app" title="Discord"><span class="app-ico" style="--tile:linear-gradient(135deg,#e3e3f1,#d3d3e8)">💬</span><span class="app-name">Discord</span></div>
+          <div class="cell path" title="C:\Users\User\AppData\Local\Discord\Update.exe">C:\Users\User\AppData\Local\Discord\Update.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row" data-favorite="true">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"><span class="state-ico is-fav"><svg><use href="#i-star"/></svg></span></div>
+          <div class="cell app" title="Spotify"><span class="app-ico" style="--tile:linear-gradient(135deg,#dcefe3,#c9e5d2)">🎧</span><span class="app-name">Spotify</span></div>
+          <div class="cell path" title="C:\Users\User\AppData\Roaming\Spotify\Spotify.exe">C:\Users\User\AppData\Roaming\Spotify\Spotify.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"><span class="state-ico"><svg><use href="#i-lock"/></svg></span></div>
+          <div class="cell app" title="Riot Client"><span class="app-ico" style="--tile:linear-gradient(135deg,#f1dddd,#e5caca)">🎮</span><span class="app-name">Riot Client</span></div>
+          <div class="cell path" title="C:\Riot Games\Riot Client\RiotClientServices.exe">C:\Riot Games\Riot Client\RiotClientServices.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"></div>
+          <div class="cell app" title="League of Legends"><span class="app-ico" style="--tile:linear-gradient(135deg,#f4ebd6,#ecdcb8)">⚔️</span><span class="app-name">League of Legends</span></div>
+          <div class="cell path" title="C:\Riot Games\League of Legends\LeagueClient.exe">C:\Riot Games\League of Legends\LeagueClient.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"></div>
+          <div class="cell app" title="Teamfight Tactics"><span class="app-ico" style="--tile:linear-gradient(135deg,#e8e0f2,#d9cde9)">♟️</span><span class="app-name">Teamfight Tactics</span></div>
+          <div class="cell path" title="C:\Riot Games\Teamfight Tactics\TFT.exe">C:\Riot Games\Teamfight Tactics\TFT.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"></div>
+          <div class="cell app" title="Steam"><span class="app-ico" style="--tile:linear-gradient(135deg,#e1e6ec,#cfd6de)">🕹️</span><span class="app-name">Steam</span></div>
+          <div class="cell path" title="C:\Program Files (x86)\Steam\steam.exe">C:\Program Files (x86)\Steam\steam.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"></div>
+          <div class="cell app" title="Telegram Desktop"><span class="app-ico" style="--tile:linear-gradient(135deg,#dfeef6,#cbe4f2)">✈️</span><span class="app-name">Telegram Desktop</span></div>
+          <div class="cell path" title="C:\Users\User\AppData\Roaming\Telegram Desktop\Telegram.exe">C:\Users\User\AppData\Roaming\Telegram Desktop\Telegram.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"></div>
+          <div class="cell app" title="OBS Studio"><span class="app-ico" style="--tile:linear-gradient(135deg,#e1e6ec,#cfd6de)">🎥</span><span class="app-name">OBS Studio</span></div>
+          <div class="cell path" title="C:\Program Files\obs-studio\bin\64bit\obs64.exe">C:\Program Files\obs-studio\bin\64bit\obs64.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"></div>
+          <div class="cell app" title="Figma"><span class="app-ico" style="--tile:linear-gradient(135deg,#f3e2ec,#ead0df)">🎨</span><span class="app-name">Figma</span></div>
+          <div class="cell path" title="C:\Users\User\AppData\Local\Figma\Figma.exe">C:\Users\User\AppData\Local\Figma\Figma.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row" data-system="true">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"><span class="state-ico"><svg><use href="#i-lock"/></svg></span></div>
+          <div class="cell app" title="Windows Terminal"><span class="app-ico" style="--tile:linear-gradient(135deg,#e2e6eb,#d0d6dc)">⌨️</span><span class="app-name">Windows Terminal</span></div>
+          <div class="cell path" title="C:\Users\User\AppData\Local\Microsoft\WindowsApps\wt.exe">C:\Users\User\AppData\Local\Microsoft\WindowsApps\wt.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row" data-system="true" data-hidden="true" hidden>
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"></div>
+          <div class="cell app" title="Параметры"><span class="app-ico" style="--tile:linear-gradient(135deg,#e3e7f2,#d2d8e9)">⚙️</span><span class="app-name">Параметры</span></div>
+          <div class="cell path" title="C:\Windows\ImmersiveControlPanel\SystemSettings.exe">C:\Windows\ImmersiveControlPanel\SystemSettings.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row" data-system="true">
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"></div>
+          <div class="cell app" title="Проводник"><span class="app-ico" style="--tile:linear-gradient(135deg,#e6e2d8,#d8d2c4)">📁</span><span class="app-name">Проводник</span></div>
+          <div class="cell path" title="C:\Windows\explorer.exe">C:\Windows\explorer.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+
+        <div class="row" data-hidden="true" hidden>
+          <div class="cell check" title="Выбрать"><span class="check"><svg><use href="#i-check"/></svg></span></div>
+          <div class="cell state"></div>
+          <div class="cell app" title="Калькулятор"><span class="app-ico" style="--tile:linear-gradient(135deg,#e3e7f2,#d2d8e9)">🧮</span><span class="app-name">Калькулятор</span></div>
+          <div class="cell path" title="C:\Windows\System32\calc.exe">C:\Windows\System32\calc.exe</div>
+          <div class="cell more"><button class="mini" title="Действия"><svg><use href="#i-dots"/></svg></button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="filter-bar" id="filterBar">
+      <button class="filter-chip is-active" data-filter="all">Все <span class="count">15</span></button>
+      <button class="filter-chip" data-filter="running">Запущенные <span class="count">3</span></button>
+      <button class="filter-chip" data-filter="favorite">Избранное <span class="count">3</span></button>
+      <button class="filter-chip" data-filter="system">Системные <span class="count">2</span></button>
+      <button class="filter-chip" data-filter="hidden">Скрытые <span class="count">2</span></button>
+    </div>
+
+    <section class="details-panel" id="detailsPanel">
+      <div class="details-head">
+        <div class="details-summary">
+          <span class="summary-item">Найдено: <b id="foundCount">15</b></span>
+          <span class="summary-sep"></span>
+          <span class="summary-item" title="Сегодня, 12:41">Обновлено: 5 мин назад</span>
+          <span class="summary-sep"></span>
+          <span class="summary-item"><span class="status-dot"></span>Запущено: <b>3</b></span>
+        </div>
+
+        <div class="details-tabs">
+          <button class="details-tab is-active" data-pane="plan">Проверка</button>
+          <button class="details-tab" data-pane="log">Журнал</button>
+        </div>
+
+        <button class="capsule-btn panel-toggle" id="panelToggle" aria-expanded="false" title="Проверка и журнал">
+          <span class="when-closed">Проверка и журнал</span>
+          <svg class="chev when-closed"><use href="#i-chevron-up"/></svg>
+          <span class="when-open">Свернуть</span>
+          <svg class="chev when-open"><use href="#i-chevron-down"/></svg>
+        </button>
+      </div>
+
+      <div class="details-body">
+        <div class="details-pane is-active" data-pane="plan">
+          <div class="plan-grid">
+            <div>
+              <div class="plan-group-title is-play"><svg><use href="#i-play"/></svg>СТАРТ · откроется 2</div>
+              <div class="plan-item"><span class="pi">🚗</span><span class="pname">GTA San Andreas</span></div>
+              <div class="plan-item"><span class="pi">📝</span><span class="pname">Блокнот</span></div>
+              <div class="plan-item muted"><span class="pi">🌐</span><span class="pname">Google Chrome</span><span class="pnote">уже запущено</span></div>
+            </div>
+            <div>
+              <div class="plan-group-title is-stop"><svg><use href="#i-stop"/></svg>СТОП · закроется 1</div>
+              <div class="plan-item"><span class="pi">🌐</span><span class="pname">Google Chrome</span></div>
+              <div class="plan-note">Защищённые приложения не закрываются.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="details-pane" data-pane="log">
+          <div class="log-list">
+            <div class="log-entry">
+              <span class="log-time">12:41</span><span class="log-dot ok"></span>
+              <span class="log-text">Запуск: <b>Discord</b>, <b>Visual Studio Code</b></span>
+            </div>
+            <div class="log-entry">
+              <span class="log-time">12:38</span><span class="log-dot warn"></span>
+              <span class="log-text">Пропущено: <b>Riot Client</b> — защищён от закрытия</span>
+            </div>
+            <div class="log-entry">
+              <span class="log-time">12:35</span><span class="log-dot ok"></span>
+              <span class="log-text">Закрыто: <b>Steam</b></span>
+            </div>
+            <div class="log-entry">
+              <span class="log-time">12:31</span><span class="log-dot err"></span>
+              <span class="log-text">Ошибка: <b>obs64.exe</b> — путь не найден</span>
+            </div>
+            <div class="log-entry">
+              <span class="log-time">12:28</span><span class="log-dot info"></span>
+              <span class="log-text">Список обновлён — <b>15</b> приложений</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="demo-controls">
+    <div class="demo-switch">
+      <button data-theme-pref="light" class="is-active"><svg style="width:13px;height:13px;vertical-align:-2px"><use href="#i-sun"/></svg> Светлая</button>
+      <button data-theme-pref="dark"><svg style="width:13px;height:13px;vertical-align:-2px"><use href="#i-moon"/></svg> Тёмная</button>
+    </div>
+    <div class="demo-switch">
+      <button data-profile-demo="filled" class="is-active">Профили есть</button>
+      <button data-profile-demo="empty">Без профилей</button>
+    </div>
+    <div class="demo-switch">
+      <button id="demoPathToggle" aria-pressed="false">Показать путь</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const root = document.documentElement;
+  const stageWindow = document.getElementById('appWindow');
+  const detailsPanel = document.getElementById('detailsPanel');
+  const panelToggle = document.getElementById('panelToggle');
+  const tabs = document.querySelectorAll('.details-tab');
+  const panes = document.querySelectorAll('.details-pane');
+  const filterBar = document.getElementById('filterBar');
+  const filtersToggle = document.getElementById('filtersToggle');
+  const filterChips = [...document.querySelectorAll('.filter-chip')];
+  const rows = [...document.querySelectorAll('.rows .row')];
+  const foundCount = document.getElementById('foundCount');
+  const selectedCount = document.getElementById('selectedCount');
+  const themeButtons = document.querySelectorAll('[data-theme-pref]');
+  const profileDemoButtons = document.querySelectorAll('[data-profile-demo]');
+  const profilesFilled = document.getElementById('profilesFilled');
+  const profilesEmpty = document.getElementById('profilesEmpty');
+  const pathToggle = document.getElementById('demoPathToggle');
+
+  let activeFilter = 'all';
+
+  function fitWindow() {
+    const scale = Math.min(
+      1,
+      (window.innerWidth - 32) / 1120,
+      (window.innerHeight - 72) / 720
+    );
+    stageWindow.style.zoom = scale;
+  }
+
+  function applyTheme(theme) {
+    root.dataset.theme = theme;
+    themeButtons.forEach((button) => {
+      button.classList.toggle('is-active', button.dataset.themePref === theme);
+    });
+  }
+
+  function setPanelOpen(open) {
+    detailsPanel.classList.toggle('is-open', open);
+    panelToggle.setAttribute('aria-expanded', String(open));
+  }
+
+  function setFiltersOpen(open) {
+    filtersToggle.setAttribute('aria-pressed', String(open));
+    filterBar.hidden = !open;
+  }
+
+  function matchesFilter(row, filter) {
+    const hidden = row.dataset.hidden === 'true';
+    switch (filter) {
+      case 'hidden': return hidden;
+      case 'all': return !hidden;
+      case 'running': return !hidden && row.dataset.running === 'true';
+      case 'favorite': return !hidden && row.dataset.favorite === 'true';
+      case 'system': return !hidden && row.dataset.system === 'true';
+      default: return true;
+    }
+  }
+
+  function updateCounts() {
+    filterChips.forEach((chip) => {
+      const count = rows.filter((row) => matchesFilter(row, chip.dataset.filter)).length;
+      chip.querySelector('.count').textContent = count;
+    });
+  }
+
+  function applyFilter() {
+    let visible = 0;
+    rows.forEach((row) => {
+      const show = matchesFilter(row, activeFilter);
+      row.hidden = !show;
+      if (show) visible += 1;
+    });
+    foundCount.textContent = visible;
+  }
+
+  function updateSelected() {
+    selectedCount.textContent = rows.filter((row) => row.classList.contains('is-selected')).length;
+  }
+
+  panelToggle.addEventListener('click', () => {
+    setPanelOpen(!detailsPanel.classList.contains('is-open'));
+  });
+
+  tabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      tabs.forEach((item) => item.classList.toggle('is-active', item === tab));
+      panes.forEach((pane) => pane.classList.toggle('is-active', pane.dataset.pane === tab.dataset.pane));
+    });
+  });
+
+  filtersToggle.addEventListener('click', () => {
+    setFiltersOpen(filterBar.hidden);
+  });
+
+  filterChips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      activeFilter = chip.dataset.filter;
+      filterChips.forEach((item) => item.classList.toggle('is-active', item === chip));
+      applyFilter();
+    });
+  });
+
+  rows.forEach((row) => {
+    const check = row.querySelector('.cell.check');
+    check.addEventListener('click', () => {
+      row.classList.toggle('is-selected');
+      updateSelected();
+    });
+  });
+
+  document.getElementById('clearSelection').addEventListener('click', () => {
+    rows.forEach((row) => row.classList.remove('is-selected'));
+    updateSelected();
+  });
+
+  themeButtons.forEach((button) => {
+    button.addEventListener('click', () => applyTheme(button.dataset.themePref));
+  });
+
+  profileDemoButtons.forEach((button) => {
+    button.addEventListener('click', () => {
+      const empty = button.dataset.profileDemo === 'empty';
+      profilesFilled.hidden = empty;
+      profilesEmpty.hidden = !empty;
+      profileDemoButtons.forEach((item) => item.classList.toggle('is-active', item === button));
+    });
+  });
+
+  pathToggle.addEventListener('click', () => {
+    const shown = stageWindow.classList.toggle('show-path');
+    pathToggle.setAttribute('aria-pressed', String(shown));
+    pathToggle.classList.toggle('is-active', shown);
+  });
+
+  window.addEventListener('resize', fitWindow);
+  fitWindow();
+  applyTheme('light');
+  updateCounts();
+  applyFilter();
+  updateSelected();
+  setFiltersOpen(true);
+  setPanelOpen(false);
+</script>
+</body>
+</html>

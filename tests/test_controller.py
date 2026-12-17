@@ -27,11 +27,8 @@ from controller import (
     AppController,
     ControllerEvent,
     ManualAppError,
-    app_group_key,
-    group_apps,
 )
 from storage import (
-    COLLAPSED_GROUP_DEFAULTS,
     COLUMN_WIDTH_DEFAULTS,
     SETTINGS_SCHEMA_VERSION,
     load_apps_config,
@@ -288,54 +285,6 @@ class SelectionTest(ControllerTestBase):
         self.assertEqual([app.id for app in controller.visible_apps("блок")], [NOTEPAD.id])
         self.assertEqual([app.id for app in controller.visible_apps("  ")], [NOTEPAD.id, CALC.id])
         self.assertEqual(controller.visible_apps("нет такого"), [])
-
-
-class AppGroupTest(unittest.TestCase):
-    """Правило принадлежности и порядок групп."""
-
-    def test_priority_hidden_running_favorite_system_other(self) -> None:
-        apps = [
-            AppInfo(id="fav", name="F", target=r"C:\f.exe", favorite=True),
-            AppInfo(id="run", name="R", target=r"C:\r.exe"),
-            AppInfo(
-                id="prot", name="P", target=r"C:\p.exe", protected=True
-            ),
-            AppInfo(
-                id="locked", name="L", target=r"C:\l.exe", locked=True
-            ),
-            AppInfo(id="sys", name="S", target=r"C:\s.exe", system=True),
-            AppInfo(id="other", name="O", target=r"C:\o.exe"),
-            AppInfo(
-                id="hid",
-                name="H",
-                target=r"C:\h.exe",
-                hidden=True,
-                favorite=True,
-            ),
-        ]
-
-        self.assertEqual(app_group_key(apps[0], True), "running")
-        self.assertEqual(app_group_key(apps[1], True), "running")
-        self.assertEqual(app_group_key(apps[2], False), "other")
-        self.assertEqual(app_group_key(apps[3], False), "other")
-        self.assertEqual(app_group_key(apps[4], False), "system")
-        self.assertEqual(app_group_key(apps[5], False), "other")
-        self.assertEqual(app_group_key(apps[6], True), "hidden")
-
-        groups = group_apps(apps, {"run", "hid"})
-        self.assertEqual(
-            [group.key for group in groups],
-            ["running", "favorite", "other", "system", "hidden"],
-        )
-        self.assertEqual(
-            [app.id for app in groups[-1].apps], ["hid"]
-        )
-
-    def test_empty_groups_are_omitted(self) -> None:
-        groups = group_apps([NOTEPAD], set())
-
-        self.assertEqual([group.key for group in groups], ["other"])
-        self.assertEqual(groups[0].apps, (NOTEPAD,))
 
 
 class ManualAppTest(ControllerTestBase):
@@ -1074,50 +1023,46 @@ class SettingsTest(ControllerTestBase):
         self.assertEqual(
             controller.ui_settings(),
             {
-                "show_log": True,
-                "show_plan": True,
                 "show_path": False,
                 "show_checkboxes": True,
                 "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
-                "collapsed_groups": dict(COLLAPSED_GROUP_DEFAULTS),
+                "details_open": False,
                 "geometry": "",
-                "body_splitter_sizes": [],
-                "side_splitter_sizes": [],
             },
         )
 
     def test_set_ui_setting_is_saved_immediately(self) -> None:
         controller = self.make_controller()
 
-        self.assertTrue(controller.set_ui_setting("show_log", False))
+        self.assertTrue(controller.set_ui_setting("details_open", True))
 
         raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
-        self.assertIs(raw["ui"]["show_log"], False)
+        self.assertIs(raw["ui"]["details_open"], True)
         self.assertEqual(raw["schema_version"], SETTINGS_SCHEMA_VERSION)
-        self.assertFalse(self.make_controller().ui_settings()["show_log"])
+        self.assertTrue(self.make_controller().ui_settings()["details_open"])
 
     def test_unknown_ui_setting_is_rejected(self) -> None:
         controller = self.make_controller()
 
-        self.assertFalse(controller.set_ui_setting("show_logs", False))
+        self.assertFalse(controller.set_ui_setting("details_opened", True))
         self.assertFalse(self.settings_path.exists())
 
     def test_wrong_ui_setting_type_is_rejected(self) -> None:
         controller = self.make_controller()
 
-        self.assertFalse(controller.set_ui_setting("show_log", "нет"))
-        self.assertEqual(controller.ui_settings()["show_log"], True)
+        self.assertFalse(controller.set_ui_setting("details_open", "нет"))
+        self.assertEqual(controller.ui_settings()["details_open"], False)
         self.assertFalse(self.settings_path.exists())
 
     def test_flat_settings_survive_ui_change(self) -> None:
         save_settings(self.settings_path, {"graceful_close": False})
         controller = self.make_controller()
 
-        self.assertTrue(controller.set_ui_setting("show_log", False))
+        self.assertTrue(controller.set_ui_setting("details_open", True))
 
         raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
         self.assertIs(raw["graceful_close"], False)
-        self.assertIs(raw["ui"]["show_log"], False)
+        self.assertIs(raw["ui"]["details_open"], True)
 
     def test_column_widths_are_normalized_before_save(self) -> None:
         controller = self.make_controller()
@@ -1142,32 +1087,6 @@ class SettingsTest(ControllerTestBase):
 
         self.assertFalse(controller.set_ui_setting("column_widths", 300))
         self.assertFalse(self.settings_path.exists())
-
-    def test_collapsed_groups_are_normalized_before_save(self) -> None:
-        controller = self.make_controller()
-
-        self.assertTrue(
-            controller.set_ui_setting(
-                "collapsed_groups",
-                {"hidden": False, "other": True, "favorite": "да", "x": 1},
-            )
-        )
-
-        expected = dict(COLLAPSED_GROUP_DEFAULTS)
-        expected.update(hidden=False, other=True)
-        raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
-        self.assertEqual(raw["ui"]["collapsed_groups"], expected)
-        self.assertEqual(
-            self.make_controller().ui_settings()["collapsed_groups"],
-            expected,
-        )
-
-    def test_collapsed_groups_reject_non_dict(self) -> None:
-        controller = self.make_controller()
-
-        self.assertFalse(controller.set_ui_setting("collapsed_groups", True))
-        self.assertFalse(self.settings_path.exists())
-
 
 
 class AppStateTest(ControllerTestBase):

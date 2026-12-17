@@ -30,44 +30,21 @@ COLUMN_WIDTH_DEFAULTS: dict[str, int] = {
 MIN_COLUMN_WIDTH = 40
 MAX_COLUMN_WIDTH = 4000
 
-# Группы списка приложений. Порядок — порядок вывода в таблице; правило
-# принадлежности живёт в controller, здесь только имена ключей и состояние
-# свёрнутости по умолчанию. «Все» — не корзина приложений, а общий
-# заголовок над остальными группами.
-ALL_GROUP_KEY = "all"
-APP_GROUP_KEYS = (
-    "running",
-    "favorite",
-    "other",
-    "system",
-    "hidden",
-)
-COLLAPSED_GROUP_DEFAULTS: dict[str, bool] = {
-    ALL_GROUP_KEY: False,
-    **{key: key == "hidden" for key in APP_GROUP_KEYS},
-}
-
 # Настройки интерфейса: ключ → безопасное умолчание. Тип умолчания задаёт
-# допустимый тип значения. Список расширяется следующими шагами (тема),
-# старые файлы без секции ui получают умолчания при загрузке.
+# допустимый тип значения. Список расширяется следующими шагами (фильтры,
+# тема), старые файлы без секции ui получают умолчания при загрузке.
 UI_DEFAULTS: dict[str, Any] = {
-    "show_log": True,
-    "show_plan": True,
     "show_path": False,
     "show_checkboxes": True,
     "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
-    "collapsed_groups": dict(COLLAPSED_GROUP_DEFAULTS),
-    # Геометрия окна (base64 от QMainWindow.saveGeometry) и размеры частей
-    # сплиттеров: «таблица / правая колонка» (ширины) и «проверка / журнал»
-    # (высоты). Пустые значения — использовать стартовые размеры из gui_qt.
+    # Нижняя панель «Проверка и журнал» раскрыта; по умолчанию свёрнута.
+    "details_open": False,
+    # Геометрия окна (base64 от QMainWindow.saveGeometry). Пустая строка —
+    # использовать стартовый размер из gui_qt.
     "geometry": "",
-    "body_splitter_sizes": [],
-    "side_splitter_sizes": [],
 }
 
 MAX_GEOMETRY_LENGTH = 4096
-MAX_SPLITTER_SIZE = 10_000
-SPLITTER_PARTS = 2
 
 # Пользовательские статусы приложений. Хранятся в settings.json → app_state
 # по стабильному AppInfo.id, а не в apps.json и не в кэше автопоиска.
@@ -266,38 +243,6 @@ def normalize_geometry(value: Any) -> str:
     return text
 
 
-def normalize_splitter_sizes(value: Any) -> list[int]:
-    """Размеры частей сплиттера: два неотрицательных целых в пикселях."""
-
-    if not isinstance(value, list):
-        return []
-    sizes: list[int] = []
-    for item in value[:SPLITTER_PARTS]:
-        if isinstance(item, int) and not isinstance(item, bool):
-            sizes.append(min(max(item, 0), MAX_SPLITTER_SIZE))
-        else:
-            return []
-    return sizes if len(sizes) == SPLITTER_PARTS else []
-
-
-def normalize_collapsed_groups(value: Any) -> dict[str, bool]:
-    """Состояние свёрнутости групп: известные ключи, только bool.
-
-    Файл настроек мог быть записан старой версией без этой секции или
-    испорчен вручную. Недостающие группы получают умолчание (свёрнуты
-    только «Скрытые»), неизвестные ключи отбрасываются.
-    """
-
-    collapsed = dict(COLLAPSED_GROUP_DEFAULTS)
-    if not isinstance(value, dict):
-        return collapsed
-    for key, default in COLLAPSED_GROUP_DEFAULTS.items():
-        item = value.get(key, default)
-        if type(item) is bool:
-            collapsed[key] = item
-    return collapsed
-
-
 def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     """Привести настройки к текущей схеме, не теряя незнакомые ключи.
 
@@ -314,11 +259,19 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     # Настройка шага 14.5a: колонка «Действия» заменена кнопкой «⋯»,
     # переключатель больше не нужен. Старое значение убираем из файла.
     ui.pop("actions_in_context_menu", None)
-    # До переделки раскладки существовали вертикальный «таблица / журнал»
-    # и горизонтальный «таблица / план». Теперь это body/side — старые
-    # размеры неприменимы и только путали бы восстановление.
-    ui.pop("splitter_sizes", None)
-    ui.pop("plan_splitter_sizes", None)
+    # Старая раскладка: правая колонка «Проверка/Журнал» с двумя сплиттерами
+    # и сворачиваемые группы списка. В шаге 15.5a колонка и группы убраны,
+    # ключи от прежних версий только мешали бы нормализации.
+    for obsolete in (
+        "splitter_sizes",
+        "plan_splitter_sizes",
+        "body_splitter_sizes",
+        "side_splitter_sizes",
+        "collapsed_groups",
+        "show_plan",
+        "show_log",
+    ):
+        ui.pop(obsolete, None)
     for key, default in UI_DEFAULTS.items():
         value = ui.get(key, default)
         ui[key] = value if type(value) is type(default) else default
@@ -328,16 +281,7 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         # ручные ширины всех колонок начинаем с умолчаний.
         raw_widths = None
     ui["column_widths"] = normalize_column_widths(raw_widths)
-    ui["collapsed_groups"] = normalize_collapsed_groups(
-        ui.get("collapsed_groups")
-    )
     ui["geometry"] = normalize_geometry(ui.get("geometry"))
-    ui["body_splitter_sizes"] = normalize_splitter_sizes(
-        ui.get("body_splitter_sizes")
-    )
-    ui["side_splitter_sizes"] = normalize_splitter_sizes(
-        ui.get("side_splitter_sizes")
-    )
     normalized["ui"] = ui
 
     normalized["app_state"] = normalize_app_state(

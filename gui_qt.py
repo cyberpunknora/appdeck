@@ -50,7 +50,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -60,7 +59,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QSplitter,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -84,14 +82,10 @@ from app_control import (
     display_name,
 )
 from controller import (
-    ALL_GROUP_KEY,
-    APP_GROUP_ORDER,
     AppController,
-    AppGroup,
     ControllerEvent,
     ManualAppError,
     StatusSnapshot,
-    group_apps,
 )
 from ui import icons
 from ui.widgets import IconPlaque, PLAQUE_HEIGHT, round_icon_button
@@ -131,7 +125,7 @@ CELL_TOOLTIPS = {
 
 HEADER_TOOLTIPS = {
     COLUMN_STATUS: "Состояние: запуск, избранное, скрытие, защита, админ",
-    COLUMN_NAME: "Название приложения: Enter — ПУСК, F2 — переименование",
+    COLUMN_NAME: "Приложение: Enter — СТАРТ, F2 — переименование",
 }
 
 # «Состояние» — активные статусы по центру ячейки, «•••» — кнопка меню
@@ -153,16 +147,6 @@ APP_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 RUNNING_ROLE = APP_ROLE + 1
 BUSY_ROLE = APP_ROLE + 2
 SELECTED_ROLE = APP_ROLE + 3
-GROUP_ROLE = APP_ROLE + 4
-
-GROUP_LABELS = {
-    ALL_GROUP_KEY: "Все",
-    "running": "Запущенные",
-    "favorite": "Избранное",
-    "other": "Пользовательские",
-    "system": "Системные",
-    "hidden": "Скрытые",
-}
 
 ICON_TEXT = "#57606a"
 ICON_MUTED = "#8c959f"
@@ -178,21 +162,9 @@ ICON_HOVER_BG = "#e8edf2"
 SELECTION_BG = "#eaf4ff"
 HOVER_ROW_BG = "#f4f7f9"
 GRID_LINE = "#e6eaef"
-GROUP_BG = "#eef1f4"
-GROUP_TEXT = "#1f2328"
-GROUP_MUTED = "#57606a"
-GROUP_ROW_HEIGHT = 28
-# Галочки строк и категорий одного размера и на одной вертикали.
+# Галочка строки: размер и отступ от левого края ячейки.
 CHECK_BOX_SIZE = 15
 CHECK_BOX_LEFT = 20
-GROUP_CHEVRON_LEFT = 2
-GROUP_CHEVRON_SIZE = 14
-GROUP_BADGE_GAP = 6
-GROUP_BADGE_PADDING = 6
-GROUP_BADGE_HEIGHT = 18
-GROUP_BADGE_BG = "#dfe3e8"
-GROUP_BADGE_TEXT = "#57606a"
-GROUP_PARTIAL_LINE = "#57606a"
 NAME_EDITOR_OBJECT = "inlineRenameEditor"
 
 # Массовые статусы в ПКМ-меню по отмеченным строкам. Ключ, подпись когда
@@ -219,17 +191,15 @@ MASS_STATUS_ACTIONS = (
 # Сколько шагов истории статусов хранится для кнопок «Назад»/«Вперёд».
 HISTORY_LIMIT = 50
 
-# Живой план справа от таблицы. Правая колонка — два равных окна:
-# «Проверка» сверху и «Журнал» снизу. Пересчёт после выбора/статуса —
-# с задержкой, чтобы серия кликов не запускала несколько расчётов;
-# запущенность берётся из общего снимка процессов раз в 3 секунды.
+# Нижняя панель «Проверка и журнал»: 36 px в свёрнутом виде и ~200 px в
+# раскрытом, в обычном потоке — таблица при раскрытии сжимается.
 PLAN_UPDATE_DELAY_MS = 275
-PLAN_PANEL_TITLE = "Проверка"
 PLAN_EMPTY_SELECTION_WARNING = (
     "Ничего не выбрано: запускать нечего."
 )
-BODY_DEFAULT_SIZES = (600, 260)
-SIDE_DEFAULT_SIZES = (220, 220)
+DETAILS_COLLAPSED_HEIGHT = 36
+DETAILS_EXPANDED_HEIGHT = 200
+DETAILS_AGE_UPDATE_MS = 30_000
 
 
 def status_aggregate(apps: Iterable[AppInfo], key: str) -> str:
@@ -277,7 +247,7 @@ def _plan_names(names: Iterable[str]) -> str:
 
 
 def plan_preview_html(preview: PlanPreview) -> str:
-    """HTML панели «Проверка»: сценарии ПУСК и СТОП с названиями."""
+    """HTML панели «Проверка»: сценарии СТАРТ и СТОП с названиями."""
 
     start = preview.start
     stop = preview.stop
@@ -300,7 +270,7 @@ def plan_preview_html(preview: PlanPreview) -> str:
     return "".join(
         (
             action,
-            "При нажатии на ПУСК</p>",
+            "При нажатии на СТАРТ</p>",
             warning,
             section,
             "Откроется: ",
@@ -397,45 +367,6 @@ def app_status_text(app: AppInfo, is_running: bool) -> str:
     if app.run_as_admin:
         parts.append("админ")
     return " ".join(parts) or "—"
-
-
-@dataclass(frozen=True)
-class GroupHeader:
-    """Строка-заголовок группы в таблице.
-
-    Хранится в модели наравне с AppInfo; delegate рисует её на всю ширину
-    таблицы (span), а клик сворачивает или разворачивает группу.
-    """
-
-    key: str
-    label: str
-    count: int
-    collapsed: bool
-    selected_count: int = 0
-
-    @property
-    def text(self) -> str:
-        return f"{self.label} ({self.count})"
-
-    @property
-    def selected(self) -> bool:
-        """Выбран хотя бы один элемент категории."""
-
-        return self.selected_count > 0
-
-    @property
-    def partial(self) -> bool:
-        """Выбрана только часть категории."""
-
-        return 0 < self.selected_count < self.count
-
-    @property
-    def check_state(self) -> Qt.CheckState:
-        if self.selected_count == 0 or self.count == 0:
-            return Qt.CheckState.Unchecked
-        if self.selected_count >= self.count:
-            return Qt.CheckState.Checked
-        return Qt.CheckState.PartiallyChecked
 
 
 @dataclass(frozen=True)
@@ -916,18 +847,6 @@ class SettingsDialog(QDialog):
         heading.setObjectName("settingsHeading")
         main.addWidget(heading)
 
-        self.show_plan_checkbox = QCheckBox("Показывать панель проверки")
-        self.show_plan_checkbox.setChecked(
-            bool(settings.get("show_plan", True))
-        )
-        self.show_plan_checkbox.toggled.connect(self._on_show_plan_toggled)
-        main.addWidget(self.show_plan_checkbox)
-
-        self.show_log_checkbox = QCheckBox("Показывать журнал событий")
-        self.show_log_checkbox.setChecked(bool(settings.get("show_log", True)))
-        self.show_log_checkbox.toggled.connect(self._on_show_log_toggled)
-        main.addWidget(self.show_log_checkbox)
-
         self.show_path_checkbox = QCheckBox("Показывать колонку «Путь»")
         self.show_path_checkbox.setChecked(
             bool(settings.get("show_path", False))
@@ -947,9 +866,8 @@ class SettingsDialog(QDialog):
         main.addWidget(self.show_checkboxes_checkbox)
 
         hint = QLabel(
-            "Журнал остаётся в памяти и не теряется: после включения "
-            "видны события текущего сеанса. Если одна из правых панелей "
-            "выключена, вторая занимает всю высоту колонки. Строку можно "
+            "Журнал и проверка живут в нижней панели и не теряются: "
+            "после раскрытия видны события текущего сеанса. Строку можно "
             "выбирать нажатием; колонка галочек только дублирует выбор. "
             "Действия приложения открываются кнопкой «⋯» в строке и по "
             "правому клику. Ширины колонок сохраняются сами."
@@ -966,12 +884,6 @@ class SettingsDialog(QDialog):
         self.close_button.clicked.connect(self.accept)
         footer.addWidget(self.close_button)
         main.addLayout(footer)
-
-    def _on_show_plan_toggled(self, checked: bool) -> None:
-        self.setting_changed.emit("show_plan", checked)
-
-    def _on_show_log_toggled(self, checked: bool) -> None:
-        self.setting_changed.emit("show_log", checked)
 
     def _on_show_path_toggled(self, checked: bool) -> None:
         self.setting_changed.emit("show_path", checked)
@@ -1000,180 +912,32 @@ class AppTableModel(QAbstractTableModel):
         self.apps: list[AppInfo] = []
         self.running_ids: set[str] = set()
         self.busy_ids: set[str] = set()
-        self.groups: list[AppGroup] = []
-        self.selected_ids: set[str] = set()
-        self._rows: list[AppInfo | GroupHeader] = []
 
     # ------------------------------------------------------- строки таблицы
 
     def app_at(self, row: int) -> AppInfo | None:
-        if 0 <= row < len(self._rows):
-            item = self._rows[row]
-            if isinstance(item, AppInfo):
-                return item
-        return None
-
-    def group_at(self, row: int) -> GroupHeader | None:
-        if 0 <= row < len(self._rows):
-            item = self._rows[row]
-            if isinstance(item, GroupHeader):
-                return item
+        if 0 <= row < len(self.apps):
+            return self.apps[row]
         return None
 
     def app_row(self, app_id: str) -> int | None:
-        for row, item in enumerate(self._rows):
-            if isinstance(item, AppInfo) and item.id == app_id:
+        for row, app in enumerate(self.apps):
+            if app.id == app_id:
                 return row
         return None
 
     def _replace_app(self, row: int, app: AppInfo) -> None:
         """Обновить строку оптимистично, до события контроллера."""
 
-        if 0 <= row < len(self._rows) and isinstance(self._rows[row], AppInfo):
-            self._rows[row] = app
-            self.apps = [
-                item for item in self._rows if isinstance(item, AppInfo)
-            ]
-
-    @staticmethod
-    def _signature(
-        rows: list[AppInfo | GroupHeader],
-    ) -> tuple[tuple[Any, ...], ...]:
-        return tuple(
-            ("g", row.key, row.collapsed)
-            if isinstance(row, GroupHeader)
-            else ("a", row.id)
-            for row in rows
-        )
-
-    def _assign_rows(self, rows: list[AppInfo | GroupHeader]) -> None:
-        self._rows = list(rows)
-        self.apps = [item for item in rows if isinstance(item, AppInfo)]
-
-    def _emit_all_changed(self) -> None:
-        if not self._rows:
-            return
-        self.dataChanged.emit(
-            self.index(0, 0),
-            self.index(len(self._rows) - 1, len(HEADERS) - 1),
-        )
+        if 0 <= row < len(self.apps):
+            self.apps[row] = app
 
     def set_apps(self, apps: list[AppInfo]) -> None:
-        """Плоский список без групповых заголовков (тесты, отладка)."""
+        """Заполнить плоский список приложений."""
 
         self.beginResetModel()
-        self.groups = []
-        self._assign_rows(list(apps))
+        self.apps = list(apps)
         self.endResetModel()
-
-    def set_groups(
-        self,
-        groups: list[AppGroup],
-        collapsed: set[str],
-        selected_ids: set[str] | None = None,
-    ) -> None:
-        """Разложить приложения по группам с учётом свёрнутости.
-
-        Первой строкой идёт общий заголовок «Все»: он не хранит собственных
-        приложений, а объединяет остальные группы. Сброс модели очищает
-        выделение и прокрутку, поэтому при неизменном составе строк
-        обновляются данные на месте, без reset.
-        """
-
-        collapsed_set = set(collapsed)
-        selected = set(selected_ids or ())
-        self.selected_ids = selected
-        rows: list[AppInfo | GroupHeader] = []
-        if groups:
-            all_apps = [app for group in groups for app in group.apps]
-            all_header = GroupHeader(
-                key=ALL_GROUP_KEY,
-                label=GROUP_LABELS[ALL_GROUP_KEY],
-                count=len(all_apps),
-                collapsed=ALL_GROUP_KEY in collapsed_set,
-                selected_count=sum(
-                    1 for app in all_apps if app.id in selected
-                ),
-            )
-            rows.append(all_header)
-            if not all_header.collapsed:
-                for group in groups:
-                    header = GroupHeader(
-                        key=group.key,
-                        label=GROUP_LABELS.get(group.key, group.key),
-                        count=len(group.apps),
-                        collapsed=group.key in collapsed_set,
-                        selected_count=sum(
-                            1
-                            for app in group.apps
-                            if app.id in selected
-                        ),
-                    )
-                    rows.append(header)
-                    if not header.collapsed:
-                        rows.extend(group.apps)
-
-        self.groups = list(groups)
-        if self._signature(rows) == self._signature(self._rows):
-            self._assign_rows(rows)
-            self._emit_all_changed()
-            return
-        self.beginResetModel()
-        self._assign_rows(rows)
-        self.endResetModel()
-
-    def refresh_group_selection(self, selected_ids: set[str]) -> None:
-        """Пересчитать галочки заголовков после изменения выбора."""
-
-        self.selected_ids = set(selected_ids)
-        for row, item in enumerate(self._rows):
-            if not isinstance(item, GroupHeader):
-                continue
-            if item.key == ALL_GROUP_KEY:
-                apps = [
-                    app
-                    for group in self.groups
-                    for app in group.apps
-                ]
-            else:
-                apps = next(
-                    (
-                        list(group.apps)
-                        for group in self.groups
-                        if group.key == item.key
-                    ),
-                    [],
-                )
-            updated = replace(
-                item,
-                selected_count=sum(
-                    1 for app in apps if app.id in self.selected_ids
-                ),
-            )
-            if updated == item:
-                continue
-            self._rows[row] = updated
-            index = self.index(row, 0)
-            self.dataChanged.emit(
-                index,
-                self.index(row, len(HEADERS) - 1),
-                [],
-            )
-
-    def update_apps(self, apps: list[AppInfo]) -> None:
-        """Обновить данные без сброса модели, если порядок строк тот же.
-
-        Для сгруппированного списка порядок зависит от статусов и поиска,
-        поэтому там всегда используется ``set_groups``.
-        """
-
-        if self.groups or [app.id for app in apps] != [
-            app.id for app in self.apps
-        ]:
-            self.set_apps(apps)
-            return
-        self._assign_rows(list(apps))
-        self._emit_all_changed()
 
     def refresh_check(self, app_id: str) -> None:
         """Перерисовать галочку одной строки без перезагрузки модели."""
@@ -1221,20 +985,16 @@ class AppTableModel(QAbstractTableModel):
         )
 
     def set_running(self, running_ids: set[str]) -> bool:
-        """Запомнить запущенные. True — набор изменился.
-
-        Перекладывать строки по группам должна вызывающая сторона: модель
-        не знает, когда снимок процессов готов.
-        """
+        """Запомнить запущенные. True — набор изменился."""
 
         if running_ids == self.running_ids:
             return False
         self.running_ids = set(running_ids)
-        if not self._rows:
+        if not self.apps:
             return True
         self.dataChanged.emit(
             self.index(0, 0),
-            self.index(len(self._rows) - 1, len(HEADERS) - 1),
+            self.index(len(self.apps) - 1, len(HEADERS) - 1),
             [
                 Qt.ItemDataRole.DisplayRole,
                 Qt.ItemDataRole.ForegroundRole,
@@ -1247,7 +1007,7 @@ class AppTableModel(QAbstractTableModel):
     # ------------------------------------------------------------ модель
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(self._rows)
+        return 0 if parent.isValid() else len(self.apps)
 
     def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
         return 0 if parent.isValid() else len(HEADERS)
@@ -1271,33 +1031,11 @@ class AppTableModel(QAbstractTableModel):
     def data(
         self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole
     ) -> Any:
-        if not index.isValid() or not (0 <= index.row() < len(self._rows)):
+        if not index.isValid() or not (0 <= index.row() < len(self.apps)):
             return None
 
-        item = self._rows[index.row()]
+        app = self.apps[index.row()]
         column = index.column()
-
-        if isinstance(item, GroupHeader):
-            if role == GROUP_ROLE:
-                return item
-            if role == Qt.ItemDataRole.DisplayRole:
-                return item.text if column == 0 else None
-            if role == Qt.ItemDataRole.CheckStateRole:
-                return item.check_state
-            if role == Qt.ItemDataRole.ToolTipRole:
-                action = "развернуть" if item.collapsed else "свернуть"
-                return (
-                    f"{item.label}: {item.count}. Чекбокс — выбрать все "
-                    f"приложения; щелчок по строке — {action}."
-                )
-            if role == Qt.ItemDataRole.TextAlignmentRole:
-                return int(
-                    Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignVCenter
-                )
-            return None
-
-        app = item
 
         if role == APP_ROLE:
             return app
@@ -1348,8 +1086,7 @@ class AppTableModel(QAbstractTableModel):
             return Qt.ItemFlag.NoItemFlags
         app = self.app_at(index.row())
         if app is None:
-            # Строка-заголовок группы: клик обрабатывает представление.
-            return Qt.ItemFlag.ItemIsEnabled
+            return Qt.ItemFlag.NoItemFlags
         flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
         busy = bool(self.controller.busy) or app.id in self.busy_ids
         if index.column() == COLUMN_CHECK and not self.controller.busy:
@@ -1564,8 +1301,6 @@ class AppItemDelegate(QStyledItemDelegate):
         """
 
         base = super().sizeHint(option, index)
-        if isinstance(index.data(GROUP_ROLE), GroupHeader):
-            return QSize(0, GROUP_ROW_HEIGHT)
         if index.column() == COLUMN_CHECK:
             return QSize(
                 max(CHECK_COLUMN_WIDTH, base.width()), base.height()
@@ -1599,11 +1334,10 @@ class AppItemDelegate(QStyledItemDelegate):
     def _paint_check_indicator(
         self, painter: QPainter, option: Any, index: QModelIndex
     ) -> None:
-        """Галочка строки на одной вертикали с галочкой категории.
+        """Галочка строки в колонке «Выбор».
 
-        Штатный QStyledItemDelegate прижимает индикатор влево и не знает
-        о групповых галочках. Рисуем сами, сохраняя оформление QSS и
-        состояние.
+        Штатный QStyledItemDelegate прижимает индикатор влево. Рисуем
+        сами, сохраняя оформление QSS и состояние.
         """
 
         box = QRect(
@@ -1659,142 +1393,6 @@ class AppItemDelegate(QStyledItemDelegate):
         painter.setPen(QColor(GRID_LINE))
         x = option.rect.right()
         painter.drawLine(x, option.rect.top(), x, option.rect.bottom())
-        painter.restore()
-
-    def group_check_rect(self, rect: QRect) -> QRect:
-        """Квадрат галочки категории — на вертикали галочек строк."""
-
-        return QRect(
-            rect.left() + CHECK_BOX_LEFT,
-            rect.top() + (rect.height() - CHECK_BOX_SIZE) // 2,
-            CHECK_BOX_SIZE,
-            CHECK_BOX_SIZE,
-        )
-
-    def group_check_at(self, index: QModelIndex, point: Any) -> bool:
-        header = index.data(GROUP_ROLE)
-        if not isinstance(header, GroupHeader):
-            return False
-        rect = self.view.visualRect(
-            self.view.model().index(index.row(), 0)
-        )
-        return self.group_check_rect(rect).contains(point)
-
-    def _paint_group_header(
-        self, painter: QPainter, option: Any, header: GroupHeader
-    ) -> None:
-        """Строка-заголовок: фон, шеврон, галочка, название и счётчик."""
-
-        rect = option.rect
-        painter.save()
-        painter.fillRect(rect, QColor(GROUP_BG))
-        painter.setPen(QColor(GRID_LINE))
-        painter.drawLine(
-            rect.left(), rect.bottom(), rect.right(), rect.bottom()
-        )
-
-        # Шеврон сразу слева от галочки: сама галочка стоит на вертикали
-        # галочек строк, поэтому у заголовка она ближе к левому краю.
-        icon_rect = QRect(
-            rect.left() + GROUP_CHEVRON_LEFT,
-            rect.top() + (rect.height() - GROUP_CHEVRON_SIZE) // 2,
-            GROUP_CHEVRON_SIZE,
-            GROUP_CHEVRON_SIZE,
-        )
-        painter.save()
-        painter.translate(icon_rect.center())
-        if header.collapsed:
-            painter.rotate(-90)
-        painter.drawPixmap(
-            QRect(
-                -GROUP_CHEVRON_SIZE // 2,
-                -GROUP_CHEVRON_SIZE // 2,
-                GROUP_CHEVRON_SIZE,
-                GROUP_CHEVRON_SIZE,
-            ),
-            icons.pixmap("chevron", GROUP_MUTED, GROUP_CHEVRON_SIZE),
-        )
-        painter.restore()
-
-        box = self.group_check_rect(rect)
-        check_option = QStyleOptionViewItem(option)
-        check_option.rect = box
-        check_option.state |= QStyle.StateFlag.State_Enabled
-        state = header.check_state
-        if state == Qt.CheckState.Checked:
-            check_option.state |= QStyle.StateFlag.State_On
-        elif state == Qt.CheckState.Unchecked:
-            check_option.state |= QStyle.StateFlag.State_Off
-        else:
-            check_option.state |= QStyle.StateFlag.State_NoChange
-        self.view.style().drawPrimitive(
-            QStyle.PrimitiveElement.PE_IndicatorItemViewItemCheck,
-            check_option,
-            painter,
-            self.view,
-        )
-        if state == Qt.CheckState.PartiallyChecked:
-            # Частичный выбор не должен выглядеть как полный: своя,
-            # приглушённая черта вместо зелёной галочки.
-            painter.save()
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(GROUP_PARTIAL_LINE))
-            dash = QRect(
-                box.left() + 4,
-                box.center().y() - 1,
-                box.width() - 8,
-                3,
-            )
-            painter.drawRoundedRect(dash, 1, 1)
-            painter.restore()
-
-        font = option.font
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(
-            QColor(GROUP_MUTED if header.collapsed else GROUP_TEXT)
-        )
-        text_left = box.right() + 8
-        text_rect = rect.adjusted(text_left - rect.left(), 0, -8, 0)
-        badge_text = str(header.count)
-        badge_font = QFont(option.font)
-        badge_font.setBold(False)
-        badge_font.setPointSizeF(max(7.5, badge_font.pointSizeF() - 1.5))
-        badge_metrics = QFontMetrics(badge_font)
-        badge_width = (
-            badge_metrics.horizontalAdvance(badge_text)
-            + GROUP_BADGE_PADDING * 2
-        )
-        available = text_rect.width() - badge_width - GROUP_BADGE_GAP
-        label = painter.fontMetrics().elidedText(
-            header.label, Qt.TextElideMode.ElideRight, max(available, 0)
-        )
-        painter.drawText(
-            text_rect,
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            label,
-        )
-
-        label_width = painter.fontMetrics().horizontalAdvance(label)
-        badge = QRect(
-            text_rect.left() + label_width + GROUP_BADGE_GAP,
-            rect.center().y() - GROUP_BADGE_HEIGHT // 2,
-            badge_width,
-            GROUP_BADGE_HEIGHT,
-        )
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(GROUP_BADGE_BG))
-        painter.drawRoundedRect(badge, GROUP_BADGE_HEIGHT // 2, GROUP_BADGE_HEIGHT // 2)
-        painter.setFont(badge_font)
-        painter.setPen(QColor(GROUP_BADGE_TEXT))
-        painter.drawText(
-            badge,
-            int(Qt.AlignmentFlag.AlignCenter),
-            badge_text,
-        )
-        painter.restore()
         painter.restore()
 
     def _paint_more_dots(
@@ -1855,11 +1453,6 @@ class AppItemDelegate(QStyledItemDelegate):
     def paint(
         self, painter: QPainter, option: Any, index: QModelIndex
     ) -> None:
-        header = index.data(GROUP_ROLE)
-        if isinstance(header, GroupHeader):
-            self._paint_group_header(painter, option, header)
-            return
-
         app = index.data(APP_ROLE)
         selected = bool(index.data(SELECTED_ROLE))
         hovered = self.hover_row == index.row()
@@ -1948,8 +1541,6 @@ class AppTableView(QTableView):
     rows_dragged = Signal(list, bool)  # id приложений, целевое состояние
     rows_range_toggled = Signal(list, bool)  # Shift+клик: id, состояние
     row_menu_requested = Signal(str, QPoint, str)  # id, точка, источник
-    group_toggled = Signal(str)  # ключ группы: свернуть/развернуть
-    group_check_toggled = Signal(str)  # ключ группы: галочка категории
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1974,7 +1565,7 @@ class AppTableView(QTableView):
         self._drag_target = False
         self._drag_last_row: int | None = None
         # Якорь Shift+клика: id последней строки, по которой щёлкнули без
-        # Shift. Храним id, а не номер: после перестройки групп строки
+        # Shift. Храним id, а не номер: после смены фильтра/поиска строки
         # переезжают.
         self._anchor_id: str | None = None
 
@@ -2006,15 +1597,10 @@ class AppTableView(QTableView):
     def mouseMoveEvent(self, event: Any) -> None:
         position = event.position().toPoint()
         index, action = self._index_action(position)
-        if isinstance(
-            index.data(GROUP_ROLE) if index.isValid() else None, GroupHeader
-        ):
-            self.app_delegate.set_hover(-1, None)
-        else:
-            self.app_delegate.set_hover(
-                index.row() if index.isValid() else -1,
-                action.key if action is not None else None,
-            )
+        self.app_delegate.set_hover(
+            index.row() if index.isValid() else -1,
+            action.key if action is not None else None,
+        )
         if (
             self._drag_active
             and event.buttons() & Qt.MouseButton.LeftButton
@@ -2088,8 +1674,8 @@ class AppTableView(QTableView):
         """Shift+клик: выставить диапазон от якоря до текущей строки.
 
         Целевое состояние берётся у строки-якоря: если её только что
-        отметили, диапазон тоже отмечается. Строки-заголовки и занятые
-        приложения пропускаются.
+        отметили, диапазон тоже отмечается. Занятые приложения
+        пропускаются.
         """
 
         if not modifiers & Qt.KeyboardModifier.ShiftModifier:
@@ -2130,16 +1716,6 @@ class AppTableView(QTableView):
             return
         if event.button() == Qt.MouseButton.LeftButton:
             position = event.position().toPoint()
-            index = self.indexAt(position)
-            header = index.data(GROUP_ROLE) if index.isValid() else None
-            if isinstance(header, GroupHeader):
-                # Галочка категории — только по своему квадрату; остальная
-                # строка по-прежнему сворачивает и разворачивает группу.
-                if self.app_delegate.group_check_at(index, position):
-                    self.group_check_toggled.emit(header.key)
-                else:
-                    self.group_toggled.emit(header.key)
-                return
             index, action = self._index_action(position)
             app = index.data(APP_ROLE) if index.isValid() else None
             if (
@@ -2191,13 +1767,14 @@ class AppTableView(QTableView):
 
 
 class App(QMainWindow):
-    """Основное окно Qt: поиск, таблица, ПУСК и журнал."""
+    """Основное окно Qt: поиск, таблица, СТАРТ и нижняя панель."""
 
     def __init__(self, controller: AppController) -> None:
         super().__init__()
         self.controller = controller
         self.visible_ids: list[str] = []
-        self.collapsed_groups: set[str] = set()
+        self._details_open = False
+        self._details_tab = "plan"
         self._undo_stack: list[StatusSnapshot] = []
         self._redo_stack: list[StatusSnapshot] = []
         self._last_snapshot: ProcessSnapshot | None = None
@@ -2216,6 +1793,7 @@ class App(QMainWindow):
         self._apply_theme()
         self._apply_ui_settings()
         self._update_counts()
+        self._update_summary()
         self._update_history_buttons()
 
         self.controller.start()
@@ -2232,6 +1810,13 @@ class App(QMainWindow):
         self.snapshot_timer.setInterval(3000)
         self.snapshot_timer.timeout.connect(self._refresh_statuses)
         self.snapshot_timer.start()
+
+        # Возраст «Обновлено» в нижней панели и подсказке обновления;
+        # снимок процессов не запрашивается.
+        self.age_timer = QTimer(self)
+        self.age_timer.setInterval(DETAILS_AGE_UPDATE_MS)
+        self.age_timer.timeout.connect(self._update_refresh_tooltip)
+        self.age_timer.start()
 
     # ------------------------------------------------------------ построение
 
@@ -2311,8 +1896,47 @@ class App(QMainWindow):
 
         layout.addLayout(top)
 
-        # Вторая строка: ПУСК / СТОП / «Снять выбор» и число отмеченных
-        # в одной капсуле. Счётчик — не кнопка, а подпись с плашкой числа.
+        # Вторая строка: слева «Фильтры» (заглушка-переключатель под
+        # будущую полосу чипов), справа «Выбрано: N», отдельная капсула
+        # «Снять выбор» и капсула «СТАРТ / СТОП».
+        second = QHBoxLayout()
+        second.setSpacing(8)
+
+        self.filters_button = QPushButton("Фильтры")
+        self.filters_button.setObjectName("filtersToggle")
+        self.filters_button.setIcon(icons.icon("filter", ICON_TEXT, 14))
+        self.filters_button.setIconSize(QSize(14, 14))
+        self.filters_button.setCheckable(True)
+        self.filters_button.setChecked(True)
+        self.filters_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.filters_button.setToolTip(
+            "Показать или скрыть полосу фильтров"
+        )
+        second.addWidget(self.filters_button)
+        second.addStretch(1)
+
+        self.selected_caption = QLabel("Выбрано:")
+        self.selected_caption.setObjectName("countCaption")
+        second.addWidget(self.selected_caption)
+
+        self.selected_count = QLabel("0")
+        self.selected_count.setObjectName("selectedCount")
+        self.selected_count.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.selected_count.setMinimumWidth(18)
+        second.addWidget(self.selected_count)
+        second.addSpacing(2)
+
+        self.clear_selection_button = QPushButton("Снять выбор")
+        self.clear_selection_button.setObjectName("ghostPill")
+        self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.clear_selection_button.setToolTip("Снять выбор")
+        self.clear_selection_button.clicked.connect(
+            self._on_clear_selection
+        )
+        second.addWidget(self.clear_selection_button)
+
         command = QFrame()
         command.setObjectName("commandPlaque")
         command.setSizePolicy(
@@ -2323,7 +1947,7 @@ class App(QMainWindow):
         command_layout.setContentsMargins(3, 3, 3, 3)
         command_layout.setSpacing(2)
 
-        self.start_button = QPushButton("ПУСК")
+        self.start_button = QPushButton("СТАРТ")
         self.start_button.setObjectName("primaryPill")
         self.start_button.setIcon(icons.icon("play", "#ffffff", 14))
         self.start_button.setIconSize(QSize(14, 14))
@@ -2346,41 +1970,8 @@ class App(QMainWindow):
         self.stop_button.clicked.connect(self._on_stop)
         command_layout.addWidget(self.stop_button)
 
-        self.clear_selection_button = QPushButton("Снять выбор")
-        self.clear_selection_button.setObjectName("ghostPill")
-        self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
-        self.clear_selection_button.setToolTip("Снять выбор")
-        self.clear_selection_button.clicked.connect(
-            self._on_clear_selection
-        )
-        command_layout.addWidget(self.clear_selection_button)
-
-        divider = QFrame()
-        divider.setObjectName("commandDivider")
-        divider.setFixedSize(1, 20)
-        command_layout.addSpacing(6)
-        command_layout.addWidget(divider)
-        command_layout.addSpacing(6)
-
-        self.selected_caption = QLabel("Выбрано")
-        self.selected_caption.setObjectName("countCaption")
-        command_layout.addWidget(self.selected_caption)
-
-        self.selected_count = QLabel("0")
-        self.selected_count.setObjectName("countBadge")
-        self.selected_count.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.selected_count.setFixedHeight(22)
-        self.selected_count.setMinimumWidth(28)
-        command_layout.addWidget(self.selected_count)
-
-        actions = QHBoxLayout()
-        actions.setSpacing(0)
-        actions.addWidget(command)
-        actions.addStretch(1)
-        layout.addLayout(actions)
-
-        self.body_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.body_splitter.setChildrenCollapsible(False)
+        second.addWidget(command)
+        layout.addLayout(second)
 
         self.table = AppTableView()
         # Выделение рисует delegate по состоянию контроллера: собственное
@@ -2402,10 +1993,6 @@ class App(QMainWindow):
         self.table.rows_dragged.connect(self._on_rows_dragged)
         self.table.rows_range_toggled.connect(self._on_rows_range_toggled)
         self.table.row_menu_requested.connect(self._on_row_menu)
-        self.table.group_toggled.connect(self._on_group_toggled)
-        self.table.group_check_toggled.connect(
-            self._on_group_check_toggled
-        )
 
         self.model = AppTableModel(self.controller, self)
         self.table.setModel(self.model)
@@ -2432,36 +2019,12 @@ class App(QMainWindow):
         header.sectionResized.connect(self._on_section_resized)
         self.apply_saved_column_widths()
 
-        # Правая колонка: сверху «Проверка», снизу «Журнал», равные по
-        # высоте. Обе границы (таблица / колонка и проверка / журнал)
-        # перетаскиваются; соотношения запоминаются в settings.json.
-        self.side_splitter = QSplitter(Qt.Orientation.Vertical)
-        self.side_splitter.setChildrenCollapsible(False)
-        self.side_splitter.addWidget(self._build_plan_panel())
+        # Таблица занимает всю доступную высоту; нижняя панель в потоке:
+        # при раскрытии сжимает таблицу, а не перекрывает её.
+        layout.addWidget(self.table, 1)
+        layout.addWidget(self._build_details_panel())
 
-        log_box = QGroupBox("Журнал")
-        log_box.setObjectName("logBox")
-        log_layout = QVBoxLayout(log_box)
-        log_layout.setContentsMargins(8, 8, 8, 8)
-        self.log_text = QPlainTextEdit()
-        self.log_text.setReadOnly(True)
-        self.log_text.setMaximumBlockCount(2000)
-        log_layout.addWidget(self.log_text)
-        self.log_box = log_box
-        self._side_sizes: list[int] | None = None
-        self._side_width: int | None = None
-        self.side_splitter.addWidget(log_box)
-        self.side_splitter.setStretchFactor(0, 1)
-        self.side_splitter.setStretchFactor(1, 1)
-        self.side_splitter.setSizes(list(SIDE_DEFAULT_SIZES))
-
-        self.body_splitter.addWidget(self.table)
-        self.body_splitter.addWidget(self.side_splitter)
-        self.body_splitter.setStretchFactor(0, 1)
-        self.body_splitter.setStretchFactor(1, 0)
-        self.body_splitter.setSizes(list(BODY_DEFAULT_SIZES))
-        layout.addWidget(self.body_splitter, 1)
-
+        self._apply_details_state()
         self.setCentralWidget(central)
 
         self._install_shortcuts()
@@ -2471,19 +2034,90 @@ class App(QMainWindow):
         self.plan_timer.setInterval(PLAN_UPDATE_DELAY_MS)
         self.plan_timer.timeout.connect(self._update_plan_panel)
 
-    def _build_plan_panel(self) -> QGroupBox:
-        """Панель «Проверка»: сценарии ПУСК и СТОП одним прокручиваемым текстом."""
+    def _build_details_panel(self) -> QFrame:
+        """Нижняя раскрывающаяся панель «Проверка и журнал»."""
 
-        box = QGroupBox(PLAN_PANEL_TITLE)
-        box.setObjectName("planBox")
-        box.setToolTip(
-            "Что произойдёт при ПУСКЕ и СТОПЕ: защищённые приложения "
-            "не закрываются"
+        panel = QFrame()
+        panel.setObjectName("detailsPanel")
+        panel.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
-        layout = QVBoxLayout(box)
-        layout.setContentsMargins(8, 6, 8, 8)
-        layout.setSpacing(0)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        panel_layout.setSpacing(0)
 
+        header = QFrame()
+        header.setObjectName("detailsHead")
+        header.setFixedHeight(DETAILS_COLLAPSED_HEIGHT)
+        head = QHBoxLayout(header)
+        head.setContentsMargins(12, 0, 4, 0)
+        head.setSpacing(8)
+
+        self.summary_widget = QWidget()
+        summary = QHBoxLayout(self.summary_widget)
+        summary.setContentsMargins(0, 0, 0, 0)
+        summary.setSpacing(10)
+
+        self.found_label = QLabel("Найдено: 0")
+        self.found_label.setObjectName("summaryItem")
+        self.updated_label = QLabel("Обновлено: ещё не обновлялось")
+        self.updated_label.setObjectName("summaryItem")
+        self.running_label = QLabel("Запущено: 0")
+        self.running_label.setObjectName("summaryItem")
+        summary.addWidget(self.found_label)
+        summary.addWidget(self._summary_separator())
+        summary.addWidget(self.updated_label)
+        summary.addWidget(self._summary_separator())
+        summary.addWidget(self.running_label)
+        head.addWidget(self.summary_widget)
+
+        self.details_tabs = QWidget()
+        tabs = QHBoxLayout(self.details_tabs)
+        tabs.setContentsMargins(0, 0, 0, 0)
+        tabs.setSpacing(2)
+        self.plan_tab_button = QPushButton("Проверка")
+        self.plan_tab_button.setObjectName("detailsTab")
+        self.plan_tab_button.setCheckable(True)
+        self.plan_tab_button.setChecked(True)
+        self.plan_tab_button.setAutoExclusive(True)
+        self.plan_tab_button.setFixedHeight(DETAILS_COLLAPSED_HEIGHT - 2)
+        self.plan_tab_button.clicked.connect(
+            lambda: self._select_details_tab("plan")
+        )
+        self.log_tab_button = QPushButton("Журнал")
+        self.log_tab_button.setObjectName("detailsTab")
+        self.log_tab_button.setCheckable(True)
+        self.log_tab_button.setAutoExclusive(True)
+        self.log_tab_button.setFixedHeight(DETAILS_COLLAPSED_HEIGHT - 2)
+        self.log_tab_button.clicked.connect(
+            lambda: self._select_details_tab("log")
+        )
+        tabs.addWidget(self.plan_tab_button)
+        tabs.addWidget(self.log_tab_button)
+        head.addWidget(self.details_tabs)
+        head.addStretch(1)
+
+        self.details_toggle_button = QPushButton("Проверка и журнал")
+        self.details_toggle_button.setObjectName("panelToggle")
+        self.details_toggle_button.setIconSize(QSize(12, 12))
+        self.details_toggle_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.details_toggle_button.clicked.connect(
+            self._on_details_toggled
+        )
+        head.addWidget(self.details_toggle_button)
+        panel_layout.addWidget(header)
+
+        self._details_body = QWidget()
+        self._details_body.setObjectName("detailsBody")
+        body_layout = QVBoxLayout(self._details_body)
+        body_layout.setContentsMargins(12, 6, 12, 10)
+        body_layout.setSpacing(0)
+
+        self.plan_box = QWidget()
+        self.plan_box.setObjectName("planPane")
+        plan_layout = QVBoxLayout(self.plan_box)
+        plan_layout.setContentsMargins(0, 0, 0, 0)
+        plan_layout.setSpacing(0)
         self.plan_view = QTextBrowser()
         self.plan_view.setObjectName("planView")
         self.plan_view.setFrameShape(QFrame.Shape.NoFrame)
@@ -2495,11 +2129,83 @@ class App(QMainWindow):
         self.plan_view.setWordWrapMode(
             QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere
         )
-        layout.addWidget(self.plan_view)
+        self.plan_view.setToolTip(
+            "Что произойдёт при СТАРТЕ и СТОПЕ: защищённые приложения "
+            "не закрываются"
+        )
+        plan_layout.addWidget(self.plan_view)
+        body_layout.addWidget(self.plan_box, 1)
 
-        box.setMinimumWidth(180)
-        self.plan_box = box
-        return box
+        self.log_box = QWidget()
+        self.log_box.setObjectName("logPane")
+        log_layout = QVBoxLayout(self.log_box)
+        log_layout.setContentsMargins(0, 0, 0, 0)
+        log_layout.setSpacing(0)
+        self.log_text = QPlainTextEdit()
+        self.log_text.setReadOnly(True)
+        self.log_text.setMaximumBlockCount(2000)
+        log_layout.addWidget(self.log_text)
+        body_layout.addWidget(self.log_box, 1)
+
+        panel_layout.addWidget(self._details_body, 1)
+        self.details_panel = panel
+        return panel
+
+    @staticmethod
+    def _summary_separator() -> QFrame:
+        line = QFrame()
+        line.setObjectName("summarySeparator")
+        line.setFixedSize(1, 14)
+        return line
+
+    def _apply_details_state(self) -> None:
+        """Свёрнута — сводка и кнопка; раскрыта — вкладки и содержимое."""
+
+        expanded = self._details_open
+        self.details_panel.setFixedHeight(
+            DETAILS_EXPANDED_HEIGHT if expanded else DETAILS_COLLAPSED_HEIGHT
+        )
+        self.summary_widget.setVisible(not expanded)
+        self.details_tabs.setVisible(expanded)
+        self._details_body.setVisible(expanded)
+        self.plan_box.setVisible(
+            expanded and self._details_tab == "plan"
+        )
+        self.log_box.setVisible(expanded and self._details_tab == "log")
+        self.plan_tab_button.setChecked(self._details_tab == "plan")
+        self.log_tab_button.setChecked(self._details_tab == "log")
+        self.details_toggle_button.setText(
+            "Свернуть" if expanded else "Проверка и журнал"
+        )
+        self.details_toggle_button.setIcon(
+            icons.icon(
+                "chevron-down" if expanded else "chevron-up",
+                ICON_TEXT,
+                12,
+            )
+        )
+        self.details_toggle_button.setToolTip(
+            "Свернуть панель проверки и журнала"
+            if expanded
+            else "Развернуть проверку и журнал"
+        )
+        self.details_panel.updateGeometry()
+
+    def _on_details_toggled(self) -> None:
+        """Развернуть или свернуть нижнюю панель и запомнить состояние."""
+
+        opened = not self._details_open
+        if not self.controller.set_ui_setting("details_open", opened):
+            self._log("Не удалось сохранить состояние нижней панели")
+            return
+        self._details_open = opened
+        self._apply_details_state()
+
+    def _select_details_tab(self, tab: str) -> None:
+        if tab not in ("plan", "log"):
+            return
+        self._details_tab = tab
+        self._apply_details_state()
 
     def _install_shortcuts(self) -> None:
         """Клавиатурные дубли быстрых действий для выделенной строки."""
@@ -2709,10 +2415,6 @@ class App(QMainWindow):
                 border: none;
                 border-radius: 20px;
             }
-            QFrame#commandDivider {
-                background: #d6dde5;
-                border: none;
-            }
             QPushButton#primaryPill {
                 background: #1f883d;
                 border: none;
@@ -2748,15 +2450,63 @@ class App(QMainWindow):
                 background: transparent;
                 color: #9aa4ae;
             }
-            QLabel#countCaption {
+            QPushButton#filtersToggle, QPushButton#panelToggle {
+                background: transparent;
+                border: 1px solid transparent;
+                border-radius: 16px;
+                color: #24292f;
+                padding: 0 12px;
+            }
+            QPushButton#filtersToggle:hover, QPushButton#panelToggle:hover {
+                background: #e1e6ec;
+            }
+            QPushButton#filtersToggle:pressed, QPushButton#panelToggle:pressed {
+                background: #d6dde5;
+            }
+            QPushButton#filtersToggle:checked {
+                background: #e1e6ec;
+            }
+            QLabel#countCaption, QLabel#selectedCount {
+                color: #24292f;
+            }
+            QLabel#selectedCount {
+                font-weight: 600;
+            }
+            QFrame#detailsPanel {
+                background: #ffffff;
+                border: 1px solid #d8dee4;
+                border-radius: 14px;
+            }
+            QFrame#detailsHead {
+                background: transparent;
+                border: none;
+            }
+            QLabel#summaryItem {
                 color: #57606a;
             }
-            QLabel#countBadge {
-                background: #e7f0fb;
-                color: #0969da;
-                border-radius: 11px;
+            QFrame#summarySeparator {
+                background: #d0d7de;
+                border: none;
+            }
+            QPushButton#detailsTab {
+                background: transparent;
+                border: none;
+                border-radius: 0;
+                color: #57606a;
+                font-weight: 400;
+                padding: 0 10px;
+            }
+            QPushButton#detailsTab:hover {
+                color: #24292f;
+                background: transparent;
+            }
+            QPushButton#detailsTab:checked {
+                color: #24292f;
                 font-weight: 600;
-                padding: 0 8px;
+                border-bottom: 2px solid #0969da;
+            }
+            QWidget#detailsBody {
+                background: transparent;
             }
             QTableView {
                 background: #ffffff;
@@ -2797,23 +2547,6 @@ class App(QMainWindow):
                 padding: 4px 6px;
                 color: #57606a;
                 font-weight: 600;
-            }
-            QGroupBox {
-                border: none;
-                margin-top: 2px;
-                padding-top: 2px;
-                color: #57606a;
-                font-weight: 600;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 2px;
-                padding: 0 2px;
-            }
-            QGroupBox#planBox, QGroupBox#logBox {
-                background: #ffffff;
-                border: 1px solid #d8dee4;
-                border-radius: 6px;
             }
             QTextBrowser#planView {
                 background: transparent;
@@ -2887,26 +2620,16 @@ class App(QMainWindow):
     # ------------------------------------------------------------------ список
 
     def _apply_filter(self, *, take_snapshot: bool = False) -> None:
-        """Перестроить группы по поиску, запущенным и свёрнутости."""
+        """Перестроить плоский список по поиску и обновить сводку."""
 
         if take_snapshot:
-            # Свежий снимок до раскладки: группы зависят от запущенных.
-            self._refresh_running(regroup=False)
+            self._refresh_running()
         current = self._current_app()
         scroll = self.table.verticalScrollBar().value()
 
         apps = self.controller.visible_apps(self.search_edit.text())
-        groups = group_apps(apps, self.model.running_ids)
         self.visible_ids = [app.id for app in apps]
-        # При поиске временно раскрываем группы, иначе найденное в свёрнутой
-        # «Скрытые» выглядело бы пропавшим. Сохранённое состояние не меняем.
-        effective_collapsed = set(self.collapsed_groups)
-        if self.search_edit.text().strip():
-            effective_collapsed.clear()
-        self.model.set_groups(
-            groups, effective_collapsed, set(self.controller.selected_ids)
-        )
-        self._apply_group_spans()
+        self.model.set_apps(apps)
         self._update_empty_state()
 
         if current is not None:
@@ -2920,16 +2643,7 @@ class App(QMainWindow):
         self.table.verticalScrollBar().setValue(scroll)
         self._sync_view_selection()
         self._update_counts()
-        self._update_refresh_tooltip()
-
-    def _apply_group_spans(self) -> None:
-        """Заголовок группы занимает всю ширину таблицы."""
-
-        self.table.clearSpans()
-        for row in range(self.model.rowCount()):
-            if self.model.group_at(row) is not None:
-                self.table.setSpan(row, 0, 1, self.model.columnCount())
-                self.table.setRowHeight(row, GROUP_ROW_HEIGHT)
+        self._update_summary()
 
     def _update_empty_state(self) -> None:
         """Заглушка, когда таблица пуста или поиск ничего не нашёл."""
@@ -2945,51 +2659,6 @@ class App(QMainWindow):
         else:
             text = "Список приложений пуст.\nНажмите «Обновить список»."
         self.table.set_empty_text(text)
-
-    def _on_group_toggled(self, key: str) -> None:
-        """Клик по заголовку группы: свернуть или развернуть."""
-
-        if key not in GROUP_LABELS:
-            return
-        scroll = self.table.verticalScrollBar().value()
-        if key in self.collapsed_groups:
-            self.collapsed_groups.discard(key)
-        else:
-            self.collapsed_groups.add(key)
-        self._save_collapsed_groups()
-        self._apply_filter()
-        self.table.verticalScrollBar().setValue(scroll)
-
-    def _on_group_check_toggled(self, key: str) -> None:
-        """Галочка категории: выбрать всё или снять выбранное."""
-
-        if self.controller.busy:
-            return
-        if key == ALL_GROUP_KEY:
-            apps = [app for group in self.model.groups for app in group.apps]
-        else:
-            apps = next(
-                (
-                    list(group.apps)
-                    for group in self.model.groups
-                    if group.key == key
-                ),
-                [],
-            )
-        app_ids = [app.id for app in apps]
-        if not app_ids:
-            return
-
-        # Частичный выбор считается включённой галочкой: нажатие на неё
-        # снимает всё выбранное в категории, а не добирает остальное.
-        if any(self.controller.is_selected(app_id) for app_id in app_ids):
-            changed = self.controller.clear_all(app_ids)
-        else:
-            changed = self.controller.select_all(app_ids)
-        if not changed:
-            self._log("Не удалось изменить выбор приложений категории.")
-            return
-        self._refresh_selection_views()
 
     def _sync_view_selection(self) -> None:
         """Перерисовать строки после изменения выбора.
@@ -3060,16 +2729,6 @@ class App(QMainWindow):
         if not self.controller.set_ui_setting("column_widths", widths):
             self._log("Не удалось сохранить ширины колонок")
 
-    def _save_collapsed_groups(self) -> None:
-        """Запомнить свёрнутость групп в settings.json."""
-
-        value = {
-            key: key in self.collapsed_groups
-            for key in (ALL_GROUP_KEY, *APP_GROUP_ORDER)
-        }
-        if not self.controller.set_ui_setting("collapsed_groups", value):
-            self._log("Не удалось сохранить состояние групп")
-
     def _update_counts(self) -> None:
         """Счётчик выбранных и доступность «Снять выбор»."""
 
@@ -3084,13 +2743,25 @@ class App(QMainWindow):
         self._update_stop_button()
         self._schedule_plan_update()
 
+    def _update_summary(self) -> None:
+        """Сводка нижней панели: найдено, запущено и возраст обновления."""
+
+        self.found_label.setText(f"Найдено: {self.model.rowCount()}")
+        self.running_label.setText(
+            f"Запущено: {len(self.model.running_ids)}"
+        )
+        self._update_refresh_tooltip()
+
     def _set_selection_summary(
         self, caption: str, count: int | None
     ) -> None:
-        """Подпись и число в плашке; во время операции вместо числа «…»."""
+        """Подпись и число выбранных; во время операции числа нет."""
 
-        self.selected_caption.setText(caption)
-        self.selected_count.setText("…" if count is None else str(count))
+        self.selected_caption.setText(
+            f"{caption}:" if count is not None else caption
+        )
+        self.selected_count.setText("" if count is None else str(count))
+        self.selected_count.setVisible(count is not None)
 
     # ------------------------------------------------------------ живой план
 
@@ -3103,7 +2774,7 @@ class App(QMainWindow):
         timer.start()
 
     def _update_plan_panel(self) -> None:
-        """Показать сценарии ПУСК/СТОП; при busy состояние заморожено."""
+        """Показать сценарии СТАРТ/СТОП; при busy состояние заморожено."""
 
         if self.controller.busy:
             return
@@ -3275,10 +2946,12 @@ class App(QMainWindow):
         self._apply_filter()
 
     def _update_refresh_tooltip(self) -> None:
-        """Возраст списка не занимает место — он в подсказке обновления."""
+        """Возраст списка — в сводке нижней панели и подсказке обновления."""
 
         moment = getattr(self.controller, "last_refresh_at", None)
         age = refresh_age_value(moment)
+        self.updated_label.setText(f"Обновлено: {age}")
+        self.updated_label.setToolTip(refresh_tooltip(moment))
         self.refresh_button.setToolTip(
             f"Обновить список\nОбновлено {age}\n{refresh_tooltip(moment)}"
         )
@@ -3310,12 +2983,9 @@ class App(QMainWindow):
         self._refresh_selection_views()
 
     def _refresh_selection_views(self) -> None:
-        """Перерисовать галочки строк и категорий после смены выбора."""
+        """Перерисовать галочки строк после смены выбора."""
 
         self.model.refresh_checks(self.visible_ids)
-        self.model.refresh_group_selection(
-            set(self.controller.selected_ids)
-        )
         self._sync_view_selection()
         self._update_counts()
 
@@ -3618,14 +3288,14 @@ class App(QMainWindow):
             return
         if not self.controller.apps:
             QMessageBox.information(
-                self, "ПУСК", "Список приложений пока пуст."
+                self, "СТАРТ", "Список приложений пока пуст."
             )
             return
 
         if not self.controller.selected_ids:
             QMessageBox.information(
                 self,
-                "ПУСК",
+                "СТАРТ",
                 "Ничего не выбрано. Отметьте приложения для запуска.",
             )
             return
@@ -3714,20 +3384,8 @@ class App(QMainWindow):
 
         settings = self.controller.ui_settings()
 
-        raw_groups = settings.get("collapsed_groups")
-        if isinstance(raw_groups, dict):
-            self.collapsed_groups = {
-                key
-                for key in (ALL_GROUP_KEY, *APP_GROUP_ORDER)
-                if raw_groups.get(key) is True
-            }
-        else:
-            # Первый запуск: свёрнуты только «Скрытые».
-            self.collapsed_groups = {"hidden"}
-
-        show_plan = bool(settings.get("show_plan", True))
-        show_log = bool(settings.get("show_log", True))
-        self._apply_panel_visibility(show_plan, show_log)
+        self._details_open = bool(settings.get("details_open", False))
+        self._apply_details_state()
 
         show_path = bool(settings.get("show_path", False))
         self.table.setColumnHidden(COLUMN_PATH, not show_path)
@@ -3739,56 +3397,9 @@ class App(QMainWindow):
         # подгоняет ширину колонки под содержимое.
         self.table.horizontalHeader().setVisible(True)
 
-    def _apply_panel_visibility(self, show_plan: bool, show_log: bool) -> None:
-        """Показать правые панели; оставшаяся занимает всю колонку.
-
-        Пропорции «проверка / журнал» запоминаются, пока видны обе панели.
-        Если скрыть одну, вторая растягивается на всю высоту. Если скрыть
-        обе, исчезает вся правая колонка и таблица занимает ширину окна.
-        """
-
-        both_visible = (
-            not self.plan_box.isHidden() and not self.log_box.isHidden()
-        )
-        side_was_hidden = self.side_splitter.isHidden()
-        if not side_was_hidden:
-            body_sizes = self.body_splitter.sizes()
-            if len(body_sizes) == 2 and body_sizes[1] > 0:
-                self._side_width = body_sizes[1]
-            if both_visible:
-                sizes = self.side_splitter.sizes()
-                if len(sizes) == 2 and all(size > 0 for size in sizes):
-                    self._side_sizes = sizes
-
-        self.plan_box.setVisible(show_plan)
-        self.log_box.setVisible(show_log)
-        right_visible = show_plan or show_log
-        self.side_splitter.setVisible(right_visible)
-        if not right_visible:
-            return
-
-        if side_was_hidden:
-            self._restore_side_width()
-        if show_plan and show_log:
-            if self._side_sizes:
-                self.side_splitter.setSizes(self._side_sizes)
-            else:
-                half = max(self.side_splitter.height() // 2, 1)
-                self.side_splitter.setSizes([half, half])
-
-    def _restore_side_width(self) -> None:
-        """Вернуть правой колонке прежнюю ширину после скрытия обеих панелей."""
-
-        total = sum(self.body_splitter.sizes())
-        if total <= 0:
-            total = max(self.body_splitter.width(), 1)
-        width = self._side_width or BODY_DEFAULT_SIZES[1]
-        width = min(width, max(total - 160, 1))
-        self.body_splitter.setSizes([max(total - width, 1), width])
-
     # ------------------------------------------------------------- оформление
 
-    def _refresh_running(self, *, regroup: bool = True) -> None:
+    def _refresh_running(self) -> None:
         if self.controller.busy or not self.controller.apps:
             return
         try:
@@ -3797,17 +3408,14 @@ class App(QMainWindow):
             LOG.exception("Ошибка снимка процессов")
             return
         self._last_snapshot = snapshot
-        changed = self.model.set_running(
+        self.model.set_running(
             {
                 app.id
                 for app in self.controller.apps
                 if snapshot.matches(app)
             }
         )
-        if changed and regroup:
-            # Запущенность входит в правило групп: строка могла переехать
-            # из «Пользовательских» в «Запущенные» и обратно.
-            self._apply_filter()
+        self._update_summary()
         self._schedule_plan_update()
 
     def _refresh_statuses(self) -> None:
@@ -3835,7 +3443,7 @@ class App(QMainWindow):
         LOG.info(message)
 
     def _restore_geometry(self) -> None:
-        """Вернуть размер окна и пропорции таблицы, проверки и журнала."""
+        """Вернуть размер и позицию окна из settings.json."""
 
         settings = self.controller.ui_settings()
         geometry = settings.get("geometry")
@@ -3844,63 +3452,12 @@ class App(QMainWindow):
                 QByteArray.fromBase64(geometry.encode("ascii"))
             )
 
-        body_sizes = settings.get("body_splitter_sizes")
-        if (
-            isinstance(body_sizes, list)
-            and len(body_sizes) == 2
-            and all(
-                isinstance(size, int) and not isinstance(size, bool)
-                for size in body_sizes
-            )
-        ):
-            self.body_splitter.setSizes([int(size) for size in body_sizes])
-
-        side_sizes = settings.get("side_splitter_sizes")
-        if (
-            isinstance(side_sizes, list)
-            and len(side_sizes) == 2
-            and all(
-                isinstance(size, int) and not isinstance(size, bool)
-                for size in side_sizes
-            )
-        ):
-            self.side_splitter.setSizes([int(size) for size in side_sizes])
-
     def _save_geometry(self) -> None:
-        """Запомнить геометрию окна и пропорции обоих сплиттеров."""
+        """Запомнить геометрию окна."""
 
         geometry = bytes(self.saveGeometry().toBase64()).decode("ascii")
         if not self.controller.set_ui_setting("geometry", geometry):
             LOG.warning("Не удалось сохранить геометрию окна")
-
-        body_sizes = self.body_splitter.sizes()
-        if self.side_splitter.isHidden():
-            # Правая колонка скрыта целиком: сохраняем её прежнюю ширину,
-            # чтобы после включения панели она вернулась.
-            total = sum(body_sizes) or (
-                BODY_DEFAULT_SIZES[0] + BODY_DEFAULT_SIZES[1]
-            )
-            width = self._side_width or BODY_DEFAULT_SIZES[1]
-            body_sizes = [max(total - width, 1), width]
-        if not self.controller.set_ui_setting(
-            "body_splitter_sizes", [int(size) for size in body_sizes[:2]]
-        ):
-            LOG.warning("Не удалось сохранить ширину правой колонки")
-
-        # Если одна из панелей скрыта, текущие размеры содержат ноль:
-        # сохраняем последние пропорции обеих видимых панелей.
-        if (
-            self.plan_box.isHidden()
-            or self.log_box.isHidden()
-            or self.side_splitter.isHidden()
-        ):
-            side_sizes = list(self._side_sizes or SIDE_DEFAULT_SIZES)
-        else:
-            side_sizes = self.side_splitter.sizes()
-        if not self.controller.set_ui_setting(
-            "side_splitter_sizes", [int(size) for size in side_sizes[:2]]
-        ):
-            LOG.warning("Не удалось сохранить пропорции проверки и журнала")
 
     def closeEvent(self, event: QCloseEvent) -> None:
         application = QApplication.instance()

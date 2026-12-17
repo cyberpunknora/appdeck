@@ -11,7 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from storage import (
     APP_STATE_DEFAULTS,
     APP_STATUS_FIELDS,
-    COLLAPSED_GROUP_DEFAULTS,
     COLUMN_WIDTH_DEFAULTS,
     DEFAULT_APPS_CONFIG,
     MAX_APP_NAME_LENGTH,
@@ -101,16 +100,16 @@ class NormalizeSettingsTest(StorageTestBase):
                 )
 
     def test_bad_value_type_falls_back_to_default(self) -> None:
-        normalized = normalize_settings({"ui": {"show_log": "нет"}})
+        normalized = normalize_settings({"ui": {"show_path": "нет"}})
 
-        self.assertIs(normalized["ui"]["show_log"], True)
+        self.assertIs(normalized["ui"]["show_path"], False)
 
     def test_unknown_ui_keys_are_kept(self) -> None:
         normalized = normalize_settings(
-            {"ui": {"show_log": False, "theme": "dark"}}
+            {"ui": {"details_open": True, "theme": "dark"}}
         )
 
-        self.assertIs(normalized["ui"]["show_log"], False)
+        self.assertIs(normalized["ui"]["details_open"], True)
         self.assertEqual(normalized["ui"]["theme"], "dark")
 
     def test_newer_schema_version_is_not_downgraded(self) -> None:
@@ -233,49 +232,20 @@ class NormalizeSettingsTest(StorageTestBase):
             True,
         )
 
-    def test_collapsed_groups_get_defaults(self) -> None:
-        normalized = normalize_settings({})
-
-        self.assertEqual(
-            normalized["ui"]["collapsed_groups"],
-            dict(COLLAPSED_GROUP_DEFAULTS),
+    def test_details_open_defaults_to_false_and_validates_type(self) -> None:
+        self.assertIs(normalize_settings({})["ui"]["details_open"], False)
+        self.assertIs(
+            normalize_settings({"ui": {"details_open": 1}})["ui"][
+                "details_open"
+            ],
+            False,
         )
-        self.assertTrue(normalized["ui"]["collapsed_groups"]["hidden"])
-        self.assertFalse(normalized["ui"]["collapsed_groups"]["other"])
-        self.assertFalse(normalized["ui"]["collapsed_groups"]["all"])
-        self.assertNotIn("protected", normalized["ui"]["collapsed_groups"])
-
-    def test_collapsed_groups_validate_keys_and_values(self) -> None:
-        normalized = normalize_settings(
-            {
-                "ui": {
-                    "collapsed_groups": {
-                        "hidden": False,
-                        "other": True,
-                        "favorite": "да",
-                        "bogus": True,
-                    }
-                }
-            }
+        self.assertIs(
+            normalize_settings({"ui": {"details_open": True}})["ui"][
+                "details_open"
+            ],
+            True,
         )
-
-        groups = normalized["ui"]["collapsed_groups"]
-        self.assertEqual(set(groups), set(COLLAPSED_GROUP_DEFAULTS))
-        self.assertIs(groups["hidden"], False)
-        self.assertIs(groups["other"], True)
-        self.assertIs(groups["favorite"], False)
-
-    def test_collapsed_groups_non_dict_gives_defaults(self) -> None:
-        for raw in (None, True, [], "hidden"):
-            with self.subTest(raw=raw):
-                normalized = normalize_settings(
-                    {"ui": {"collapsed_groups": raw}}
-                )
-                self.assertEqual(
-                    normalized["ui"]["collapsed_groups"],
-                    dict(COLLAPSED_GROUP_DEFAULTS),
-                )
-
 
     def test_geometry_defaults_to_empty_and_validates_type(self) -> None:
         self.assertEqual(normalize_settings({})["ui"]["geometry"], "")
@@ -289,68 +259,33 @@ class NormalizeSettingsTest(StorageTestBase):
             "QUJD",
         )
 
-    def test_body_splitter_sizes_are_validated_and_clamped(self) -> None:
-        self.assertEqual(
-            normalize_settings({})["ui"]["body_splitter_sizes"], []
-        )
-        self.assertEqual(
-            normalize_settings(
-                {"ui": {"body_splitter_sizes": [600, 260]}}
-            )["ui"]["body_splitter_sizes"],
-            [600, 260],
-        )
-        self.assertEqual(
-            normalize_settings(
-                {"ui": {"body_splitter_sizes": [-5, 20_000]}}
-            )["ui"]["body_splitter_sizes"],
-            [0, 10_000],
-        )
-        for raw in (None, "600,260", [600], [600, "260"], [True, 260]):
-            with self.subTest(raw=raw):
-                self.assertEqual(
-                    normalize_settings(
-                        {"ui": {"body_splitter_sizes": raw}}
-                    )["ui"]["body_splitter_sizes"],
-                    [],
-                )
-
-    def test_side_splitter_sizes_are_normalized(self) -> None:
-        self.assertEqual(
-            normalize_settings({})["ui"]["side_splitter_sizes"], []
-        )
-        self.assertEqual(
-            normalize_settings(
-                {"ui": {"side_splitter_sizes": [220, 220]}}
-            )["ui"]["side_splitter_sizes"],
-            [220, 220],
-        )
-        self.assertEqual(
-            normalize_settings(
-                {"ui": {"side_splitter_sizes": [-1, 20_000]}}
-            )["ui"]["side_splitter_sizes"],
-            [0, 10_000],
-        )
-        self.assertEqual(
-            normalize_settings(
-                {"ui": {"side_splitter_sizes": [220]}}
-            )["ui"]["side_splitter_sizes"],
-            [],
-        )
-
-    def test_old_splitter_keys_are_dropped(self) -> None:
+    def test_obsolete_layout_keys_are_dropped(self) -> None:
         normalized = normalize_settings(
             {
                 "ui": {
                     "splitter_sizes": [420, 160],
                     "plan_splitter_sizes": [620, 240],
+                    "body_splitter_sizes": [600, 260],
+                    "side_splitter_sizes": [220, 220],
+                    "collapsed_groups": {"hidden": True},
+                    "show_plan": True,
                     "show_log": False,
+                    "details_open": True,
                 }
             }
         )
 
-        self.assertNotIn("splitter_sizes", normalized["ui"])
-        self.assertNotIn("plan_splitter_sizes", normalized["ui"])
-        self.assertIs(normalized["ui"]["show_log"], False)
+        for key in (
+            "splitter_sizes",
+            "plan_splitter_sizes",
+            "body_splitter_sizes",
+            "side_splitter_sizes",
+            "collapsed_groups",
+            "show_plan",
+            "show_log",
+        ):
+            self.assertNotIn(key, normalized["ui"])
+        self.assertIs(normalized["ui"]["details_open"], True)
 
 
 class NormalizeColumnWidthsTest(unittest.TestCase):
