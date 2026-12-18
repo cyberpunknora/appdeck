@@ -51,6 +51,9 @@ from controller import (  # noqa: E402
     ControllerEvent,
     ManualAppError,
     StatusSnapshot,
+    app_matches_search,
+    matches_filter,
+    parse_search_query,
     sort_apps,
 )
 from gui_qt import (  # noqa: E402
@@ -135,35 +138,25 @@ class FakeController:
         running_ids: Iterable[str] = (),
     ) -> list[AppInfo]:
         apps = list(self.apps)
+        running = frozenset(running_ids)
+        operators, text = parse_search_query(query)
         if filter_key is not None:
-            running = frozenset(running_ids)
-
-            def matches(app: AppInfo) -> bool:
-                if filter_key == "hidden":
-                    return app.hidden
-                if app.hidden:
-                    return False
-                if filter_key == "running":
-                    return app.id in running
-                if filter_key == "favorite":
-                    return app.favorite
-                if filter_key == "system":
-                    return app.system
-                if filter_key == "protected":
-                    return app.is_protected
-                if filter_key == "admin":
-                    return app.run_as_admin
-                return True
-
-            apps = [app for app in apps if matches(app)]
-        normalized = (query or "").strip().casefold()
-        if not normalized:
+            apps = [
+                app
+                for app in apps
+                if matches_filter(
+                    app,
+                    filter_key,
+                    running,
+                    allow_hidden="hidden" in operators,
+                )
+            ]
+        if not operators and not text:
             return apps
         return [
             app
             for app in apps
-            if normalized in app.name.casefold()
-            or normalized in (app.original_name or "").casefold()
+            if app_matches_search(app, text, operators, running)
         ]
 
     def set_app_status(self, app_id: str, key: str, value: bool) -> bool:
@@ -622,6 +615,39 @@ class GuiQtTest(unittest.TestCase):
         self.window.search_edit.clear()
         self.assertEqual(self.window.model.rowCount(), 2)
         self.assertTrue(self.window.table.empty_label.isHidden())
+
+    def test_search_by_path_and_process_name_in_qt(self) -> None:
+        self.window._apply_filter()
+
+        self.window.search_edit.setText("no-such-folder")
+        self.assertEqual(self.window.visible_ids, ["two"])
+        self.assertEqual(self.window.found_label.text(), "Найдено: 1")
+
+        self.window.search_edit.setText("DEMO.EXE")
+        self.assertEqual(self.window.visible_ids, ["two", "one"])
+        self.assertEqual(self.window.found_label.text(), "Найдено: 2")
+
+    def test_search_tooltip_lists_operators(self) -> None:
+        tip = self.window.search_edit.toolTip()
+        for operator in ("is:running", "is:favorite", "is:hidden", "is:system"):
+            self.assertIn(operator, tip)
+        self.assertIn("Ctrl+F", tip)
+        self.assertIn("Esc", tip)
+
+    def test_ctrl_f_focuses_search(self) -> None:
+        self.window.show()
+        self.window.activateWindow()
+        self.window.table.setFocus()
+        self.application.processEvents()
+
+        QTest.keyClick(
+            self.window,
+            Qt.Key.Key_F,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+        self.application.processEvents()
+
+        self.assertTrue(self.window.search_edit.hasFocus())
 
     def test_checkbox_goes_through_controller(self) -> None:
         model: AppTableModel = self.window.model
@@ -1744,6 +1770,28 @@ class FilterChipsTest(unittest.TestCase):
 
         self.window.search_edit.clear()
         self.assertEqual(self.window.found_label.text(), "Найдено: 1")
+
+    def test_search_operators_in_qt(self) -> None:
+        self.window.search_edit.setText("is:hidden")
+        self.assertEqual(self._visible_ids(), ["hid"])
+
+        self.window.search_edit.setText("IS:FAVORITE ch")
+        self.assertEqual(self._visible_ids(), ["fav"])
+
+        self.window._on_filter_clicked("hidden")
+        self.window.search_edit.setText("is:favorite")
+        self.assertEqual(self._visible_ids(), [])
+        self.assertIn(
+            "Ничего не найдено",
+            self.window.table.empty_label.text(),
+        )
+
+        self.window.search_edit.setText("is:hidden")
+        self.assertEqual(self._visible_ids(), ["hid"])
+
+        self.window._on_filter_clicked("all")
+        self.window.search_edit.clear()
+        self.assertNotIn("hid", self._visible_ids())
 
     def test_counts_recalculate_after_status_change(self) -> None:
         self.window._on_row_action("hidden", "plain")

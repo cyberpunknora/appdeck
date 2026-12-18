@@ -28,6 +28,7 @@ from controller import (
     AppController,
     ControllerEvent,
     ManualAppError,
+    parse_search_query,
     sort_apps,
 )
 from storage import (
@@ -336,6 +337,133 @@ class SelectionTest(ControllerTestBase):
         self.assertEqual(ids("блок", "all"), ["notepad"])
         self.assertEqual(ids("кальк", "all"), [])
         self.assertEqual(ids("кальк", "hidden"), ["calc"])
+
+
+class SearchQueryTest(ControllerTestBase):
+    def make_search_controller(self) -> AppController:
+        game = AppInfo(
+            id="game",
+            name="Riot Client",
+            target=r"C:\Riot Games\Riot Client\RiotClientServices.exe",
+            processes=("RiotClientServices.exe",),
+        )
+        calc = AppInfo(
+            id="calc",
+            name="Калькулятор",
+            target=r"C:\Windows\System32\calc.exe",
+            processes=("CalculatorApp.exe",),
+            system=True,
+        )
+        hidden = AppInfo(
+            id="hidden",
+            name="Тихая утилита",
+            target=r"C:\Tools\hidden.exe",
+        )
+        weird = AppInfo(
+            id="weird",
+            name="is:unknown Утилита",
+            target=r"C:\Tools\weird.exe",
+        )
+        controller = self.make_controller([game, calc, hidden, weird])
+        controller.start()
+        controller.set_app_status("game", "favorite", True)
+        controller.set_app_status("hidden", "hidden", True)
+        return controller
+
+    def ids(
+        self,
+        controller: AppController,
+        query: str = "",
+        key: str | None = "all",
+        running=(),
+    ) -> list[str]:
+        return [
+            app.id
+            for app in controller.visible_apps(query, key, running)
+        ]
+
+    def test_parse_search_query_splits_known_operators(self) -> None:
+        self.assertEqual(
+            parse_search_query("  Riot IS:Favorite is:unknown  is:running "),
+            (("favorite", "running"), "riot is:unknown"),
+        )
+        self.assertEqual(parse_search_query("   "), ((), ""))
+
+    def test_search_matches_name_path_and_process_names(self) -> None:
+        controller = self.make_search_controller()
+
+        self.assertEqual(self.ids(controller, "riot client"), ["game"])
+        self.assertEqual(self.ids(controller, "riot games"), ["game"])
+        self.assertEqual(
+            self.ids(controller, "RIOTCLIENTSERVICES.EXE"), ["game"]
+        )
+        # Имя процесса может отличаться от имени exe в пути.
+        self.assertEqual(self.ids(controller, "calculatorapp"), ["calc"])
+        self.assertEqual(self.ids(controller, r"system32\calc"), ["calc"])
+        self.assertEqual(self.ids(controller, "УТИЛИТА"), ["weird"])
+
+    def test_search_operators_filter_and_combine(self) -> None:
+        controller = self.make_search_controller()
+
+        self.assertEqual(
+            self.ids(controller, "is:favorite"), ["game"]
+        )
+        self.assertEqual(self.ids(controller, "is:system"), ["calc"])
+        self.assertEqual(
+            self.ids(controller, "is:running", running={"calc"}), ["calc"]
+        )
+        self.assertEqual(
+            self.ids(controller, "is:running", running=set()), []
+        )
+        self.assertEqual(
+            self.ids(controller, "IS:RUNNING riot", running={"game"}),
+            ["game"],
+        )
+        self.assertEqual(
+            self.ids(controller, "riot is:favorite"), ["game"]
+        )
+        self.assertEqual(
+            self.ids(controller, "тихая is:favorite"), []
+        )
+        self.assertEqual(
+            self.ids(
+                controller, "is:running is:system", running={"calc"}
+            ),
+            ["calc"],
+        )
+
+    def test_is_hidden_operator_shows_hidden_in_all_chip(self) -> None:
+        controller = self.make_search_controller()
+
+        self.assertEqual(self.ids(controller), ["game", "calc", "weird"])
+        self.assertEqual(self.ids(controller, "is:hidden"), ["hidden"])
+        self.assertEqual(
+            self.ids(controller, "IS:HIDDEN тихая"), ["hidden"]
+        )
+        self.assertEqual(
+            self.ids(controller, "is:hidden", "hidden"), ["hidden"]
+        )
+        self.assertEqual(
+            self.ids(controller, "тихая", "all"), []
+        )
+
+    def test_unknown_operator_is_plain_text(self) -> None:
+        controller = self.make_search_controller()
+
+        self.assertEqual(self.ids(controller, "is:unknown"), ["weird"])
+        self.assertEqual(
+            self.ids(controller, "is:unknown утилита"), ["weird"]
+        )
+        self.assertEqual(self.ids(controller, "is:foo"), [])
+
+    def test_empty_result_for_operator_and_text(self) -> None:
+        controller = self.make_search_controller()
+
+        self.assertEqual(controller.visible_apps("is:foo"), [])
+        self.assertEqual(
+            self.ids(controller, "is:favorite нет такого"), []
+        )
+        self.assertEqual(self.ids(controller, "  is:hidden  "), ["hidden"])
 
 
 class SortAppsTest(ControllerTestBase):

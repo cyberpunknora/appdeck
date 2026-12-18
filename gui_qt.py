@@ -1950,7 +1950,12 @@ class App(QMainWindow):
 
         self.search_edit = QLineEdit()
         self.search_edit.setObjectName("searchInput")
-        self.search_edit.setPlaceholderText("Поиск по названию")
+        self.search_edit.setPlaceholderText("Поиск: имя, путь, процесс…")
+        self.search_edit.setToolTip(
+            "Поиск по имени, исходному имени, пути и процессам.\n"
+            "Операторы: is:running, is:favorite, is:hidden, is:system.\n"
+            "Ctrl+F — перейти к поиску, Esc — очистить."
+        )
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.textChanged.connect(self._on_search)
         self.search_edit.installEventFilter(self)

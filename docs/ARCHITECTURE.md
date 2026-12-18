@@ -115,13 +115,18 @@ app_busy(app_id)              # занятость конкретной стро
 Методы статусов меняют запись в `settings`, вызывают `_remerge_apps()` и
 испускают событие `"apps"`; список не сканируется заново. `selected_ids`
 от переименования и смены статуса не меняются. `visible_apps(query="",
-filter_key=None, running_ids=())` ищет по `name` и `original_name`; при
-заданном `filter_key` (`all`, `running`, `favorite`, `system`, `protected`,
-`admin`, `hidden`)
+filter_key=None, running_ids=())` разбирает запрос через
+`parse_search_query()`: известные операторы `is:running`, `is:favorite`,
+`is:hidden`, `is:system` (без учёта регистра) становятся условиями И,
+неизвестный `is:…` остаётся текстом. Текст через `app_matches_search()`
+ищется без учёта регистра в `name`, `original_name`, `target` и
+`process_names`. При заданном `filter_key` (`all`, `running`, `favorite`,
+`system`, `protected`, `admin`, `hidden`)
 применяет правило чипа через `matches_filter()`: скрытые видны только в
 `hidden`, остальные чипы их исключают, `running` сверяется с переданным
-множеством запущенных id. `filter_key=None` сохраняет прежнее поведение
-Tk-версии (без фильтра чипа). Сортировка вынесена в `sort_apps(apps,
+множеством запущенных id. Явный оператор `is:hidden` передаёт
+`allow_hidden=True` и показывает скрытые даже в чипе «Все».
+`filter_key=None` сохраняет прежнее поведение Tk-версии (без фильтра чипа). Сортировка вынесена в `sort_apps(apps,
 key="name", descending=False, running_ids=(), pinned=False)` (и метод
 контроллера с тем же контрактом): ключи `name` (без учёта регистра,
 `casefold`, «ё» приравнена к «е»), `status` (кортеж активных статусов:
@@ -1004,6 +1009,11 @@ Qt, Tkinter остаётся запасным до релиза. Контрол�
   `_apply_filter()` вызывает `visible_apps(self.search_edit.text(),
   self._active_filter, self.model.running_ids)` и остаётся единственным
   местом перестроения плоской модели.
+- Поле поиска (`search_edit`) ищет по имени, исходному имени, пути и
+  именам процессов; подсказка и tooltip перечисляют операторы
+  `is:running`, `is:favorite`, `is:hidden`, `is:system`. Оператор
+  `is:hidden` явно показывает скрытые в чипе «Все»; сочетание с активным
+  чипом — пересечение условий. Счётчики чипов строку поиска не учитывают.
 - `_sync_filter_chips()` пересчитывает счётчики чипов по данным контроллера
   (каждый ключ, без учёта строки поиска) и обновляет активность. Счётчики
   обновляются после событий `apps`, смены статусов, снимка процессов и

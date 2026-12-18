@@ -195,18 +195,88 @@ def sort_apps(
     )
 
 
+SEARCH_OPERATORS: tuple[str, ...] = (
+    "running",
+    "favorite",
+    "hidden",
+    "system",
+)
+
+
+def parse_search_query(query: str) -> tuple[tuple[str, ...], str]:
+    """Разобрать строку поиска на операторы ``is:…`` и обычный текст.
+
+    Известные операторы: ``is:running``, ``is:favorite``, ``is:hidden``,
+    ``is:system`` (без учёта регистра). Неизвестный ``is:что-то`` остаётся
+    обычным текстом. Текст без операторов ищется одной фразой.
+    """
+
+    operators: list[str] = []
+    words: list[str] = []
+    for token in (query or "").split():
+        folded = token.casefold()
+        if folded.startswith("is:") and folded[3:] in SEARCH_OPERATORS:
+            if folded[3:] not in operators:
+                operators.append(folded[3:])
+        else:
+            words.append(token)
+    return tuple(operators), " ".join(words).casefold()
+
+
+def app_matches_search(
+    app: AppInfo,
+    text: str,
+    operators: Iterable[str],
+    running_ids: set[str] | frozenset[str],
+) -> bool:
+    """Подходит ли приложение строке поиска и её операторам.
+
+    Текст ищется без учёта регистра в имени, исходном имени, пути и именах
+    процессов приложения. Операторы действуют как условия И.
+    """
+
+    for operator in operators:
+        if operator == "running":
+            if app.id not in running_ids:
+                return False
+        elif operator == "favorite":
+            if not app.favorite:
+                return False
+        elif operator == "hidden":
+            if not app.hidden:
+                return False
+        elif operator == "system":
+            if not app.system:
+                return False
+    if not text:
+        return True
+    if text in app.name.casefold():
+        return True
+    if text in (app.original_name or "").casefold():
+        return True
+    if text in app.target.casefold():
+        return True
+    return any(text in name.casefold() for name in app.process_names)
+
+
 def matches_filter(
-    app: AppInfo, filter_key: str, running_ids: set[str] | frozenset[str]
+    app: AppInfo,
+    filter_key: str,
+    running_ids: set[str] | frozenset[str],
+    *,
+    allow_hidden: bool = False,
 ) -> bool:
     """Подходит ли приложение активному чипу фильтра.
 
     Скрытые видны только в чипе «Скрытые»; остальные чипы их не показывают.
     «Все» — все нескрытые приложения. Неизвестный ключ ведёт себя как «Все».
+    ``allow_hidden=True`` пропускает скрытые через «Все» и остальные чипы:
+    так оператор поиска ``is:hidden`` может явно запросить их.
     """
 
     if filter_key == "hidden":
         return app.hidden
-    if app.hidden:
+    if app.hidden and not allow_hidden:
         return False
     if filter_key == "running":
         return app.id in running_ids
@@ -399,32 +469,37 @@ class AppController:
     ) -> list[AppInfo]:
         """Отфильтровать список по поиску и активному чипу фильтра.
 
-        Поиск идёт по новому или исходному имени без учёта регистра: после
+        Поиск без учёта регистра идёт по новому или исходному имени (после
         переименования пользователь может помнить как старое название, так
-        и новое. ``filter_key=None`` — без фильтра чипа (старое поведение
-        Tk-версии); ``"all"`` не показывает скрытые, скрытые видны только
-        в чипе ``"hidden"``. ``running_ids`` нужен чипу «Запущенные».
+        и новое), пути и именам процессов. Операторы ``is:running``,
+        ``is:favorite``, ``is:hidden``, ``is:system`` сужают выдачу; явный
+        ``is:hidden`` показывает скрытые даже в чипе «Все». ``filter_key=None``
+        — без фильтра чипа (старое поведение Tk-версии); ``"all"`` не
+        показывает скрытые, скрытые видны только в чипе ``"hidden"``.
+        ``running_ids`` нужен чипу «Запущенные» и оператору ``is:running``.
         """
 
         with self._lock:
             apps = list(self.apps)
 
+        running = frozenset(running_ids)
+        operators, text = parse_search_query(query)
         if filter_key is not None:
-            running = frozenset(running_ids)
+            allow_hidden = "hidden" in operators
             apps = [
                 app
                 for app in apps
-                if matches_filter(app, filter_key, running)
+                if matches_filter(
+                    app, filter_key, running, allow_hidden=allow_hidden
+                )
             ]
 
-        normalized = (query or "").strip().casefold()
-        if not normalized:
+        if not operators and not text:
             return apps
         return [
             app
             for app in apps
-            if normalized in app.name.casefold()
-            or normalized in (app.original_name or "").casefold()
+            if app_matches_search(app, text, operators, running)
         ]
 
     def sort_apps(
