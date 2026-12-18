@@ -74,7 +74,8 @@ class ManualAppError(ValueError):
 class ControllerEvent:
     """Событие контроллера для представления.
 
-    kind: "apps" | "result" | "error" | "log" | "busy" | "app_action".
+    kind: "apps" | "result" | "error" | "log" | "busy" | "app_action" |
+    "snapshot".
     """
 
     kind: str
@@ -249,6 +250,7 @@ class AppController:
         self.apps: list[AppInfo] = []
         self.busy = False
         self._app_busy: set[str] = set()
+        self._snapshot_in_flight = False
         self.last_refresh_at: datetime | None = cache_time()
 
         self._discover = discover
@@ -316,6 +318,33 @@ class AppController:
         """Один проход по процессам: хватает для статусов всех приложений."""
 
         return self._snapshot()
+
+    def request_snapshot(self) -> bool:
+        """Запросить снимок процессов в фоне; ответ придёт событием snapshot.
+
+        False — идёт операция или предыдущий запрос ещё выполняется. Один
+        запрос за раз: медленный проход psutil не должен копиться в очереди.
+        """
+
+        with self._lock:
+            if self.busy or self._snapshot_in_flight:
+                return False
+            self._snapshot_in_flight = True
+
+        def worker() -> None:
+            snapshot: ProcessSnapshot | None = None
+            try:
+                snapshot = self._snapshot()
+            except Exception:
+                LOG.exception("Ошибка снимка процессов")
+            finally:
+                with self._lock:
+                    self._snapshot_in_flight = False
+            if snapshot is not None:
+                self._emit("snapshot", snapshot)
+
+        self._spawn(worker)
+        return True
 
     # ------------------------------------------------------------------ выбор
 

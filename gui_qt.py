@@ -88,6 +88,7 @@ from controller import (
     StatusSnapshot,
 )
 from ui import icons
+from ui.app_icons import APP_ICON_SIZE, AppIconCache
 from ui.widgets import (
     FilterChip,
     IconPlaque,
@@ -122,6 +123,11 @@ SORT_SAVE_DELAY_MS = 200
 MORE_BUTTON_WIDTH = 30
 MORE_DOT_SIZE = 3
 MORE_DOT_STEP = 5
+# Иконка приложения перед названием: отступ от края совпадает с padding
+# ячейки в QSS, зазор отделяет иконку от текста.
+NAME_CELL_PADDING = 6
+APP_ICON_GAP = 8
+APP_ICON_SLOT = APP_ICON_SIZE + APP_ICON_GAP
 
 CELL_TOOLTIPS = {
     COLUMN_STATUS: "Активные статусы; клик по иконке меняет состояние",
@@ -1232,7 +1238,7 @@ class AppTableModel(QAbstractTableModel):
 
 
 class AppItemDelegate(QStyledItemDelegate):
-    """Иконки «Состояние» и кнопка меню «⋯» в ячейках строки.
+    """Иконки приложений, «Состояние» и кнопка меню «⋯» в строке.
 
     «Состояние» — активные статусы по центру ячейки; «⋯» — одна кнопка
     меню действий, приглушённая без наведения. Геометрию иконок использует
@@ -1244,6 +1250,7 @@ class AppItemDelegate(QStyledItemDelegate):
         self.view = view
         self.hover_row = -1
         self.hover_action: str | None = None
+        self.app_icons = AppIconCache()
 
     def set_hover(self, row: int, action_key: str | None) -> None:
         if row == self.hover_row and action_key == self.hover_action:
@@ -1354,7 +1361,8 @@ class AppItemDelegate(QStyledItemDelegate):
             return QSize(icon_column_width(count), base.height())
         if index.column() == COLUMN_NAME:
             return QSize(
-                base.width() + MORE_BUTTON_WIDTH, base.height()
+                base.width() + MORE_BUTTON_WIDTH + APP_ICON_SLOT,
+                base.height(),
             )
         return base
 
@@ -1374,6 +1382,18 @@ class AppItemDelegate(QStyledItemDelegate):
         super().setEditorData(editor, index)
         if index.column() == COLUMN_NAME and isinstance(editor, QLineEdit):
             editor.selectAll()
+
+    def updateEditorGeometry(
+        self, editor: QWidget, option: Any, index: QModelIndex
+    ) -> None:
+        """Поле переименования начинается после иконки, а не поверх неё."""
+
+        if index.column() == COLUMN_NAME:
+            editor.setGeometry(
+                option.rect.adjusted(APP_ICON_SLOT, 0, -MORE_BUTTON_WIDTH, 0)
+            )
+            return
+        super().updateEditorGeometry(editor, option, index)
 
     def _paint_check_indicator(
         self, painter: QPainter, option: Any, index: QModelIndex
@@ -1488,10 +1508,24 @@ class AppItemDelegate(QStyledItemDelegate):
     def _paint_name(
         self, painter: QPainter, option: Any, index: QModelIndex
     ) -> None:
-        """Название с запасом справа под кнопку «•••»."""
+        """Иконка приложения, название с elide и «•••» справа."""
 
+        app = index.data(APP_ROLE)
         text_option = QStyleOptionViewItem(option)
         text_option.rect = option.rect.adjusted(0, 0, -MORE_BUTTON_WIDTH, 0)
+        if isinstance(app, AppInfo):
+            icon_x = option.rect.left() + NAME_CELL_PADDING
+            icon_y = (
+                option.rect.top()
+                + (option.rect.height() - APP_ICON_SIZE) // 2
+            )
+            painter.drawPixmap(
+                QPoint(icon_x, icon_y),
+                self.app_icons.pixmap(app.target),
+            )
+            text_option.rect = option.rect.adjusted(
+                APP_ICON_SLOT, 0, -MORE_BUTTON_WIDTH, 0
+            )
         super().paint(painter, text_option, index)
         self._paint_more_dots(painter, index)
 
@@ -2903,8 +2937,35 @@ class App(QMainWindow):
                 # Событие result приходит до busy=False, поэтому снимок
                 # после операции делаем здесь, когда контроллер уже свободен.
                 self._refresh_running()
+        elif event.kind == "snapshot":
+            self._on_snapshot(event.payload)
         elif event.kind == "app_action":
             self._on_app_action(event.payload or {})
+
+    def _on_snapshot(self, snapshot: Any) -> None:
+        """Применить фоновый снимок процессов к статусам строк."""
+
+        if not isinstance(snapshot, ProcessSnapshot):
+            return
+        if self.controller.busy:
+            return
+        self._last_snapshot = snapshot
+        apps = self.controller.apps
+        changed = self.model.set_running(
+            {
+                app.id
+                for app in apps
+                if snapshot.matches(app, apps)
+            }
+        )
+        self._sync_filter_chips()
+        self._update_summary()
+        self._schedule_plan_update()
+        if changed and (
+            self._active_filter == "running"
+            or self._sort["key"] == "status"
+        ):
+            self._apply_filter()
 
     def _on_app_action(self, payload: dict[str, Any]) -> None:
         """Занятость и результат быстрого действия над одной строкой."""
@@ -2932,7 +2993,7 @@ class App(QMainWindow):
         """Перестроить плоский список по фильтру и поиску, обновить сводку."""
 
         if take_snapshot:
-            self._refresh_running(reapply=False)
+            self._refresh_running()
         current = self._current_app()
         scroll = self.table.verticalScrollBar().value()
 
@@ -3127,8 +3188,13 @@ class App(QMainWindow):
 
         if self.controller.busy:
             return
+        running = (
+            self._last_snapshot
+            if self._last_snapshot is not None
+            else ProcessSnapshot()
+        )
         try:
-            preview = self.controller.plan_preview(self._last_snapshot)
+            preview = self.controller.plan_preview(running)
         except Exception:
             LOG.exception("Ошибка живого плана")
             return
@@ -3803,31 +3869,12 @@ class App(QMainWindow):
 
     # ------------------------------------------------------------- оформление
 
-    def _refresh_running(self, *, reapply: bool = True) -> None:
+    def _refresh_running(self) -> None:
+        """Запросить снимок процессов в фоне, не блокируя интерфейс."""
+
         if self.controller.busy or not self.controller.apps:
             return
-        try:
-            snapshot = self.controller.refresh_snapshot()
-        except Exception:
-            LOG.exception("Ошибка снимка процессов")
-            return
-        self._last_snapshot = snapshot
-        apps = self.controller.apps
-        changed = self.model.set_running(
-            {
-                app.id
-                for app in apps
-                if snapshot.matches(app, apps)
-            }
-        )
-        self._sync_filter_chips()
-        self._update_summary()
-        self._schedule_plan_update()
-        if reapply and changed and (
-            self._active_filter == "running"
-            or self._sort["key"] == "status"
-        ):
-            self._apply_filter()
+        self.controller.request_snapshot()
 
     def _refresh_statuses(self) -> None:
         self._refresh_running()

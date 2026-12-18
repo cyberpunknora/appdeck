@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -11,10 +12,12 @@ if str(ROOT) not in sys.path:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtGui import QIcon  # noqa: E402
+from unittest.mock import patch  # noqa: E402
+
+from PySide6.QtGui import QColor, QIcon, QPixmap  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from ui import icons  # noqa: E402
+from ui import app_icons, icons  # noqa: E402
 
 EXPECTED = {
     "star",
@@ -31,7 +34,24 @@ EXPECTED = {
     "refresh",
     "settings",
     "search",
+    "app",
 }
+
+
+def _solid_icon(color: str = "#0969da", size: int = 32) -> QIcon:
+    pixmap = QPixmap(size, size)
+    pixmap.fill(QColor(color))
+    return QIcon(pixmap)
+
+
+class _FakeProvider:
+    def __init__(self, icon: QIcon | None = None) -> None:
+        self.icon_value = icon if icon is not None else _solid_icon()
+        self.calls: list[str] = []
+
+    def icon(self, info: object) -> QIcon:
+        self.calls.append(info.filePath())  # type: ignore[attr-defined]
+        return self.icon_value
 
 
 class IconsTest(unittest.TestCase):
@@ -103,6 +123,104 @@ class IconsTest(unittest.TestCase):
         second = icons.pixmap("eye", "#57606a")
 
         self.assertIsNot(first, second)
+
+    def test_app_icon_fallback_for_shell_and_missing_targets(self) -> None:
+        provider = _FakeProvider()
+        cache = app_icons.AppIconCache(provider)
+
+        for target in (
+            "",
+            r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+            r"C:\no-such-folder\demo.exe",
+        ):
+            with self.subTest(target=target):
+                pixmap = cache.pixmap(target)
+                self.assertFalse(pixmap.isNull())
+                self.assertAlmostEqual(
+                    pixmap.width() / pixmap.devicePixelRatio(),
+                    app_icons.APP_ICON_SIZE,
+                )
+
+        self.assertEqual(provider.calls, [])
+        self.assertEqual(len(cache), 3)
+
+    def test_app_icon_uses_provider_for_existing_file_and_caches(self) -> None:
+        provider = _FakeProvider()
+        cache = app_icons.AppIconCache(provider)
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "tool.exe"
+            target.write_bytes(b"")
+
+            first = cache.pixmap(str(target))
+            second = cache.pixmap(str(target))
+
+            self.assertFalse(first.isNull())
+            self.assertIs(first, second)
+            self.assertEqual([Path(path) for path in provider.calls], [target])
+            self.assertEqual(len(cache), 1)
+            center = first.toImage().pixelColor(
+                first.width() // 2, first.height() // 2
+            )
+            self.assertEqual(center.name(), "#0969da")
+
+    def test_app_icon_falls_back_when_provider_has_no_icon(self) -> None:
+        provider = _FakeProvider(QIcon())
+        cache = app_icons.AppIconCache(provider)
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "tool.exe"
+            target.write_bytes(b"")
+
+            pixmap = cache.pixmap(str(target))
+
+            self.assertFalse(pixmap.isNull())
+            self.assertEqual([Path(path) for path in provider.calls], [target])
+
+    def test_app_icon_cache_evicts_least_recently_used(self) -> None:
+        provider = _FakeProvider()
+        cache = app_icons.AppIconCache(provider, max_entries=2)
+        with tempfile.TemporaryDirectory() as folder:
+            paths = []
+            for name in ("a.exe", "b.exe", "c.exe"):
+                path = Path(folder) / name
+                path.write_bytes(b"")
+                paths.append(path)
+
+            cache.pixmap(str(paths[0]))
+            cache.pixmap(str(paths[1]))
+            cache.pixmap(str(paths[0]))
+            cache.pixmap(str(paths[2]))
+
+            self.assertEqual(len(cache), 2)
+            self.assertEqual(
+                [Path(path) for path in provider.calls], paths
+            )
+
+            cache.pixmap(str(paths[0]))
+            self.assertEqual(len(provider.calls), 3)
+            cache.pixmap(str(paths[1]))
+            self.assertEqual(len(provider.calls), 4)
+
+    def test_app_icon_respects_device_pixel_ratio(self) -> None:
+        cache = app_icons.AppIconCache()
+        with patch.object(icons, "device_pixel_ratio", return_value=1.5):
+            pixmap = cache.pixmap(r"C:\no-such-folder\demo.exe")
+            names = (pixmap.width(), pixmap.height())
+            ratio = pixmap.devicePixelRatio()
+        expected = round(app_icons.APP_ICON_SIZE * 1.5)
+        self.assertEqual(names, (expected, expected))
+        self.assertEqual(ratio, 1.5)
+
+    def test_app_icon_honors_custom_size(self) -> None:
+        cache = app_icons.AppIconCache()
+
+        pixmap = cache.pixmap("shell:AppsFolder\\Example!App", size=24)
+
+        self.assertAlmostEqual(
+            pixmap.width() / pixmap.devicePixelRatio(), 24
+        )
+        self.assertAlmostEqual(
+            pixmap.deviceIndependentSize().width(), 24
+        )
 
 
 if __name__ == "__main__":

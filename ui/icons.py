@@ -39,7 +39,7 @@ def clear_cache() -> None:
 def pixmap(name: str, color: str, size: int = ICON_SIZE) -> QPixmap:
     """Отрисовать иконку нужным цветом с учётом devicePixelRatio."""
 
-    ratio = _device_pixel_ratio()
+    ratio = device_pixel_ratio()
     key = (name, color, size, ratio)
     cached = _pixmap_cache.get(key)
     if cached is not None:
@@ -90,7 +90,7 @@ def _svg_bytes(name: str, color: str) -> QByteArray:
     return QByteArray(text.replace("currentColor", color).encode("utf-8"))
 
 
-def _device_pixel_ratio() -> float:
+def device_pixel_ratio() -> float:
     app = QGuiApplication.instance()
     if app is None:
         return 1.0

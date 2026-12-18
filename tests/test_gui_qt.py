@@ -18,7 +18,13 @@ if str(ROOT) not in sys.path:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
-from PySide6.QtGui import QKeySequence, QMouseEvent  # noqa: E402
+from PySide6.QtGui import (  # noqa: E402
+    QColor,
+    QIcon,
+    QKeySequence,
+    QMouseEvent,
+    QPixmap,
+)
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
@@ -50,6 +56,8 @@ from controller import (  # noqa: E402
 from gui_qt import (  # noqa: E402
     ACTION_ICON_SIZE,
     ACTION_SPACING,
+    APP_ICON_SIZE,
+    APP_ICON_SLOT,
     APP_ROLE,
     BUSY_ROLE,
     CHECK_BOX_SIZE,
@@ -64,6 +72,7 @@ from gui_qt import (  # noqa: E402
     GRID_LINE,
     HEADERS,
     MORE_BUTTON_WIDTH,
+    NAME_CELL_PADDING,
     RUNNING_ROLE,
     SELECTED_ROLE,
     ICON_DISABLED,
@@ -86,6 +95,7 @@ from gui_qt import (  # noqa: E402
     refresh_tooltip,
     status_aggregate,
 )
+from ui.app_icons import AppIconCache  # noqa: E402
 from ui.widgets import PLAQUE_HEIGHT, ROUND_BUTTON_SIZE  # noqa: E402
 
 
@@ -317,6 +327,13 @@ class FakeController:
 
     def refresh_snapshot(self) -> ProcessSnapshot:
         return ProcessSnapshot()
+
+    def request_snapshot(self) -> bool:
+        if self.busy:
+            return False
+        snapshot = self.refresh_snapshot()
+        self.events.put(ControllerEvent("snapshot", snapshot))
+        return True
 
     def plan_preview(self, _running: object = None) -> PlanPreview | None:
         if self.busy:
@@ -556,6 +573,39 @@ class GuiQtTest(unittest.TestCase):
         self.assertIsNotNone(running_color)
         self.assertEqual(running_color.name(), "#1f883d")
         self.assertIsNone(protected_color)
+
+    def test_status_refresh_only_requests_background_snapshot(self) -> None:
+        self.window._apply_filter()
+        with patch.object(
+            self.controller, "request_snapshot", return_value=True
+        ) as request, patch.object(
+            self.controller, "refresh_snapshot"
+        ) as synchronous:
+            self.window._refresh_statuses()
+
+        request.assert_called_once_with()
+        synchronous.assert_not_called()
+
+    def test_snapshot_event_updates_running_rows(self) -> None:
+        self.window._apply_filter()
+        self.window._handle_event(
+            ControllerEvent(
+                "snapshot", ProcessSnapshot(names={"demo.exe"})
+            )
+        )
+
+        self.assertEqual(
+            self.window.model.running_ids, {"one", "two"}
+        )
+        self.assertEqual(self.window.running_label.text(), "Запущено: 2")
+
+        self.controller.busy = True
+        self.window._handle_event(
+            ControllerEvent("snapshot", ProcessSnapshot())
+        )
+        self.assertEqual(
+            self.window.model.running_ids, {"one", "two"}
+        )
 
     def test_empty_search_shows_hint(self) -> None:
         self.window._apply_filter()
@@ -2080,6 +2130,7 @@ class SortTest(unittest.TestCase):
             return_value=ProcessSnapshot(names={"a.exe"}),
         ):
             self.window._refresh_running()
+            self.window._poll_events()
 
         self.assertEqual(self.window.visible_ids, ["a", "c", "b"])
 
@@ -3510,9 +3561,68 @@ class RowActionInteractionTest(unittest.TestCase):
         )
         self.assertGreaterEqual(name_hint.width(), MORE_BUTTON_WIDTH)
         self.assertGreaterEqual(
+            name_hint.width(),
+            MORE_BUTTON_WIDTH + APP_ICON_SLOT,
+        )
+        self.assertGreaterEqual(
             delegate.sizeHint(option, self._index(COLUMN_CHECK)).width(),
             44,
         )
+
+    def test_name_cell_draws_app_icon_from_cache(self) -> None:
+        class SolidIconProvider:
+            def icon(self, _info: object) -> QIcon:
+                pixmap = QPixmap(32, 32)
+                pixmap.fill(QColor("#0969da"))
+                return QIcon(pixmap)
+
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "tool.exe"
+            target.write_bytes(b"")
+            app = AppInfo(id="icon-app", name="Icon App", target=str(target))
+            self._open([app])
+            delegate = self.window.table.app_delegate
+            delegate.app_icons = AppIconCache(provider=SolidIconProvider())
+            self.window.table.viewport().update()
+            self.application.processEvents()
+
+            image = self.window.table.viewport().grab().toImage()
+            cell = self.window.table.visualRect(
+                self._index(COLUMN_NAME, "icon-app")
+            )
+            point = QPoint(
+                cell.left() + NAME_CELL_PADDING + APP_ICON_SIZE // 2,
+                cell.center().y(),
+            )
+
+            self.assertEqual(image.pixelColor(point).name(), "#0969da")
+            self.assertEqual(len(delegate.app_icons), 1)
+            self.assertIs(
+                delegate.app_icons.pixmap(str(target)),
+                delegate.app_icons.pixmap(str(target)),
+            )
+
+    def test_uwp_target_draws_fallback_icon(self) -> None:
+        app = AppInfo(
+            id="uwp-app",
+            name="Store App",
+            target=r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+            source="uwp",
+        )
+        self._open([app])
+        delegate = self.window.table.app_delegate
+        delegate.app_icons.clear()
+        self.window.table.viewport().update()
+        self.application.processEvents()
+
+        self.window.table.viewport().grab()
+        pixmap = delegate.app_icons.pixmap(app.target)
+
+        self.assertFalse(pixmap.isNull())
+        self.assertAlmostEqual(
+            pixmap.width() / pixmap.devicePixelRatio(), APP_ICON_SIZE
+        )
+        self.assertEqual(len(delegate.app_icons), 1)
 
     def test_double_click_header_fits_status_icons(self) -> None:
         app = AppInfo(

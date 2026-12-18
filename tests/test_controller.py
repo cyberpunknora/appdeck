@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Callable
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -1197,6 +1198,38 @@ class SettingsTest(ControllerTestBase):
         controller = self.make_controller(snapshot=lambda: marker)
 
         self.assertIs(controller.refresh_snapshot(), marker)
+
+    def test_request_snapshot_emits_event(self) -> None:
+        marker = ProcessSnapshot(names={"marker.exe"})
+        controller = self.make_controller(snapshot=lambda: marker)
+
+        self.assertTrue(controller.request_snapshot())
+
+        events = drain(controller)
+        self.assertEqual([event.kind for event in events], ["snapshot"])
+        self.assertIs(events[0].payload, marker)
+
+    def test_request_snapshot_is_single_flight(self) -> None:
+        marker = ProcessSnapshot(names={"marker.exe"})
+        pending: list[Callable[[], None]] = []
+        controller = self.make_controller(
+            snapshot=lambda: marker, spawn=pending.append
+        )
+
+        self.assertTrue(controller.request_snapshot())
+        self.assertFalse(controller.request_snapshot())
+        self.assertEqual(len(pending), 1)
+
+        pending.pop()()
+        self.assertIs(drain(controller)[0].payload, marker)
+        self.assertTrue(controller.request_snapshot())
+        self.assertEqual(len(pending), 1)
+
+    def test_request_snapshot_skips_while_busy(self) -> None:
+        controller = self.make_controller(snapshot=lambda: ProcessSnapshot())
+        controller.busy = True
+
+        self.assertFalse(controller.request_snapshot())
 
     def test_ui_settings_have_safe_defaults(self) -> None:
         controller = self.make_controller()
