@@ -54,6 +54,8 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -85,6 +87,7 @@ from controller import (
     AppController,
     ControllerEvent,
     ManualAppError,
+    Profile,
     StatusSnapshot,
 )
 from ui import icons
@@ -93,6 +96,8 @@ from ui.widgets import (
     FilterChip,
     IconPlaque,
     PLAQUE_HEIGHT,
+    PROFILE_CHIP_HEIGHT,
+    ProfileChip,
     round_icon_button,
 )
 
@@ -248,6 +253,19 @@ FILTER_DEFINITIONS = (
     ("admin", "От администратора"),
     ("hidden", "Скрытые"),
 )
+
+# Капсула профилей и редактор. Цветные точки чередуются по позиции профиля.
+PROFILE_DOT_COLORS = (
+    "#2e6bf5",
+    "#8a5cf6",
+    "#0f7b8a",
+    "#c19c00",
+    "#c42b1c",
+    "#0f7b0f",
+)
+PROFILE_ACCENT = "#0969da"
+PROFILE_ERROR = "#cf222e"
+PROFILE_NAME_MAX_LENGTH = 80
 
 
 def status_aggregate(apps: Iterable[AppInfo], key: str) -> str:
@@ -942,6 +960,248 @@ class SettingsDialog(QDialog):
 
     def _on_show_checkboxes_toggled(self, checked: bool) -> None:
         self.setting_changed.emit("show_checkboxes", checked)
+
+
+class ProfileEditorDialog(QDialog):
+    """Редактор профиля: имя, состав, «Закрывать невыбранные».
+
+    Без запуска: диалог лишь собирает значения и отдаёт их callback-ам
+    окна. Пустое имя не сохраняется — ошибка показывается рядом с полем.
+    """
+
+    def __init__(
+        self,
+        apps: Iterable[AppInfo],
+        *,
+        profile: Profile | None = None,
+        on_save: Callable[
+            [str | None, str, list[str], bool], Profile | None
+        ]
+        | None = None,
+        on_delete: Callable[[str], bool] | None = None,
+        on_duplicate: Callable[[str], Profile | None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.apps = list(apps)
+        self.profile_id = profile.id if profile is not None else None
+        self._on_save = on_save
+        self._on_delete = on_delete
+        self._on_duplicate = on_duplicate
+        self._items: dict[str, QListWidgetItem] = {}
+
+        self.setWindowTitle("Профиль" if profile else "Новый профиль")
+        self.setModal(True)
+        self.resize(560, 620)
+        self.setMinimumSize(420, 420)
+
+        main = QVBoxLayout(self)
+        main.setContentsMargins(16, 16, 16, 12)
+        main.setSpacing(8)
+
+        self.title_label = QLabel(
+            "Профиль" if profile else "Новый профиль"
+        )
+        self.title_label.setObjectName("settingsHeading")
+        main.addWidget(self.title_label)
+
+        name_label = QLabel("Название")
+        main.addWidget(name_label)
+        self.name_edit = QLineEdit(profile.name if profile else "")
+        self.name_edit.setObjectName("profileNameEdit")
+        self.name_edit.setMaxLength(PROFILE_NAME_MAX_LENGTH)
+        self.name_edit.setPlaceholderText("Например, Работа")
+        self.name_edit.textChanged.connect(self._clear_error)
+        self.name_edit.returnPressed.connect(self._on_save_clicked)
+        main.addWidget(self.name_edit)
+
+        self.error_label = QLabel("")
+        self.error_label.setObjectName("profileError")
+        self.error_label.setWordWrap(True)
+        self.error_label.setVisible(False)
+        main.addWidget(self.error_label)
+
+        self.close_unselected_checkbox = QCheckBox(
+            "Закрывать невыбранные приложения"
+        )
+        self.close_unselected_checkbox.setChecked(
+            True if profile is None else profile.close_unselected
+        )
+        self.close_unselected_checkbox.setToolTip(
+            "При запуске профиля приложения вне его состава будут "
+            "закрыты, если это не запрещено правилами защиты"
+        )
+        main.addWidget(self.close_unselected_checkbox)
+
+        self.search_edit = QLineEdit()
+        self.search_edit.setObjectName("profileSearchEdit")
+        self.search_edit.setPlaceholderText("Поиск приложений…")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self._filter_apps)
+        main.addWidget(self.search_edit)
+
+        self.count_label = QLabel("Выбрано: 0")
+        self.count_label.setObjectName("profileCount")
+        main.addWidget(self.count_label)
+
+        self.app_list = QListWidget()
+        self.app_list.setObjectName("profileAppList")
+        self.app_list.setSelectionMode(
+            QAbstractItemView.SelectionMode.NoSelection
+        )
+        self.app_list.setUniformItemSizes(True)
+        selected = set(profile.app_ids) if profile is not None else set()
+        for app in self.apps:
+            item = QListWidgetItem(app.name)
+            item.setData(int(Qt.ItemDataRole.UserRole), app.id)
+            item.setFlags(
+                Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable
+            )
+            item.setCheckState(
+                Qt.CheckState.Checked
+                if app.id in selected
+                else Qt.CheckState.Unchecked
+            )
+            if app.hidden:
+                item.setToolTip("Скрытое приложение: включено в профиль явно")
+            self.app_list.addItem(item)
+            self._items[app.id] = item
+        self.app_list.itemChanged.connect(self._update_count)
+        main.addWidget(self.app_list, 1)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        self.delete_button = QPushButton("Удалить")
+        self.delete_button.setObjectName("dangerButton")
+        self.delete_button.setVisible(profile is not None)
+        self.delete_button.clicked.connect(self._on_delete_clicked)
+        footer.addWidget(self.delete_button)
+        footer.addStretch(1)
+
+        self.duplicate_button = QPushButton("Дублировать")
+        self.duplicate_button.setEnabled(profile is not None)
+        self.duplicate_button.setToolTip(
+            "Создать копию профиля"
+            if profile is not None
+            else "Сначала сохраните профиль"
+        )
+        self.duplicate_button.clicked.connect(self._on_duplicate_clicked)
+        footer.addWidget(self.duplicate_button)
+
+        self.cancel_button = QPushButton("Отмена")
+        self.cancel_button.clicked.connect(self.reject)
+        footer.addWidget(self.cancel_button)
+
+        self.save_button = QPushButton("Сохранить")
+        self.save_button.setObjectName("primary")
+        self.save_button.clicked.connect(self._on_save_clicked)
+        footer.addWidget(self.save_button)
+        main.addLayout(footer)
+
+        self._update_count()
+        self.name_edit.setFocus()
+
+    def _show_error(self, message: str) -> None:
+        self.error_label.setText(message)
+        self.error_label.setVisible(True)
+
+    def _clear_error(self, *_args: Any) -> None:
+        self.error_label.clear()
+        self.error_label.setVisible(False)
+
+    def _filter_apps(self, text: str) -> None:
+        query = (text or "").strip().casefold()
+        for app in self.apps:
+            item = self._items.get(app.id)
+            if item is None:
+                continue
+            haystack = " ".join(
+                (app.name, app.original_name or "", app.target)
+            ).casefold()
+            item.setHidden(bool(query) and query not in haystack)
+
+    def _selected_app_ids(self) -> list[str]:
+        ids: list[str] = []
+        for app in self.apps:
+            item = self._items.get(app.id)
+            if item is not None and (
+                item.checkState() == Qt.CheckState.Checked
+            ):
+                ids.append(app.id)
+        return ids
+
+    def _update_count(self, *_args: Any) -> None:
+        self.count_label.setText(f"Выбрано: {len(self._selected_app_ids())}")
+
+    def _load_profile(self, profile: Profile) -> None:
+        self.profile_id = profile.id
+        self.setWindowTitle("Профиль")
+        self.name_edit.setText(profile.name)
+        self.close_unselected_checkbox.setChecked(profile.close_unselected)
+        selected = set(profile.app_ids)
+        self.app_list.blockSignals(True)
+        try:
+            for app in self.apps:
+                item = self._items.get(app.id)
+                if item is not None:
+                    item.setCheckState(
+                        Qt.CheckState.Checked
+                        if app.id in selected
+                        else Qt.CheckState.Unchecked
+                    )
+        finally:
+            self.app_list.blockSignals(False)
+        self.delete_button.setVisible(True)
+        self.duplicate_button.setEnabled(True)
+        self._clear_error()
+        self._update_count()
+
+    def _on_save_clicked(self) -> None:
+        name = self.name_edit.text().strip()
+        if not name:
+            self._show_error("Введите название профиля.")
+            self.name_edit.setFocus()
+            return
+        self._clear_error()
+        app_ids = self._selected_app_ids()
+        close_unselected = self.close_unselected_checkbox.isChecked()
+        if self._on_save is not None:
+            saved = self._on_save(
+                self.profile_id, name, app_ids, close_unselected
+            )
+            if saved is None:
+                self._show_error("Не удалось сохранить профиль.")
+                return
+        self.accept()
+
+    def _on_delete_clicked(self) -> None:
+        if self.profile_id is None:
+            return
+        name = self.name_edit.text().strip() or "профиль"
+        answer = QMessageBox.question(
+            self,
+            "Удалить профиль",
+            f"Удалить профиль «{name}»?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if self._on_delete is not None and not self._on_delete(
+            self.profile_id
+        ):
+            self._show_error("Не удалось удалить профиль.")
+            return
+        self.accept()
+
+    def _on_duplicate_clicked(self) -> None:
+        if self.profile_id is None or self._on_duplicate is None:
+            return
+        copy = self._on_duplicate(self.profile_id)
+        if copy is None:
+            self._show_error("Не удалось дублировать профиль.")
+            return
+        self._load_profile(copy)
 
 
 class AppTableModel(QAbstractTableModel):
@@ -1867,6 +2127,7 @@ class App(QMainWindow):
         self.setMinimumSize(680, 520)
 
         self._build_ui()
+        self._sync_profiles()
         application = QApplication.instance()
         if application is not None:
             # Клик мимо поиска снимает с него фокус: обычные QLabel/QFrame
@@ -2016,6 +2277,20 @@ class App(QMainWindow):
         )
         self.filters_button.clicked.connect(self._on_filters_toggled)
         second.addWidget(self.filters_button)
+
+        self.profiles_plaque = QFrame()
+        self.profiles_plaque.setObjectName("profilesPlaque")
+        self.profiles_plaque.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self.profiles_plaque.setFixedHeight(COMMAND_PLAQUE_HEIGHT)
+        self.profiles_layout = QHBoxLayout(self.profiles_plaque)
+        self.profiles_layout.setContentsMargins(3, 3, 3, 3)
+        self.profiles_layout.setSpacing(2)
+        self.profile_buttons: dict[str, ProfileChip] = {}
+        self.create_profile_button: QPushButton | None = None
+        self.profile_add_button: QToolButton | None = None
+        second.addWidget(self.profiles_plaque)
         second.addStretch(1)
 
         self.selected_caption = QLabel("Выбрано:")
@@ -2812,6 +3087,73 @@ class App(QMainWindow):
             QLabel#filterChipCount[active="true"] {
                 color: #0969da;
             }
+            QFrame#profilesPlaque {
+                background: #eceff3;
+                border: none;
+                border-radius: 18px;
+            }
+            QPushButton#profileChip {
+                background: transparent;
+                border: none;
+                border-radius: 15px;
+                padding: 0;
+                color: #57606a;
+            }
+            QPushButton#profileChip:hover {
+                background: #e1e6ec;
+                color: #24292f;
+            }
+            QPushButton#profileChip:pressed {
+                background: #d6dde5;
+            }
+            QLabel#profileChipCaption {
+                background: transparent;
+                color: #57606a;
+                font-size: 9pt;
+            }
+            QPushButton#profileCreateChip {
+                background: transparent;
+                border: none;
+                border-radius: 15px;
+                color: #0969da;
+                padding: 0 10px;
+                font-weight: 600;
+            }
+            QPushButton#profileCreateChip:hover {
+                background: #ddf4ff;
+                color: #0969da;
+            }
+            QPushButton#profileCreateChip:pressed {
+                background: #cfe9fb;
+            }
+            QPushButton#primary {
+                background: #1f883d;
+                border: none;
+                border-radius: 5px;
+                color: #ffffff;
+                padding: 5px 16px;
+                font-weight: 600;
+            }
+            QPushButton#primary:hover {
+                background: #1a7f37;
+            }
+            QPushButton#primary:pressed {
+                background: #166a2f;
+            }
+            QPushButton#dangerButton {
+                color: #cf222e;
+            }
+            QLabel#profileError {
+                color: #cf222e;
+            }
+            QLabel#profileCount {
+                color: #57606a;
+            }
+            QListWidget#profileAppList {
+                background: #ffffff;
+                border: 1px solid #d8dee4;
+                border-radius: 5px;
+            }
             QLabel#countCaption, QLabel#selectedCount {
                 color: #24292f;
             }
@@ -2944,6 +3286,8 @@ class App(QMainWindow):
                 self._refresh_running()
         elif event.kind == "snapshot":
             self._on_snapshot(event.payload)
+        elif event.kind == "profiles":
+            self._sync_profiles()
         elif event.kind == "app_action":
             self._on_app_action(event.payload or {})
 
@@ -2991,6 +3335,125 @@ class App(QMainWindow):
             self._refresh_running()
 
     # ------------------------------------------------------------------ список
+
+    def _sync_profiles(self) -> None:
+        """Перестроить капсулу профилей по списку контроллера."""
+
+        while self.profiles_layout.count():
+            item = self.profiles_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        self.profile_buttons = {}
+        self.create_profile_button = None
+        self.profile_add_button = None
+
+        profiles = self.controller.get_profiles()
+        if not profiles:
+            button = QPushButton("Создать профиль")
+            button.setObjectName("profileCreateChip")
+            button.setIcon(icons.icon("plus", PROFILE_ACCENT, 13))
+            button.setIconSize(QSize(13, 13))
+            button.setFixedHeight(PROFILE_CHIP_HEIGHT)
+            button.setAccessibleName("Создать профиль")
+            button.setToolTip("Создать профиль")
+            button.clicked.connect(self._on_create_profile)
+            self.profiles_layout.addWidget(button)
+            self.create_profile_button = button
+        else:
+            for position, profile in enumerate(profiles):
+                color = PROFILE_DOT_COLORS[position % len(PROFILE_DOT_COLORS)]
+                chip = ProfileChip(profile.name, color)
+                chip.setToolTip(
+                    f"Профиль «{profile.name}»: состав и настройки"
+                )
+                chip.clicked.connect(
+                    lambda _checked=False, profile_id=profile.id: (
+                        self._on_edit_profile(profile_id)
+                    )
+                )
+                self.profiles_layout.addWidget(chip)
+                self.profile_buttons[profile.id] = chip
+            add_button = round_icon_button(
+                icons.icon("plus", ICON_TEXT, 14), "Создать профиль"
+            )
+            add_button.clicked.connect(self._on_create_profile)
+            self.profiles_layout.addWidget(add_button)
+            self.profile_add_button = add_button
+        self.profiles_plaque.updateGeometry()
+
+    def _on_create_profile(self) -> None:
+        self._open_profile_editor(None)
+
+    def _on_edit_profile(self, profile_id: str) -> None:
+        profile = next(
+            (
+                item
+                for item in self.controller.get_profiles()
+                if item.id == profile_id
+            ),
+            None,
+        )
+        if profile is None:
+            self._log("Профиль не найден")
+            self._sync_profiles()
+            return
+        self._open_profile_editor(profile)
+
+    def _open_profile_editor(self, profile: Profile | None) -> None:
+        dialog = ProfileEditorDialog(
+            self.controller.apps,
+            profile=profile,
+            on_save=self._save_profile_from_editor,
+            on_delete=self._delete_profile_from_editor,
+            on_duplicate=self._duplicate_profile_from_editor,
+            parent=self,
+        )
+        dialog.exec()
+
+    def _save_profile_from_editor(
+        self,
+        profile_id: str | None,
+        name: str,
+        app_ids: list[str],
+        close_unselected: bool,
+    ) -> Profile | None:
+        profile = self.controller.save_profile(
+            name,
+            app_ids,
+            close_unselected,
+            profile_id=profile_id,
+        )
+        if profile is None:
+            self._log(f"Не удалось сохранить профиль «{name}»")
+            return None
+        self._sync_profiles()
+        verb = "Сохранён" if profile_id else "Создан"
+        self._log(
+            f"{verb} профиль: {profile.name} "
+            f"(приложений: {len(profile.app_ids)})"
+        )
+        return profile
+
+    def _delete_profile_from_editor(self, profile_id: str) -> bool:
+        if not self.controller.delete_profile(profile_id):
+            self._log("Не удалось удалить профиль")
+            return False
+        self._sync_profiles()
+        self._log("Профиль удалён")
+        return True
+
+    def _duplicate_profile_from_editor(
+        self, profile_id: str
+    ) -> Profile | None:
+        profile = self.controller.duplicate_profile(profile_id)
+        if profile is None:
+            self._log("Не удалось дублировать профиль")
+            return None
+        self._sync_profiles()
+        self._log(f"Создана копия профиля: {profile.name}")
+        return profile
 
     def _apply_filter(
         self, *, take_snapshot: bool = False, sync_chips: bool = True

@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +80,19 @@ APP_STATE_DEFAULTS: dict[str, Any] = {
 }
 APP_STATUS_FIELDS = ("favorite", "hidden", "locked", "run_as_admin")
 MAX_APP_NAME_LENGTH = 200
+
+# Профили: именованные наборы приложений. Порядок в списке задаёт порядок
+# показа; поле order нормализуется в 0..N-1. app_ids чистятся от нестроковых
+# и повторяющихся значений, несуществующие id убирает контроллер после загрузки.
+PROFILE_NAME_MAX_LENGTH = 80
+PROFILE_ID_MAX_LENGTH = 64
+PROFILE_DEFAULTS: dict[str, Any] = {
+    "id": "",
+    "name": "",
+    "app_ids": [],
+    "close_unselected": True,
+    "order": 0,
+}
 
 DEFAULT_APPS_CONFIG: dict[str, Any] = {
     "manual_apps": [],
@@ -249,6 +263,80 @@ def set_app_state_value(
     return True
 
 
+def normalize_profiles(value: Any) -> list[dict[str, Any]]:
+    """Профили: список словарей с известными полями и правильными типами.
+
+    Мусор отбрасывается, отсутствующий/повторный id заменяется новым,
+    пустое имя — «Профиль», app_ids дедуплицируются с сохранением порядка.
+    Профили сортируются по order и получают последовательные номера.
+    """
+
+    if not isinstance(value, list):
+        return []
+
+    seen_ids: set[str] = set()
+    prepared: list[tuple[int, int, dict[str, Any]]] = []
+    for index, raw in enumerate(value):
+        if not isinstance(raw, dict):
+            continue
+
+        raw_id = raw.get("id")
+        profile_id = raw_id.strip() if isinstance(raw_id, str) else ""
+        profile_id = profile_id[:PROFILE_ID_MAX_LENGTH]
+        if not profile_id or profile_id in seen_ids:
+            profile_id = f"profile-{uuid.uuid4().hex[:12]}"
+            while profile_id in seen_ids:
+                profile_id = f"profile-{uuid.uuid4().hex[:12]}"
+        seen_ids.add(profile_id)
+
+        raw_name = raw.get("name")
+        name = raw_name.strip() if isinstance(raw_name, str) else ""
+        name = name[:PROFILE_NAME_MAX_LENGTH]
+        if not name:
+            name = "Профиль"
+
+        app_ids: list[str] = []
+        raw_apps = raw.get("app_ids")
+        if isinstance(raw_apps, list):
+            for item in raw_apps:
+                if not isinstance(item, str):
+                    continue
+                app_id = item.strip()
+                if app_id and app_id not in app_ids:
+                    app_ids.append(app_id)
+
+        close_unselected = raw.get("close_unselected", True)
+        if type(close_unselected) is not bool:
+            close_unselected = True
+
+        raw_order = raw.get("order", index)
+        order = (
+            raw_order
+            if isinstance(raw_order, int) and not isinstance(raw_order, bool)
+            else index
+        )
+        prepared.append(
+            (
+                order,
+                index,
+                {
+                    "id": profile_id,
+                    "name": name,
+                    "app_ids": app_ids,
+                    "close_unselected": close_unselected,
+                    "order": order,
+                },
+            )
+        )
+
+    prepared.sort(key=lambda item: (item[0], item[1]))
+    result: list[dict[str, Any]] = []
+    for order, (_ignored_order, _ignored_index, profile) in enumerate(prepared):
+        profile["order"] = order
+        result.append(profile)
+    return result
+
+
 def normalize_geometry(value: Any) -> str:
     """Геометрия окна: base64-строка от Qt или пустая строка.
 
@@ -339,6 +427,7 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     normalized["app_state"] = normalize_app_state(
         normalized.get("app_state")
     )
+    normalized["profiles"] = normalize_profiles(normalized.get("profiles"))
 
     version = normalized.get("schema_version")
     if (

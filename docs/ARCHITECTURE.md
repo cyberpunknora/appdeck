@@ -74,6 +74,7 @@ main.py
 ```python
 apps: list[AppInfo]                # результаты поиска + app_state
 selected_ids: set[str]
+profiles: list[Profile]            # именованные наборы приложений
 settings: dict[str, Any]
 busy: bool
 last_refresh_at: datetime | None   # возраст кэша для подписи у кнопки
@@ -100,6 +101,11 @@ is_listed(target, args=())    # есть ли такая запись в спи�
 add_running_apps(entries)     # импорт выбранных, аргументы сохраняются
 ui_settings()                 # настройки интерфейса с умолчаниями
 set_ui_setting(key, value)    # изменить и сразу сохранить
+get_profiles()                # копия списка профилей
+profile(profile_id)           # Profile по id или None
+save_profile(name, app_ids, close_unselected=True, *, profile_id=None)
+delete_profile(profile_id)
+duplicate_profile(profile_id)
 sort_apps(apps, ...)          # сортировка списка (name/status/check/path)
 set_app_status(id, key, bool) # favorite/hidden/locked/run_as_admin + сохранить
 rename_app(id, name)          # пользовательское имя + сохранить
@@ -149,9 +155,12 @@ key="name", descending=False, running_ids=(), pinned=False)` (и метод
 @dataclass
 class ControllerEvent:
     kind: str          # "apps" | "result" | "error" | "log" | "busy"
-                       # | "app_action"
+                       # | "app_action" | "snapshot" | "profiles"
     payload: Any
 ```
+
+`profiles` приходит после сохранения/удаления/дублирования профиля и после
+загрузки приложений, если из профилей вычищены несуществующие id.
 
 `app_action` — результат быстрого действия над одной строкой:
 `{app_id, action: "launch"|"close", busy: bool, ok: bool, message: str}`.
@@ -176,14 +185,19 @@ GUI опрашивает очередь через `root.after`. При пере
   `details_open`, `filters_open`, `active_filter`, `sort`,
   `geometry`), удаляет
   устаревшие ключи прежних групп и
-  раскладки, нормализует `app_state`, отбрасывает значения неверного
-  типа, сохраняет незнакомые ключи и не понижает `schema_version`
-  (`SETTINGS_SCHEMA_VERSION = 1`). `load_settings()` остаётся «сырым»:
-  нормализация — забота контроллера.
+  раскладки, нормализует `app_state` и `profiles`, отбрасывает значения
+  неверного типа, сохраняет незнакомые ключи и не понижает
+  `schema_version` (`SETTINGS_SCHEMA_VERSION = 1`). `load_settings()`
+  остаётся «сырым»: нормализация — забота контроллера.
 - `app_state` — словарь `{app_id: {favorite, hidden, locked, run_as_admin,
   name}}`, только известные статусы и непустые имена; умолчания не пишутся,
   пустые записи удаляются (`get_app_state`, `set_app_state_value`,
   `normalize_app_state`).
+- `profiles` — список `{id, name, app_ids, close_unselected, order}`:
+  `normalize_profiles()` отбрасывает мусор, чинит пустые/повторные id и
+  пустые имена, дедуплицирует `app_ids`, сортирует по `order` и
+  перенумеровывает 0..N-1. Несуществующие id приложений убирает
+  контроллер после загрузки списка.
 - `load_apps_config()` / `save_apps_config()`.
 - `add_manual_app(entry)` с обновлением существующей записи по
   `(target, args)` вместо создания дубликата. Контроллер вызывает его только
@@ -1280,12 +1294,26 @@ Qt, Tkinter остаётся запасным до релиза. Контрол�
 
 ### Профили
 
-- `Profile`: id, name, `app_ids`, `close_unselected` (по умолчанию true).
-- Хранение в `settings.json` → `profiles`; несуществующие id очищаются.
-- Кнопки профилей — в верхней панели; запуск идёт через общий `run()`,
-  поэтому правила закрытия, защиты и UAC не дублируются.
-- Редактор: имя, поиск и галочки приложений, «Закрывать невыбранные»,
-  сохранить/удалить/дублировать.
+- `Profile`: id, name, `app_ids` (порядок сохраняется), `close_unselected`
+  (по умолчанию true), `order`. Хранение — `settings.json` → `profiles`.
+- `AppController` загружает профили при старте; после загрузки приложений
+  вычищает из `app_ids` несуществующие id, сохраняет файл и испускает
+  `profiles`, если что-то изменилось. `save_profile` создаёт/обновляет
+  профиль (пустое имя и неверные типы отклоняются, id приложений после
+  загрузки фильтруются), `delete_profile` удаляет и перенумеровывает,
+  `duplicate_profile` делает копию с уникальным именем «Имя (копия)»,
+  «Имя (копия 2)». При ошибке записи изменения откатываются.
+- Капсула профилей — вторая строка после «Фильтров»: без профилей одна
+  кнопка «Создать профиль»; с профилями — `ProfileChip` (цветная точка по
+  позиции + имя) и круглая «+». Нажатие открывает `ProfileEditorDialog`
+  (в шаге 16 запуска ещё нет; в шаге 17 клик начнёт запускать профиль, а
+  редактор откроется по ПКМ).
+- Редактор: имя (обязательное, inline-ошибка), поиск и список приложений
+  с галочками (скрытые видны для явного включения), «Закрывать
+  невыбранные», сохранить/отмена/удалить (с подтверждением)/дублировать
+  (переключает диалог на созданную копию).
+- Запуск профиля (шаг 17) пойдёт через общий `run()`, поэтому правила
+  закрытия, защиты и UAC не дублируются.
 
 ### Этапы
 

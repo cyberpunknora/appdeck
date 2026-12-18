@@ -16,6 +16,7 @@ from storage import (
     MAX_APP_NAME_LENGTH,
     MAX_COLUMN_WIDTH,
     MIN_COLUMN_WIDTH,
+    PROFILE_NAME_MAX_LENGTH,
     SETTINGS_SCHEMA_VERSION,
     StorageError,
     UI_DEFAULTS,
@@ -26,6 +27,7 @@ from storage import (
     load_settings,
     normalize_app_state,
     normalize_column_widths,
+    normalize_profiles,
     normalize_settings,
     remove_manual_app,
     save_apps_config,
@@ -492,6 +494,118 @@ class AppStateTest(unittest.TestCase):
         )
 
         self.assertEqual(normalized["app_state"], {"a": {"locked": True}})
+
+
+class ProfileStorageTest(unittest.TestCase):
+    def test_settings_get_empty_profiles_list(self) -> None:
+        self.assertEqual(normalize_settings({})["profiles"], [])
+
+    def test_valid_profiles_are_normalized(self) -> None:
+        raw = [
+            {
+                "id": "work",
+                "name": "  Работа  ",
+                "app_ids": ["chrome", "notepad", "chrome", "", 3],
+                "close_unselected": False,
+                "order": 1,
+            },
+            {
+                "id": "study",
+                "name": "Учёба",
+                "app_ids": ["word"],
+                "order": 0,
+                "ignored": True,
+            },
+        ]
+
+        profiles = normalize_profiles(raw)
+
+        self.assertEqual(
+            profiles,
+            [
+                {
+                    "id": "study",
+                    "name": "Учёба",
+                    "app_ids": ["word"],
+                    "close_unselected": True,
+                    "order": 0,
+                },
+                {
+                    "id": "work",
+                    "name": "Работа",
+                    "app_ids": ["chrome", "notepad"],
+                    "close_unselected": False,
+                    "order": 1,
+                },
+            ],
+        )
+        self.assertEqual(normalize_settings({"profiles": raw})["profiles"], profiles)
+
+    def test_broken_profiles_value_gives_empty_list(self) -> None:
+        for raw in (None, "profiles", {"id": "x"}, [None, 5, "x"]):
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_profiles(raw), [])
+
+    def test_missing_and_duplicate_ids_are_replaced(self) -> None:
+        profiles = normalize_profiles(
+            [
+                {"name": "Без id", "app_ids": ["a"]},
+                {"id": "dup", "name": "Первый"},
+                {"id": "dup", "name": "Второй"},
+                {"id": "  ", "name": "Пустой id"},
+            ]
+        )
+
+        ids = [profile["id"] for profile in profiles]
+        self.assertEqual(len(ids), 4)
+        self.assertEqual(len(set(ids)), 4)
+        self.assertTrue(all(ids))
+        self.assertEqual(ids[1], "dup")
+        self.assertEqual(profiles[2]["name"], "Второй")
+
+    def test_names_are_trimmed_bounded_and_never_empty(self) -> None:
+        long_name = "Я" * (PROFILE_NAME_MAX_LENGTH + 20)
+        profiles = normalize_profiles(
+            [
+                {"id": "a", "name": "   "},
+                {"id": "b", "name": 42},
+                {"id": "c", "name": long_name},
+            ]
+        )
+
+        self.assertEqual(profiles[0]["name"], "Профиль")
+        self.assertEqual(profiles[1]["name"], "Профиль")
+        self.assertEqual(len(profiles[2]["name"]), PROFILE_NAME_MAX_LENGTH)
+
+    def test_close_unselected_defaults_to_true_on_bad_type(self) -> None:
+        profiles = normalize_profiles(
+            [
+                {"id": "a", "name": "A", "close_unselected": "нет"},
+                {"id": "b", "name": "B", "close_unselected": 0},
+                {"id": "c", "name": "C", "close_unselected": False},
+            ]
+        )
+
+        self.assertIs(profiles[0]["close_unselected"], True)
+        self.assertIs(profiles[1]["close_unselected"], True)
+        self.assertIs(profiles[2]["close_unselected"], False)
+
+    def test_order_is_sorted_and_reindexed(self) -> None:
+        profiles = normalize_profiles(
+            [
+                {"id": "late", "name": "Поздний", "order": 10},
+                {"id": "no-order", "name": "Без номера"},
+                {"id": "first", "name": "Первый", "order": 0},
+            ]
+        )
+
+        self.assertEqual(
+            [profile["id"] for profile in profiles],
+            ["first", "no-order", "late"],
+        )
+        self.assertEqual(
+            [profile["order"] for profile in profiles], [0, 1, 2]
+        )
 
 
 class AppsConfigTest(StorageTestBase):

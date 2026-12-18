@@ -50,6 +50,7 @@ from controller import (  # noqa: E402
     AppController,
     ControllerEvent,
     ManualAppError,
+    Profile,
     StatusSnapshot,
     app_matches_search,
     matches_filter,
@@ -85,6 +86,7 @@ from gui_qt import (  # noqa: E402
     AppTableModel,
     AppTableView,
     HISTORY_LIMIT,
+    ProfileEditorDialog,
     RunningAppsDialog,
     SettingsDialog,
     action_icon_color,
@@ -98,6 +100,7 @@ from gui_qt import (  # noqa: E402
     refresh_tooltip,
     status_aggregate,
 )
+from ui.widgets import PROFILE_CHIP_HEIGHT, ProfileChip as ProfileChipWidget  # noqa: E402
 from ui.app_icons import AppIconCache  # noqa: E402
 from ui.widgets import PLAQUE_HEIGHT, ROUND_BUTTON_SIZE  # noqa: E402
 
@@ -127,6 +130,8 @@ class FakeController:
         self.runs = 0
         self.stops = 0
         self.plan = PlanPreview()
+        self.profiles: list[Profile] = []
+        self._profile_counter = 0
 
     def start(self) -> bool:
         return False
@@ -448,6 +453,74 @@ class FakeController:
     def save_settings(self) -> bool:
         self.saved += 1
         return True
+
+    def get_profiles(self) -> list[Profile]:
+        return list(self.profiles)
+
+    def _new_profile_id(self) -> str:
+        self._profile_counter += 1
+        return f"profile-test-{self._profile_counter}"
+
+    def save_profile(
+        self,
+        name: str,
+        app_ids: Iterable[str],
+        close_unselected: bool = True,
+        *,
+        profile_id: str | None = None,
+    ) -> Profile | None:
+        clean = name.strip()
+        if not clean:
+            return None
+        ids = tuple(dict.fromkeys(str(item) for item in app_ids))
+        if profile_id is not None:
+            for index, item in enumerate(self.profiles):
+                if item.id == profile_id:
+                    updated = replace(
+                        item,
+                        name=clean,
+                        app_ids=ids,
+                        close_unselected=close_unselected,
+                    )
+                    self.profiles[index] = updated
+                    return updated
+            return None
+        created = Profile(
+            id=self._new_profile_id(),
+            name=clean,
+            app_ids=ids,
+            close_unselected=close_unselected,
+            order=len(self.profiles),
+        )
+        self.profiles.append(created)
+        return created
+
+    def delete_profile(self, profile_id: str) -> bool:
+        if not any(item.id == profile_id for item in self.profiles):
+            return False
+        self.profiles = [
+            replace(item, order=position)
+            for position, item in enumerate(
+                item for item in self.profiles if item.id != profile_id
+            )
+        ]
+        return True
+
+    def duplicate_profile(self, profile_id: str) -> Profile | None:
+        source = next(
+            (item for item in self.profiles if item.id == profile_id), None
+        )
+        if source is None:
+            return None
+        copy = Profile(
+            id=self._new_profile_id(),
+            name=f"{source.name} (копия)",
+            app_ids=source.app_ids,
+            close_unselected=source.close_unselected,
+            order=len(self.profiles),
+        )
+        self.profiles.append(copy)
+        return copy
 
     def launch_one(self, app_id: str) -> bool:
         if self.busy or app_id in self.actions_busy:
@@ -4068,6 +4141,316 @@ class RunningAppsDialogTest(unittest.TestCase):
         try:
             self.assertEqual(dialog.reload_shortcut.key(), QKeySequence("F5"))
             self.assertTrue(dialog.reload_shortcut.isEnabled())
+        finally:
+            dialog.deleteLater()
+
+
+class ProfileCapsuleTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.controller = FakeController(APPS)
+        self.window = App(self.controller)  # type: ignore[arg-type]
+
+    def tearDown(self) -> None:
+        self.window.close()
+        self.window.deleteLater()
+
+    def test_empty_state_shows_create_button(self) -> None:
+        button = self.window.create_profile_button
+        self.assertIsNotNone(button)
+        assert button is not None
+        self.assertEqual(button.text(), "Создать профиль")
+        self.assertEqual(button.objectName(), "profileCreateChip")
+        self.assertEqual(self.window.profile_buttons, {})
+        self.assertIsNone(self.window.profile_add_button)
+        self.assertEqual(
+            self.window.profiles_plaque.height(), COMMAND_PLAQUE_HEIGHT
+        )
+
+    def test_filled_state_shows_profile_chips_and_add_button(self) -> None:
+        self.controller.profiles = [
+            Profile("p1", "Работа", ("one",), True, 0),
+            Profile("p2", "Учёба", ("two",), False, 1),
+        ]
+
+        self.window._sync_profiles()
+
+        self.assertIsNone(self.window.create_profile_button)
+        self.assertEqual(
+            list(self.window.profile_buttons), ["p1", "p2"]
+        )
+        chip = self.window.profile_buttons["p1"]
+        self.assertIsInstance(chip, ProfileChipWidget)
+        self.assertEqual(chip.caption_label.text(), "Работа")
+        self.assertEqual(chip.height(), PROFILE_CHIP_HEIGHT)
+        self.assertIn("2e6bf5", chip.dot.styleSheet())
+        self.assertNotEqual(
+            self.window.profile_buttons["p1"].dot.styleSheet(),
+            self.window.profile_buttons["p2"].dot.styleSheet(),
+        )
+        add_button = self.window.profile_add_button
+        self.assertIsNotNone(add_button)
+        assert add_button is not None
+        self.assertEqual(add_button.toolTip(), "Создать профиль")
+        chips = self.window.profiles_plaque.findChildren(ProfileChipWidget)
+        self.assertEqual(len(chips), 2)
+
+    def test_profiles_event_rebuilds_capsule(self) -> None:
+        self.controller.profiles = [Profile("p1", "Работа", ("one",))]
+        self.window._handle_event(ControllerEvent("profiles", None))
+        self.assertEqual(list(self.window.profile_buttons), ["p1"])
+
+        self.controller.profiles = []
+        self.window._handle_event(ControllerEvent("profiles", None))
+        self.assertIsNotNone(self.window.create_profile_button)
+        self.assertEqual(self.window.profile_buttons, {})
+
+    def test_clicking_profile_chip_opens_editor(self) -> None:
+        self.controller.profiles = [Profile("p1", "Работа", ("one",))]
+        self.window._sync_profiles()
+
+        with patch.object(self.window, "_open_profile_editor") as opener:
+            self.window.profile_buttons["p1"].click()
+        opener.assert_called_once()
+        opened = opener.call_args.args[0]
+        self.assertEqual(opened.id, "p1")
+
+    def test_create_button_opens_empty_editor(self) -> None:
+        with patch.object(self.window, "_open_profile_editor") as opener:
+            assert self.window.create_profile_button is not None
+            self.window.create_profile_button.click()
+        opener.assert_called_once_with(None)
+
+    def test_editor_callbacks_update_capsule(self) -> None:
+        created = self.window._save_profile_from_editor(
+            None, "Работа", ["one"], False
+        )
+        assert created is not None
+        self.assertEqual(list(self.window.profile_buttons), [created.id])
+        self.assertEqual(created.app_ids, ("one",))
+        self.assertIs(created.close_unselected, False)
+
+        copy = self.window._duplicate_profile_from_editor(created.id)
+        assert copy is not None
+        self.assertEqual(
+            list(self.window.profile_buttons), [created.id, copy.id]
+        )
+
+        self.assertTrue(self.window._delete_profile_from_editor(copy.id))
+        self.assertEqual(list(self.window.profile_buttons), [created.id])
+
+
+class ProfileEditorDialogTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def make_dialog(
+        self,
+        profile: Profile | None = None,
+        apps: list[AppInfo] | None = None,
+        on_save: Any = None,
+        on_delete: Any = None,
+        on_duplicate: Any = None,
+    ) -> ProfileEditorDialog:
+        return ProfileEditorDialog(
+            apps if apps is not None else APPS,
+            profile=profile,
+            on_save=on_save,
+            on_delete=on_delete,
+            on_duplicate=on_duplicate,
+        )
+
+    def test_new_profile_dialog_defaults(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            self.assertEqual(dialog.windowTitle(), "Новый профиль")
+            self.assertEqual(dialog.app_list.count(), 2)
+            self.assertTrue(dialog.close_unselected_checkbox.isChecked())
+            self.assertTrue(dialog.delete_button.isHidden())
+            self.assertFalse(dialog.duplicate_button.isEnabled())
+            self.assertIsNone(dialog.profile_id)
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
+        finally:
+            dialog.deleteLater()
+
+    def test_existing_profile_is_prefilled(self) -> None:
+        profile = Profile("p1", "Работа", ("two",), False, 0)
+        dialog = self.make_dialog(profile)
+        try:
+            self.assertEqual(dialog.windowTitle(), "Профиль")
+            self.assertEqual(dialog.name_edit.text(), "Работа")
+            self.assertFalse(dialog.close_unselected_checkbox.isChecked())
+            self.assertEqual(
+                dialog.app_list.item(0).checkState(),
+                Qt.CheckState.Unchecked,
+            )
+            self.assertEqual(
+                dialog.app_list.item(1).checkState(),
+                Qt.CheckState.Checked,
+            )
+            self.assertFalse(dialog.delete_button.isHidden())
+            self.assertTrue(dialog.duplicate_button.isEnabled())
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
+        finally:
+            dialog.deleteLater()
+
+    def test_search_hides_non_matching_apps(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            dialog.search_edit.setText("chrome")
+            self.assertTrue(dialog.app_list.item(0).isHidden())
+            self.assertFalse(dialog.app_list.item(1).isHidden())
+
+            dialog.search_edit.setText("блок")
+            self.assertFalse(dialog.app_list.item(0).isHidden())
+            self.assertTrue(dialog.app_list.item(1).isHidden())
+
+            dialog.search_edit.setText("")
+            self.assertFalse(dialog.app_list.item(0).isHidden())
+            self.assertFalse(dialog.app_list.item(1).isHidden())
+        finally:
+            dialog.deleteLater()
+
+    def test_hidden_app_is_listed_for_explicit_selection(self) -> None:
+        apps = [
+            *APPS,
+            AppInfo(id="secret", name="Скрытая", target=MISSING_TARGET, hidden=True),
+        ]
+        dialog = self.make_dialog(apps=apps)
+        try:
+            self.assertEqual(dialog.app_list.count(), 3)
+            item = dialog.app_list.item(2)
+            self.assertIsNotNone(item)
+            self.assertIn("Скрыт", item.toolTip())
+            item.setCheckState(Qt.CheckState.Checked)
+            self.assertEqual(dialog._selected_app_ids(), ["secret"])
+        finally:
+            dialog.deleteLater()
+
+    def test_empty_name_shows_error_and_does_not_save(self) -> None:
+        calls: list[Any] = []
+        dialog = self.make_dialog(on_save=lambda *args: calls.append(args))
+        try:
+            dialog.name_edit.setText("   ")
+            dialog._on_save_clicked()
+            self.assertFalse(dialog.error_label.isHidden())
+            self.assertIn("название", dialog.error_label.text().lower())
+            self.assertEqual(calls, [])
+            self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+
+    def test_save_passes_name_apps_and_flag(self) -> None:
+        calls: list[Any] = []
+
+        def on_save(profile_id, name, app_ids, close_unselected):
+            calls.append((profile_id, name, app_ids, close_unselected))
+            return Profile("p1", name, tuple(app_ids), close_unselected)
+
+        dialog = self.make_dialog(on_save=on_save)
+        try:
+            dialog.name_edit.setText("  Работа  ")
+            dialog.app_list.item(1).setCheckState(Qt.CheckState.Checked)
+            dialog.close_unselected_checkbox.setChecked(False)
+            dialog._on_save_clicked()
+            self.assertEqual(
+                calls,
+                [(None, "Работа", ["two"], False)],
+            )
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+
+    def test_save_failure_keeps_dialog_open(self) -> None:
+        dialog = self.make_dialog(on_save=lambda *_args: None)
+        try:
+            dialog.name_edit.setText("Работа")
+            dialog._on_save_clicked()
+            self.assertFalse(dialog.error_label.isHidden())
+            self.assertIn("Не удалось", dialog.error_label.text())
+            self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+
+    def test_delete_requires_confirmation(self) -> None:
+        profile = Profile("p1", "Работа", ("one",), True, 0)
+        deleted: list[str] = []
+        dialog = self.make_dialog(
+            profile, on_delete=lambda pid: deleted.append(pid) or True
+        )
+        try:
+            with patch(
+                "gui_qt.QMessageBox.question",
+                return_value=QMessageBox.StandardButton.No,
+            ):
+                dialog._on_delete_clicked()
+            self.assertEqual(deleted, [])
+            self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
+
+            with patch(
+                "gui_qt.QMessageBox.question",
+                return_value=QMessageBox.StandardButton.Yes,
+            ) as question:
+                dialog._on_delete_clicked()
+            question.assert_called_once()
+            self.assertEqual(deleted, ["p1"])
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+
+    def test_duplicate_loads_copy_into_dialog(self) -> None:
+        source = Profile("p1", "Работа", ("one",), False, 0)
+        copy = Profile("p2", "Работа (копия)", ("two",), True, 1)
+        duplicated: list[str] = []
+        dialog = self.make_dialog(
+            source,
+            on_duplicate=lambda pid: (
+                duplicated.append(pid) or copy
+            ),
+        )
+        try:
+            dialog._on_duplicate_clicked()
+            self.assertEqual(duplicated, ["p1"])
+            self.assertEqual(dialog.profile_id, "p2")
+            self.assertEqual(dialog.name_edit.text(), "Работа (копия)")
+            self.assertTrue(dialog.close_unselected_checkbox.isChecked())
+            self.assertEqual(
+                dialog.app_list.item(0).checkState(),
+                Qt.CheckState.Unchecked,
+            )
+            self.assertEqual(
+                dialog.app_list.item(1).checkState(),
+                Qt.CheckState.Checked,
+            )
+            self.assertFalse(dialog.delete_button.isHidden())
+        finally:
+            dialog.deleteLater()
+
+    def test_duplicate_is_noop_for_new_profile(self) -> None:
+        called: list[str] = []
+        dialog = self.make_dialog(
+            on_duplicate=lambda pid: called.append(pid)
+        )
+        try:
+            dialog._on_duplicate_clicked()
+            self.assertEqual(called, [])
+            self.assertIsNone(dialog.profile_id)
+        finally:
+            dialog.deleteLater()
+
+    def test_checkbox_changes_count(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            dialog.app_list.item(0).setCheckState(Qt.CheckState.Checked)
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
+            dialog.app_list.item(1).setCheckState(Qt.CheckState.Checked)
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 2")
+            dialog.app_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
         finally:
             dialog.deleteLater()
 

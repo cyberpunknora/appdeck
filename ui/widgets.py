@@ -22,6 +22,8 @@ ROUND_BUTTON_SIZE = 30
 PLAQUE_PADDING = 3
 PLAQUE_HEIGHT = ROUND_BUTTON_SIZE + PLAQUE_PADDING * 2
 BUTTON_ICON_SIZE = 16
+PROFILE_CHIP_HEIGHT = 30
+PROFILE_DOT_SIZE = 7
 
 
 def round_icon_button(icon: QIcon, tooltip: str) -> QToolButton:
@@ -64,6 +66,52 @@ class IconPlaque(QFrame):
             button.setFixedSize(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
             layout.addWidget(button)
         self.setFixedHeight(PLAQUE_HEIGHT)
+
+
+class ProfileChip(QPushButton):
+    """Кнопка профиля: цветная точка и имя в скруглённой пилюле."""
+
+    def __init__(
+        self,
+        name: str,
+        color: str,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.profile_name = name
+        self.setObjectName("profileChip")
+        self.setAccessibleName(name)
+        self.setFixedHeight(PROFILE_CHIP_HEIGHT)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(9, 0, 9, 0)
+        layout.setSpacing(6)
+        self.dot = QLabel()
+        self.dot.setObjectName("profileDot")
+        self.dot.setFixedSize(PROFILE_DOT_SIZE, PROFILE_DOT_SIZE)
+        self.dot.setStyleSheet(
+            f"background-color: {color}; border-radius: "
+            f"{PROFILE_DOT_SIZE // 2}px;"
+        )
+        self.caption_label = QLabel(name)
+        self.caption_label.setObjectName("profileChipCaption")
+        for label in (self.dot, self.caption_label):
+            label.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
+        layout.addWidget(self.dot)
+        layout.addWidget(self.caption_label)
+        self.setToolTip(f"Профиль «{name}»")
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        layout = self.layout()
+        if layout is None:
+            return hint
+        layout_hint = layout.sizeHint()
+        return QSize(
+            max(hint.width(), layout_hint.width()),
+            max(hint.height(), layout_hint.height()),
+        )
 
 
 class FilterChip(QPushButton):

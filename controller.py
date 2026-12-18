@@ -17,6 +17,7 @@ import os
 import queue
 import threading
 import unicodedata
+import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -75,11 +76,63 @@ class ControllerEvent:
     """Событие контроллера для представления.
 
     kind: "apps" | "result" | "error" | "log" | "busy" | "app_action" |
-    "snapshot".
+    "snapshot" | "profiles".
     """
 
     kind: str
     payload: Any = None
+
+
+@dataclass(frozen=True)
+class Profile:
+    """Именованный набор приложений для запуска одним действием.
+
+    ``app_ids`` хранятся в порядке выбора; ``close_unselected`` — закрывать
+    ли приложения вне профиля; ``order`` — позиция в списке профилей.
+    """
+
+    id: str
+    name: str
+    app_ids: tuple[str, ...] = ()
+    close_unselected: bool = True
+    order: int = 0
+
+
+def _profile_from_dict(raw: dict[str, Any]) -> Profile:
+    """Profile из уже нормализованного storage словаря."""
+
+    return Profile(
+        id=str(raw.get("id", "")),
+        name=str(raw.get("name", "")),
+        app_ids=tuple(str(item) for item in raw.get("app_ids", [])),
+        close_unselected=bool(raw.get("close_unselected", True)),
+        order=int(raw.get("order", 0)),
+    )
+
+
+def _profile_to_dict(profile: Profile) -> dict[str, Any]:
+    """Словарь профиля для settings.json."""
+
+    return {
+        "id": profile.id,
+        "name": profile.name,
+        "app_ids": list(profile.app_ids),
+        "close_unselected": profile.close_unselected,
+        "order": profile.order,
+    }
+
+
+def _copy_profile_name(base: str, used: set[str]) -> str:
+    """Уникальное имя копии профиля: «Имя (копия)», «Имя (копия 2)»…"""
+
+    counter = 1
+    while True:
+        suffix = " (копия)" if counter == 1 else f" (копия {counter})"
+        room = storage.PROFILE_NAME_MAX_LENGTH - len(suffix)
+        candidate = base[: max(1, room)].rstrip() + suffix
+        if candidate.casefold() not in used:
+            return candidate
+        counter += 1
 
 
 @dataclass(frozen=True)
@@ -316,6 +369,8 @@ class AppController:
             storage.load_settings(self.settings_path)
         )
         self.selected_ids: set[str] = self._load_selection()
+        self.profiles: list[Profile] = self._load_profiles()
+        self._apps_loaded = False
         self._base_apps: list[AppInfo] = []
         self.apps: list[AppInfo] = []
         self.busy = False
@@ -374,11 +429,27 @@ class AppController:
                 # явного выбора: старая галочка не должна закрыть их молча.
                 hidden_ids = {app.id for app in self.apps if app.hidden}
                 self.selected_ids -= hidden_ids
+                pruned_profiles = [
+                    replace(
+                        profile,
+                        app_ids=tuple(
+                            app_id
+                            for app_id in profile.app_ids
+                            if app_id in valid_ids
+                        ),
+                    )
+                    for profile in self.profiles
+                ]
+                profiles_changed = pruned_profiles != self.profiles
+                self.profiles = pruned_profiles
+                self._apps_loaded = True
                 self.last_refresh_at = refreshed_at
 
             self.save_settings()
             self._emit("log", f"Загружено приложений: {len(self.apps)}")
             self._emit("apps", list(self.apps))
+            if profiles_changed:
+                self._emit("profiles", list(self.profiles))
             self._set_idle()
 
         self._spawn(worker)
@@ -1309,6 +1380,165 @@ class AppController:
             ),
         }
 
+    # --------------------------------------------------------------- профили
+
+    def get_profiles(self) -> list[Profile]:
+        """Копия списка профилей в порядке показа."""
+
+        with self._lock:
+            return list(self.profiles)
+
+    def profile(self, profile_id: str) -> Profile | None:
+        """Профиль по id или None."""
+
+        with self._lock:
+            return next(
+                (item for item in self.profiles if item.id == profile_id),
+                None,
+            )
+
+    def save_profile(
+        self,
+        name: str,
+        app_ids: Iterable[str],
+        close_unselected: bool = True,
+        *,
+        profile_id: str | None = None,
+    ) -> Profile | None:
+        """Создать новый профиль или обновить существующий.
+
+        None — пустое имя, неверный тип или неизвестный profile_id.
+        После загрузки приложений несуществующие app_ids отбрасываются;
+        порядок выбранных приложений сохраняется.
+        """
+
+        if not isinstance(name, str) or type(close_unselected) is not bool:
+            return None
+        clean_name = name.strip()[: storage.PROFILE_NAME_MAX_LENGTH]
+        if not clean_name:
+            return None
+        if isinstance(app_ids, str):
+            return None
+        try:
+            raw_ids = list(app_ids)
+        except TypeError:
+            return None
+        ids: list[str] = []
+        for item in raw_ids:
+            if not isinstance(item, str):
+                continue
+            app_id = item.strip()
+            if app_id and app_id not in ids:
+                ids.append(app_id)
+
+        with self._lock:
+            if self._apps_loaded:
+                valid_ids = {app.id for app in self.apps}
+                ids = [app_id for app_id in ids if app_id in valid_ids]
+            if profile_id is not None:
+                index = next(
+                    (
+                        position
+                        for position, item in enumerate(self.profiles)
+                        if item.id == profile_id
+                    ),
+                    None,
+                )
+                if index is None:
+                    return None
+                previous = self.profiles[index]
+                updated = Profile(
+                    id=previous.id,
+                    name=clean_name,
+                    app_ids=tuple(ids),
+                    close_unselected=close_unselected,
+                    order=previous.order,
+                )
+                new_profiles = list(self.profiles)
+                new_profiles[index] = updated
+            else:
+                updated = Profile(
+                    id=self._new_profile_id(),
+                    name=clean_name,
+                    app_ids=tuple(ids),
+                    close_unselected=close_unselected,
+                    order=len(self.profiles),
+                )
+                new_profiles = [*self.profiles, updated]
+            if not self._commit_profiles(new_profiles):
+                return None
+        self._emit("profiles", list(new_profiles))
+        return updated
+
+    def delete_profile(self, profile_id: str) -> bool:
+        """Удалить профиль. False — не найден или не удалось сохранить."""
+
+        with self._lock:
+            if not any(item.id == profile_id for item in self.profiles):
+                return False
+            remaining = [
+                replace(item, order=position)
+                for position, item in enumerate(
+                    item for item in self.profiles if item.id != profile_id
+                )
+            ]
+            if not self._commit_profiles(remaining):
+                return False
+        self._emit("profiles", list(remaining))
+        return True
+
+    def duplicate_profile(self, profile_id: str) -> Profile | None:
+        """Создать копию профиля с уникальным именем в конце списка."""
+
+        with self._lock:
+            source = next(
+                (item for item in self.profiles if item.id == profile_id),
+                None,
+            )
+            if source is None:
+                return None
+            used = {item.name.casefold() for item in self.profiles}
+            copy = Profile(
+                id=self._new_profile_id(),
+                name=_copy_profile_name(source.name, used),
+                app_ids=source.app_ids,
+                close_unselected=source.close_unselected,
+                order=len(self.profiles),
+            )
+            new_profiles = [*self.profiles, copy]
+            if not self._commit_profiles(new_profiles):
+                return None
+        self._emit("profiles", list(new_profiles))
+        return copy
+
+    def _load_profiles(self) -> list[Profile]:
+        raw = self.settings.get("profiles")
+        if not isinstance(raw, list):
+            return []
+        return [
+            _profile_from_dict(item)
+            for item in raw
+            if isinstance(item, dict)
+        ]
+
+    def _new_profile_id(self) -> str:
+        existing = {item.id for item in self.profiles}
+        while True:
+            profile_id = f"profile-{uuid.uuid4().hex[:12]}"
+            if profile_id not in existing:
+                return profile_id
+
+    def _commit_profiles(self, profiles: list[Profile]) -> bool:
+        previous = self.profiles
+        self.profiles = list(profiles)
+        if self.save_settings():
+            return True
+        self.profiles = previous
+        self.settings["profiles"] = [
+            _profile_to_dict(item) for item in previous
+        ]
+        return False
+
     # -------------------------------------------------------------- настройки
 
     def ui_settings(self) -> dict[str, Any]:
@@ -1370,6 +1600,9 @@ class AppController:
 
         with self._lock:
             self.settings["selected_ids"] = sorted(self.selected_ids)
+            self.settings["profiles"] = [
+                _profile_to_dict(profile) for profile in self.profiles
+            ]
             self.settings = storage.normalize_settings(self.settings)
             settings = dict(self.settings)
         return storage.save_settings(self.settings_path, settings)

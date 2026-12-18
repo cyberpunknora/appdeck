@@ -2145,5 +2145,207 @@ class ArchitectureTest(unittest.TestCase):
             )
 
 
+class ProfileControllerTest(ControllerTestBase):
+    def test_profiles_load_from_settings_and_prune_missing_apps(self) -> None:
+        save_settings(
+            self.settings_path,
+            {
+                "profiles": [
+                    {
+                        "id": "work",
+                        "name": "Работа",
+                        "app_ids": [NOTEPAD.id, "gone", NOTEPAD.id],
+                        "close_unselected": False,
+                        "order": 0,
+                    },
+                    {
+                        "id": "empty",
+                        "name": "Пустой",
+                        "app_ids": ["gone"],
+                        "order": 1,
+                    },
+                ]
+            },
+        )
+        controller = self.make_controller([NOTEPAD, CALC])
+
+        controller.start()
+
+        profiles = controller.get_profiles()
+        self.assertEqual([item.id for item in profiles], ["work", "empty"])
+        self.assertEqual(profiles[0].app_ids, (NOTEPAD.id,))
+        self.assertIs(profiles[0].close_unselected, False)
+        self.assertEqual(profiles[1].app_ids, ())
+        self.assertIs(profiles[1].close_unselected, True)
+        events = drain(controller)
+        profile_events = [e for e in events if e.kind == "profiles"]
+        self.assertEqual(len(profile_events), 1)
+        self.assertEqual(len(profile_events[0].payload), 2)
+        stored = load_settings(self.settings_path)["profiles"]
+        self.assertEqual(stored[0]["app_ids"], [NOTEPAD.id])
+        self.assertEqual(stored[1]["app_ids"], [])
+
+    def test_profiles_without_changes_do_not_emit_profiles_event(self) -> None:
+        save_settings(
+            self.settings_path,
+            {
+                "profiles": [
+                    {"id": "work", "name": "Работа", "app_ids": [NOTEPAD.id]}
+                ]
+            },
+        )
+        controller = self.make_controller([NOTEPAD])
+        controller.start()
+
+        self.assertNotIn("profiles", [event.kind for event in drain(controller)])
+
+    def test_save_profile_creates_persisted_profile(self) -> None:
+        controller = self.make_controller([NOTEPAD, CALC])
+        controller.start()
+        drain(controller)
+
+        created = controller.save_profile(
+            "  Работа  ",
+            [CALC.id, NOTEPAD.id, CALC.id, "gone", 5],
+            close_unselected=False,
+        )
+
+        self.assertIsNotNone(created)
+        assert created is not None
+        self.assertTrue(created.id.startswith("profile-"))
+        self.assertEqual(created.name, "Работа")
+        self.assertEqual(created.app_ids, (CALC.id, NOTEPAD.id))
+        self.assertIs(created.close_unselected, False)
+        self.assertEqual(created.order, 0)
+        self.assertEqual(controller.get_profiles(), [created])
+        self.assertEqual(
+            [event.kind for event in drain(controller)], ["profiles"]
+        )
+        restored = self.make_controller([NOTEPAD, CALC])
+        self.assertEqual(restored.get_profiles(), [created])
+
+    def test_save_profile_defaults_close_unselected_to_true(self) -> None:
+        controller = self.make_controller([NOTEPAD])
+        controller.start()
+
+        profile = controller.save_profile("Один", [NOTEPAD.id])
+
+        assert profile is not None
+        self.assertIs(profile.close_unselected, True)
+        self.assertEqual(profile.app_ids, (NOTEPAD.id,))
+
+    def test_save_profile_updates_existing_in_place(self) -> None:
+        controller = self.make_controller([NOTEPAD, CALC])
+        controller.start()
+        first = controller.save_profile("Работа", [NOTEPAD.id])
+        second = controller.save_profile("Учёба", [CALC.id])
+        assert first is not None and second is not None
+        drain(controller)
+
+        updated = controller.save_profile(
+            "Дела",
+            [CALC.id],
+            close_unselected=False,
+            profile_id=first.id,
+        )
+
+        assert updated is not None
+        self.assertEqual(updated.id, first.id)
+        self.assertEqual(updated.order, first.order)
+        self.assertEqual(updated.name, "Дела")
+        self.assertEqual(updated.app_ids, (CALC.id,))
+        self.assertIs(updated.close_unselected, False)
+        self.assertEqual(
+            [item.id for item in controller.get_profiles()],
+            [first.id, second.id],
+        )
+
+    def test_save_profile_rejects_bad_input(self) -> None:
+        controller = self.make_controller([NOTEPAD])
+        controller.start()
+
+        self.assertIsNone(controller.save_profile("   ", [NOTEPAD.id]))
+        self.assertIsNone(controller.save_profile("Имя", [NOTEPAD.id], 1))
+        self.assertIsNone(
+            controller.save_profile(
+                "Имя", [NOTEPAD.id], profile_id="missing"
+            )
+        )
+        self.assertEqual(controller.get_profiles(), [])
+
+    def test_save_profile_unloaded_keeps_ids_until_apps_load(self) -> None:
+        controller = self.make_controller([NOTEPAD])
+
+        created = controller.save_profile("Заранее", ["future", NOTEPAD.id])
+
+        assert created is not None
+        self.assertEqual(created.app_ids, ("future", NOTEPAD.id))
+        controller.start()
+        assert controller.get_profiles()[0].app_ids == (NOTEPAD.id,)
+
+    def test_delete_profile_removes_and_reindexes(self) -> None:
+        controller = self.make_controller([NOTEPAD, CALC])
+        controller.start()
+        first = controller.save_profile("Первый", [NOTEPAD.id])
+        second = controller.save_profile("Второй", [CALC.id])
+        third = controller.save_profile("Третий", [NOTEPAD.id])
+        assert first is not None and second is not None and third is not None
+        drain(controller)
+
+        self.assertTrue(controller.delete_profile(second.id))
+        self.assertFalse(controller.delete_profile(second.id))
+
+        remaining = controller.get_profiles()
+        self.assertEqual([item.id for item in remaining], [first.id, third.id])
+        self.assertEqual([item.order for item in remaining], [0, 1])
+        self.assertEqual(
+            [event.kind for event in drain(controller)], ["profiles"]
+        )
+
+    def test_duplicate_profile_gets_unique_name(self) -> None:
+        controller = self.make_controller([NOTEPAD, CALC])
+        controller.start()
+        source = controller.save_profile(
+            "Работа", [NOTEPAD.id, CALC.id], close_unselected=False
+        )
+        assert source is not None
+        drain(controller)
+
+        first_copy = controller.duplicate_profile(source.id)
+        second_copy = controller.duplicate_profile(source.id)
+        missing = controller.duplicate_profile("missing")
+
+        assert first_copy is not None and second_copy is not None
+        self.assertIsNone(missing)
+        self.assertNotEqual(first_copy.id, source.id)
+        self.assertEqual(first_copy.name, "Работа (копия)")
+        self.assertEqual(second_copy.name, "Работа (копия 2)")
+        self.assertEqual(first_copy.app_ids, source.app_ids)
+        self.assertIs(first_copy.close_unselected, False)
+        self.assertEqual(
+            [item.order for item in controller.get_profiles()], [0, 1, 2]
+        )
+
+    def test_profile_changes_roll_back_when_save_fails(self) -> None:
+        controller = self.make_controller([NOTEPAD])
+        controller.start()
+        original = controller.save_profile("Работа", [NOTEPAD.id])
+        assert original is not None
+        drain(controller)
+
+        with mock.patch.object(
+            controller_module.storage, "save_settings", return_value=False
+        ):
+            self.assertIsNone(controller.save_profile("Новый", [NOTEPAD.id]))
+            self.assertIsNone(controller.duplicate_profile(original.id))
+            self.assertFalse(controller.delete_profile(original.id))
+            updated = controller.save_profile(
+                "Другое", [NOTEPAD.id], profile_id=original.id
+            )
+            self.assertIsNone(updated)
+
+        self.assertEqual(controller.get_profiles(), [original])
+
+
 if __name__ == "__main__":
     unittest.main()
