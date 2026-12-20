@@ -263,6 +263,34 @@ class SelectionTest(ControllerTestBase):
         self.assertFalse(controller.is_selected(NOTEPAD.id))
         self.assertEqual(load_settings(self.settings_path)["selected_ids"], [])
 
+    def test_select_all_and_clear_all_without_save_defer_write(self) -> None:
+        controller = self.make_controller([NOTEPAD, CALC])
+        controller.start()
+
+        self.assertTrue(controller.select_all([NOTEPAD.id], save=False))
+        self.assertEqual(controller.selected_ids, {NOTEPAD.id})
+        self.assertEqual(load_settings(self.settings_path)["selected_ids"], [])
+
+        self.assertTrue(controller.save_settings())
+        self.assertEqual(
+            load_settings(self.settings_path)["selected_ids"], [NOTEPAD.id]
+        )
+
+        self.assertTrue(controller.clear_all([NOTEPAD.id], save=False))
+        self.assertEqual(controller.selected_ids, set())
+        self.assertEqual(
+            load_settings(self.settings_path)["selected_ids"], [NOTEPAD.id]
+        )
+
+    def test_select_and_clear_blocked_while_busy(self) -> None:
+        controller = self.make_controller([NOTEPAD])
+        controller.start()
+        controller.busy = True
+
+        self.assertFalse(controller.select_all([NOTEPAD.id], save=False))
+        self.assertFalse(controller.clear_all([NOTEPAD.id], save=False))
+        self.assertEqual(controller.selected_ids, set())
+
     def test_select_all_and_clear_all_only_touch_given_ids(self) -> None:
         controller = self.make_controller([NOTEPAD, CALC])
         controller.start()

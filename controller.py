@@ -519,24 +519,34 @@ class AppController:
         self.save_settings()
         return True
 
-    def select_all(self, app_ids: Iterable[str]) -> bool:
-        """Отметить указанные приложения (обычно — видимые после поиска)."""
+    def select_all(
+        self, app_ids: Iterable[str], *, save: bool = True
+    ) -> bool:
+        """Отметить указанные приложения (обычно — видимые после поиска).
+
+        Протяжка мышью вызывает метод с ``save=False`` на каждое движение,
+        а запись файла откладывает до конца протяжки.
+        """
 
         with self._lock:
             if self.busy:
                 return False
             self.selected_ids.update(app_ids)
-        self.save_settings()
+        if save:
+            self.save_settings()
         return True
 
-    def clear_all(self, app_ids: Iterable[str]) -> bool:
-        """Снять отметки с указанных приложений."""
+    def clear_all(
+        self, app_ids: Iterable[str], *, save: bool = True
+    ) -> bool:
+        """Снять отметки с указанных приложений (``save=False`` — см. select_all)."""
 
         with self._lock:
             if self.busy:
                 return False
             self.selected_ids.difference_update(app_ids)
-        self.save_settings()
+        if save:
+            self.save_settings()
         return True
 
     def is_selected(self, app_id: str) -> bool:

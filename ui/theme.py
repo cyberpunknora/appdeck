@@ -565,7 +565,7 @@ QSS = """
         background: %(surface_alt)s;
         border: none;
     }
-    QTextBrowser#planView {
+    QTextBrowser#planView, QTextBrowser#profileSummary {
         background: transparent;
         border: none;
         color: %(text)s;

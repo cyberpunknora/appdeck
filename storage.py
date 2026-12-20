@@ -95,6 +95,10 @@ PROFILE_COLORS: tuple[str, ...] = (
     "#c19c00",
     "#c42b1c",
     "#0f7b0f",
+    "#d1477a",
+    "#d97706",
+    "#6b7280",
+    "#8d6e63",
 )
 PROFILE_DEFAULTS: dict[str, Any] = {
     "id": "",

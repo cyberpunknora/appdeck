@@ -78,6 +78,9 @@ from gui_qt import (  # noqa: E402
     HEADERS,
     MORE_BUTTON_WIDTH,
     NAME_CELL_PADDING,
+    PROFILE_TABLE_CHECK,
+    PROFILE_TABLE_NAME,
+    PROFILE_TABLE_PATH,
     RUNNING_ROLE,
     SELECTED_ROLE,
     ICON_DISABLED,
@@ -271,6 +274,7 @@ class FakeController:
             self.selected_ids.remove(app_id)
         else:
             self.selected_ids.add(app_id)
+        self.saved += 1
         return True
 
     def selected_count(self, app_ids: Iterable[str] | None = None) -> int:
@@ -278,12 +282,24 @@ class FakeController:
             return len(self.selected_ids)
         return sum(1 for app_id in app_ids if app_id in self.selected_ids)
 
-    def select_all(self, app_ids: Iterable[str]) -> bool:
+    def select_all(
+        self, app_ids: Iterable[str], *, save: bool = True
+    ) -> bool:
+        if self.busy:
+            return False
         self.selected_ids.update(app_ids)
+        if save:
+            self.saved += 1
         return True
 
-    def clear_all(self, app_ids: Iterable[str]) -> bool:
+    def clear_all(
+        self, app_ids: Iterable[str], *, save: bool = True
+    ) -> bool:
+        if self.busy:
+            return False
         self.selected_ids.difference_update(app_ids)
+        if save:
+            self.saved += 1
         return True
 
     def load_apps(self, force: bool = False) -> bool:
@@ -3961,6 +3977,260 @@ class RowActionInteractionTest(unittest.TestCase):
         self.assertIn("Запущено: Блокнот", self.window.log_text.toPlainText())
 
 
+class DragSelectionTest(unittest.TestCase):
+    """Протяжка с зажатой ЛКМ: одно целевое состояние и автопрокрутка."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        apps = [
+            AppInfo(
+                id=f"app-{number}",
+                name=f"Приложение {number:02d}",
+                target=str(EXISTING_DIR / f"demo-{number}.exe"),
+            )
+            for number in range(40)
+        ]
+        self.controller = FakeController(apps)
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window.resize(1000, 640)
+        self.window._apply_filter()
+        self.window.show()
+        self.application.processEvents()
+        self.table = self.window.table
+        self.model = self.window.model
+
+    def tearDown(self) -> None:
+        self.table._drag_scroll_timer.stop()
+        self.window.close()
+        self.window.deleteLater()
+        self.application.processEvents()
+
+    def _point(self, row: int) -> QPoint:
+        return self.table.visualRect(
+            self.model.index(row, COLUMN_NAME)
+        ).center()
+
+    def _event(
+        self,
+        kind: QEvent.Type,
+        point: QPoint,
+        button: Qt.MouseButton,
+        buttons: Qt.MouseButton,
+    ) -> QMouseEvent:
+        return QMouseEvent(
+            kind,
+            QPointF(point),
+            QPointF(self.table.viewport().mapToGlobal(point)),
+            button,
+            buttons,
+            Qt.KeyboardModifier.NoModifier,
+        )
+
+    def _press(self, row: int = 0) -> None:
+        self._press_at(self._point(row))
+
+    def _press_at(self, point: QPoint) -> None:
+        self.table.mousePressEvent(
+            self._event(
+                QEvent.Type.MouseButtonPress,
+                point,
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+            )
+        )
+
+    def _move(self, point: QPoint) -> None:
+        self.table.mouseMoveEvent(
+            self._event(
+                QEvent.Type.MouseMove,
+                point,
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.LeftButton,
+            )
+        )
+
+    def _release(self) -> None:
+        self.table.mouseReleaseEvent(
+            self._event(
+                QEvent.Type.MouseButtonRelease,
+                self._point(0),
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.NoButton,
+            )
+        )
+
+    def _ids(self, *rows: int) -> set[str]:
+        return {self.model.apps[row].id for row in rows}
+
+    def test_drag_only_selects_passed_rows_and_keeps_them(self) -> None:
+        self.controller.select_all(self._ids(1, 2))
+        self._press(0)
+        self.assertEqual(
+            self.controller.selected_ids, self._ids(0, 1, 2)
+        )
+
+        self._move(self._point(2))
+        self.assertEqual(
+            self.controller.selected_ids, self._ids(0, 1, 2)
+        )
+        self.assertTrue(self.table.drag_active)
+
+    def test_drag_does_not_unselect_existing_when_started_unchecked(self) -> None:
+        self.controller.select_all(self._ids(0, 1, 2))
+
+        self._press(4)
+        self._move(self._point(6))
+
+        self.assertEqual(
+            self.controller.selected_ids, self._ids(0, 1, 2, 4, 5, 6)
+        )
+
+        self._move(self._point(0))
+
+        self.assertEqual(
+            self.controller.selected_ids, self._ids(0, 1, 2, 3, 4, 5, 6)
+        )
+
+    def test_drag_started_on_checked_only_unchecks(self) -> None:
+        self.controller.select_all(self._ids(0, 1, 2, 3))
+        self.controller.select_all(self._ids(10))
+
+        self._press(2)
+        self.assertEqual(
+            self.controller.selected_ids, self._ids(0, 1, 3, 10)
+        )
+
+        self._move(self._point(3))
+        self.assertEqual(self.controller.selected_ids, self._ids(0, 1, 10))
+
+        self._move(self._point(0))
+        self.assertEqual(self.controller.selected_ids, self._ids(10))
+
+    def test_fast_jump_selects_intermediate_rows(self) -> None:
+        self._press(0)
+        self._move(self._point(4))
+
+        self.assertEqual(
+            self.controller.selected_ids, self._ids(0, 1, 2, 3, 4)
+        )
+
+    def test_drag_skips_busy_rows(self) -> None:
+        self.model.set_app_busy(self.model.apps[2].id, True)
+
+        self._press(0)
+        self._move(self._point(3))
+
+        self.assertEqual(self.controller.selected_ids, self._ids(0, 1, 3))
+
+    def test_drag_saves_once_on_release(self) -> None:
+        self._press(0)
+        saved_after_press = self.controller.saved
+        self._move(self._point(1))
+        self._move(self._point(2))
+        self._move(self._point(3))
+
+        self.assertEqual(self.controller.saved, saved_after_press)
+
+        self._release()
+
+        self.assertEqual(self.controller.saved, saved_after_press + 1)
+        self.assertFalse(self.table.drag_active)
+
+    def test_drag_defers_sort_until_release(self) -> None:
+        self.window._set_sort({"key": "check", "descending": False})
+        before = [app.id for app in self.model.apps]
+
+        self._press(2)
+        self._move(self._point(3))
+
+        self.assertEqual([app.id for app in self.model.apps], before)
+
+        self._release()
+
+        after = [app.id for app in self.model.apps]
+        self.assertNotEqual(after, before)
+        self.assertEqual(set(after[-2:]), self.controller.selected_ids)
+        self.assertEqual(len(self.controller.selected_ids), 2)
+
+    def test_pixel_scroll_mode(self) -> None:
+        self.assertEqual(
+            self.table.verticalScrollMode().name, "ScrollPerPixel"
+        )
+
+    def test_auto_scroll_amount_depends_on_edge_distance(self) -> None:
+        height = self.table.viewport().height()
+        self.assertEqual(self.table._auto_scroll_amount(height // 2), 0)
+        self.assertLess(self.table._auto_scroll_amount(1), 0)
+        bottom = height - 2
+        self.assertGreater(self.table._auto_scroll_amount(bottom), 0)
+        self.assertGreaterEqual(
+            self.table._auto_scroll_amount(height + 20),
+            self.table._auto_scroll_amount(bottom),
+        )
+
+    def test_click_in_edge_area_does_not_scroll(self) -> None:
+        bar = self.table.verticalScrollBar()
+        bar.setValue(0)
+        viewport = self.table.viewport()
+        edge = QPoint(viewport.width() // 2, viewport.height() - 6)
+
+        self._press_at(edge)
+        self.assertFalse(self.table._drag_scroll_timer.isActive())
+
+        QTest.qWait(80)
+
+        self.assertEqual(bar.value(), 0)
+
+        self._release()
+
+        self.assertEqual(bar.value(), 0)
+        self.assertFalse(self.table._drag_scroll_timer.isActive())
+
+    def test_auto_scroll_starts_after_movement_threshold(self) -> None:
+        bar = self.table.verticalScrollBar()
+        bar.setValue(0)
+        viewport = self.table.viewport()
+        edge = QPoint(viewport.width() // 2, viewport.height() - 6)
+
+        self._press_at(edge)
+        self._move(edge + QPoint(0, 2))
+        self.assertFalse(self.table._drag_scroll_timer.isActive())
+        self._move(edge + QPoint(0, 8))
+        self.assertTrue(self.table._drag_scroll_timer.isActive())
+        self._release()
+        self.assertFalse(self.table._drag_scroll_timer.isActive())
+
+    def test_auto_scroll_moves_table_and_selects_rows(self) -> None:
+        bar = self.table.verticalScrollBar()
+        bar.setValue(0)
+        self._press(0)
+        viewport = self.table.viewport()
+        bottom = QPoint(viewport.width() // 2, viewport.height() - 2)
+
+        self._move(bottom)
+        last_row = self.table._drag_last_row
+        self.assertTrue(self.table._drag_scroll_timer.isActive())
+
+        for _ in range(5):
+            self.table._auto_scroll_step()
+
+        self.assertGreater(bar.value(), 0)
+        self.assertGreater(self.table._drag_last_row, last_row)
+        row = self.table._row_at_y(bottom.y())
+        self.assertIsNotNone(row)
+        self.assertIn(
+            self.model.apps[row].id, self.controller.selected_ids
+        )
+
+        self._release()
+
+        self.assertFalse(self.table._drag_scroll_timer.isActive())
+        self.assertFalse(self.table.drag_active)
+
+
 class RefreshAgeTextTest(unittest.TestCase):
     NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 
@@ -4416,7 +4686,10 @@ class ProfileEditorDialogTest(unittest.TestCase):
     def test_new_profile_dialog_defaults(self) -> None:
         dialog = self.make_dialog()
         try:
-            self.assertEqual(dialog.windowTitle(), "Новый профиль")
+            self.assertEqual(
+                dialog.windowTitle(), "Создание нового профиля"
+            )
+            self.assertEqual(dialog.title_label.text(), "Создание нового профиля")
             self.assertEqual(dialog.launch_model.rowCount(), 2)
             self.assertEqual(dialog.close_model.rowCount(), 2)
             for column, header in enumerate(
@@ -4430,6 +4703,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 )
             self.assertEqual(dialog.step, 1)
             self.assertEqual(dialog.stack.currentIndex(), 0)
+            self.assertEqual(len(dialog.color_buttons), 10)
             self.assertEqual(dialog.selected_color, PROFILE_COLORS[0])
             self.assertTrue(
                 dialog.color_buttons[PROFILE_COLORS[0]].isChecked()
@@ -4442,13 +4716,18 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 1,
             )
             self.assertTrue(dialog.close_unselected_checkbox.isChecked())
+            self.assertFalse(dialog.cancel_button.isHidden())
             self.assertTrue(dialog.back_button.isHidden())
-            self.assertFalse(dialog.next_button.isHidden())
-            self.assertTrue(dialog.save_button.isHidden())
+            self.assertTrue(dialog.next_button.isHidden())
+            self.assertFalse(dialog.save_button.isHidden())
             self.assertFalse(hasattr(dialog, "delete_button"))
             self.assertFalse(hasattr(dialog, "duplicate_button"))
             self.assertIsNone(dialog.profile_id)
             self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
+            self.assertFalse(dialog.clear_selection_button.isEnabled())
+            self.assertIn("открыты", dialog.step_label.text())
+            self.assertFalse(dialog.details_panel.isHidden())
+            self.assertFalse(dialog.close_unselected_checkbox.isHidden())
         finally:
             dialog.deleteLater()
 
@@ -4464,7 +4743,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
         )
         dialog = self.make_dialog(profile)
         try:
-            self.assertEqual(dialog.windowTitle(), "Профиль")
+            self.assertEqual(dialog.windowTitle(), "Редактирование профиля")
             self.assertEqual(dialog.name_edit.text(), "Работа")
             self.assertFalse(dialog.close_unselected_checkbox.isChecked())
             self.assertFalse(dialog.launch_model.is_checked("one"))
@@ -4474,16 +4753,41 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertEqual(dialog.selected_color, "#c19c00")
             self.assertTrue(dialog.color_buttons["#c19c00"].isChecked())
             self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
+            self.assertFalse(dialog.cancel_button.isHidden())
+            self.assertTrue(dialog.back_button.isHidden())
+            self.assertFalse(dialog.next_button.isHidden())
+            self.assertTrue(dialog.save_button.isHidden())
 
             dialog._on_next_clicked()
             self.assertEqual(dialog.step, 2)
             self.assertEqual(dialog.stack.currentIndex(), 1)
             self.assertTrue(dialog.details_panel.isHidden())
+            self.assertTrue(dialog.close_unselected_checkbox.isHidden())
+            self.assertTrue(dialog.cancel_button.isHidden())
+            self.assertFalse(dialog.back_button.isHidden())
+            self.assertFalse(dialog.next_button.isHidden())
+            self.assertTrue(dialog.save_button.isHidden())
+            self.assertIn("закрыты", dialog.step_label.text())
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
+            self.assertTrue(dialog.clear_selection_button.isEnabled())
+
+            dialog._on_next_clicked()
+            self.assertEqual(dialog.step, 3)
+            self.assertEqual(dialog.stack.currentIndex(), 2)
+            self.assertTrue(dialog.header_row.isHidden())
+            self.assertTrue(dialog.search_edit.isHidden())
+            self.assertFalse(dialog.cancel_button.isHidden())
             self.assertFalse(dialog.back_button.isHidden())
             self.assertTrue(dialog.next_button.isHidden())
             self.assertFalse(dialog.save_button.isHidden())
-            self.assertIn("Закрываются", dialog.step_label.text())
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
+            summary = dialog.summary_view.toPlainText()
+            self.assertIn("Chrome", summary)
+            self.assertIn("Блокнот", summary)
+
+            dialog._on_back_clicked()
+            self.assertEqual(dialog.step, 2)
+            dialog._on_back_clicked()
+            self.assertEqual(dialog.step, 1)
         finally:
             dialog.deleteLater()
 
@@ -4521,17 +4825,23 @@ class ProfileEditorDialogTest(unittest.TestCase):
         ]
         dialog = self.make_dialog(apps=apps)
         try:
-            self.assertEqual(dialog.launch_model.rowCount(), 3)
-            name_index = dialog.launch_model.index(2, 1)
+            model = dialog.launch_model
+            self.assertEqual(model.rowCount(), 3)
+            row = next(
+                index
+                for index in range(model.rowCount())
+                if model.app_at(index).id == "secret"
+            )
+            name_index = model.index(row, 1)
             self.assertIn(
                 "Скрыт",
-                dialog.launch_model.data(
+                model.data(
                     name_index, Qt.ItemDataRole.ToolTipRole
                 )
                 or "",
             )
-            dialog.launch_model.setData(
-                dialog.launch_model.index(2, 0),
+            model.setData(
+                model.index(row, 0),
                 Qt.CheckState.Checked,
                 Qt.ItemDataRole.CheckStateRole,
             )
@@ -4555,7 +4865,10 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
 
             dialog.name_edit.setText("  Работа  ")
-            dialog._on_next_clicked()
+            dialog.close_unselected_checkbox.setChecked(False)
+            self.assertTrue(dialog.save_button.isHidden())
+            self.assertFalse(dialog.next_button.isHidden())
+            dialog._on_primary_clicked()
             self.assertTrue(dialog.error_label.isHidden())
             self.assertEqual(dialog.step, 2)
         finally:
@@ -4597,9 +4910,11 @@ class ProfileEditorDialogTest(unittest.TestCase):
         try:
             dialog.name_edit.setText("  Работа  ")
             dialog.launch_model.set_checked("one", True)
+            dialog.close_unselected_checkbox.setChecked(False)
             dialog._on_next_clicked()
             dialog.close_model.set_checked("two", True)
-            dialog.close_unselected_checkbox.setChecked(False)
+            dialog._on_next_clicked()
+            self.assertEqual(dialog.step, 3)
             dialog.color_buttons[chosen].click()
             dialog._on_save_clicked()
             self.assertEqual(
@@ -4619,6 +4934,53 @@ class ProfileEditorDialogTest(unittest.TestCase):
         finally:
             dialog.deleteLater()
 
+    def test_direct_save_when_closing_all_others(self) -> None:
+        calls: list[Any] = []
+
+        def on_save(
+            profile_id,
+            name,
+            app_ids,
+            close_app_ids,
+            close_unselected,
+            color,
+        ):
+            calls.append(
+                (
+                    profile_id,
+                    name,
+                    app_ids,
+                    close_app_ids,
+                    close_unselected,
+                    color,
+                )
+            )
+            return Profile(
+                "p1",
+                name,
+                tuple(app_ids),
+                close_unselected,
+                0,
+                tuple(close_app_ids),
+                color,
+            )
+
+        dialog = self.make_dialog(on_save=on_save)
+        try:
+            dialog.name_edit.setText("Работа")
+            dialog.launch_model.set_checked("one", True)
+            self.assertTrue(dialog.close_unselected_checkbox.isChecked())
+            self.assertFalse(dialog.save_button.isHidden())
+            self.assertTrue(dialog.next_button.isHidden())
+            dialog._on_save_clicked()
+            self.assertEqual(
+                calls,
+                [(None, "Работа", ["one"], [], True, PROFILE_COLORS[0])],
+            )
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+
     def test_mutual_exclusion_and_counts(self) -> None:
         dialog = self.make_dialog()
         try:
@@ -4632,10 +4994,15 @@ class ProfileEditorDialogTest(unittest.TestCase):
 
             dialog.close_model.set_checked("two", True)
             dialog.name_edit.setText("Работа")
+            dialog.close_unselected_checkbox.setChecked(False)
             dialog._on_next_clicked()
             self.assertEqual(dialog.count_label.text(), "Выбрано: 2")
 
+            dialog._on_next_clicked()
+            self.assertEqual(dialog.step, 3)
             dialog._on_back_clicked()
+            dialog._on_back_clicked()
+            self.assertEqual(dialog.step, 1)
             dialog.launch_model.set_checked("two", True)
             self.assertFalse(dialog.close_model.is_checked("two"))
             self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
@@ -4645,6 +5012,8 @@ class ProfileEditorDialogTest(unittest.TestCase):
     def test_color_selection_is_exclusive(self) -> None:
         dialog = self.make_dialog()
         try:
+            self.assertEqual(len(PROFILE_COLORS), 10)
+            self.assertEqual(len(dialog.color_buttons), 10)
             chosen = PROFILE_COLORS[2]
             dialog.color_buttons[chosen].click()
             self.assertEqual(dialog.selected_color, chosen)
@@ -4661,12 +5030,144 @@ class ProfileEditorDialogTest(unittest.TestCase):
         dialog = self.make_dialog(on_save=lambda *_args: None)
         try:
             dialog.name_edit.setText("Работа")
-            dialog._on_next_clicked()
             dialog._on_save_clicked()
             self.assertFalse(dialog.error_label.isHidden())
             self.assertIn("Не удалось", dialog.error_label.text())
             self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
         finally:
+            dialog.deleteLater()
+
+    def test_check_sort_moves_selected_to_top(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            model = dialog.launch_model
+            self.assertEqual(model.app_at(0).id, "two")
+            dialog.launch_table._on_header_clicked(PROFILE_TABLE_NAME)
+            self.assertEqual(model.sort_key, "name")
+            self.assertEqual(model.app_at(0).id, "two")
+            model.set_checked("one", True)
+            self.assertEqual(model.app_at(0).id, "two")
+            self.assertEqual(model.app_at(1).id, "one")
+            dialog.launch_table.reset_sort()
+            self.assertEqual(model.sort_key, "check")
+            self.assertEqual(model.app_at(0).id, "one")
+        finally:
+            dialog.deleteLater()
+
+    def test_sort_headers_and_reset(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            table = dialog.launch_table
+            model = dialog.launch_model
+            header = table.horizontalHeader()
+            self.assertEqual(model.sort_key, "check")
+            self.assertTrue(model.sort_descending)
+            self.assertEqual(
+                header.sortIndicatorSection(), PROFILE_TABLE_CHECK
+            )
+            self.assertEqual(
+                header.sortIndicatorOrder(), Qt.SortOrder.DescendingOrder
+            )
+            table._on_header_clicked(PROFILE_TABLE_NAME)
+            self.assertEqual(model.sort_key, "name")
+            self.assertTrue(model.sort_descending)
+            self.assertEqual(model.app_at(0).id, "two")
+            self.assertEqual(
+                header.sortIndicatorSection(), PROFILE_TABLE_NAME
+            )
+            self.assertEqual(
+                header.sortIndicatorOrder(), Qt.SortOrder.DescendingOrder
+            )
+            table._on_header_clicked(PROFILE_TABLE_NAME)
+            self.assertEqual(model.sort_key, "name")
+            self.assertFalse(model.sort_descending)
+            self.assertEqual(model.app_at(0).id, "one")
+            self.assertEqual(
+                header.sortIndicatorOrder(), Qt.SortOrder.AscendingOrder
+            )
+            table._on_header_clicked(PROFILE_TABLE_NAME)
+            self.assertEqual(model.sort_key, "check")
+            self.assertTrue(model.sort_descending)
+            table._on_header_clicked(PROFILE_TABLE_PATH)
+            self.assertEqual(model.sort_key, "path")
+            self.assertEqual(
+                header.sortIndicatorSection(), PROFILE_TABLE_PATH
+            )
+            table._on_header_reset(QPoint())
+            self.assertEqual(model.sort_key, "check")
+            self.assertTrue(model.sort_descending)
+        finally:
+            dialog.deleteLater()
+
+    def test_clear_selection_button(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            dialog.launch_model.set_checked("one", True)
+            dialog.launch_model.set_checked("two", True)
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 2")
+            self.assertTrue(dialog.clear_selection_button.isEnabled())
+            dialog.clear_selection_button.click()
+            self.assertEqual(dialog.launch_model.checked_ids(), ())
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
+            self.assertFalse(dialog.clear_selection_button.isEnabled())
+
+            dialog.name_edit.setText("Работа")
+            dialog.close_unselected_checkbox.setChecked(False)
+            dialog._on_next_clicked()
+            dialog.close_model.set_checked("one", True)
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
+            dialog.clear_selection_button.click()
+            self.assertEqual(dialog.close_model.checked_ids(), ())
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
+            self.assertFalse(dialog.clear_selection_button.isEnabled())
+        finally:
+            dialog.deleteLater()
+
+    def test_columns_fit_contents_and_remain_adjustable(self) -> None:
+        long_name = "Очень длинное название приложения"
+        long_target = (
+            r"C:\Program Files\Very Long Folder\application-name.exe"
+        )
+        apps = [
+            AppInfo(id="a", name=long_name, target=long_target),
+            AppInfo(
+                id="b",
+                name="Калькулятор",
+                target=r"C:\Windows\System32\calc.exe",
+            ),
+        ]
+        dialog = self.make_dialog(apps=apps)
+        try:
+            dialog.show()
+            self.application.processEvents()
+            for table in (dialog.launch_table, dialog.close_table):
+                header = table.horizontalHeader()
+                for column in (
+                    PROFILE_TABLE_CHECK,
+                    PROFILE_TABLE_NAME,
+                    PROFILE_TABLE_PATH,
+                ):
+                    self.assertEqual(
+                        header.sectionResizeMode(column),
+                        QHeaderView.ResizeMode.Interactive,
+                    )
+                self.assertGreaterEqual(
+                    table.columnWidth(PROFILE_TABLE_NAME),
+                    table.fontMetrics().horizontalAdvance(long_name),
+                )
+                self.assertGreaterEqual(
+                    table.columnWidth(PROFILE_TABLE_PATH),
+                    table.fontMetrics().horizontalAdvance(long_target),
+                )
+                self.assertGreaterEqual(
+                    table.columnWidth(PROFILE_TABLE_CHECK), 64
+                )
+            dialog.launch_table.setColumnWidth(PROFILE_TABLE_NAME, 120)
+            self.assertEqual(
+                dialog.launch_table.columnWidth(PROFILE_TABLE_NAME), 120
+            )
+        finally:
+            dialog.close()
             dialog.deleteLater()
 
     def test_table_click_toggles_checkbox(self) -> None:
@@ -4675,22 +5176,31 @@ class ProfileEditorDialogTest(unittest.TestCase):
             dialog.show()
             self.application.processEvents()
             table = dialog.launch_table
-            index = dialog.launch_model.index(0, 1)
-            center = table.visualRect(index).center()
+            model = dialog.launch_model
+
+            def center_for(app_id: str) -> QPoint:
+                for row in range(model.rowCount()):
+                    app = model.app_at(row)
+                    if app is not None and app.id == app_id:
+                        return table.visualRect(
+                            model.index(row, PROFILE_TABLE_NAME)
+                        ).center()
+                raise AssertionError(app_id)
+
             QTest.mouseClick(
                 table.viewport(),
                 Qt.MouseButton.LeftButton,
-                pos=center,
+                pos=center_for("one"),
             )
             self.application.processEvents()
-            self.assertTrue(dialog.launch_model.is_checked("one"))
+            self.assertTrue(model.is_checked("one"))
             QTest.mouseClick(
                 table.viewport(),
                 Qt.MouseButton.LeftButton,
-                pos=center,
+                pos=center_for("one"),
             )
             self.application.processEvents()
-            self.assertFalse(dialog.launch_model.is_checked("one"))
+            self.assertFalse(model.is_checked("one"))
         finally:
             dialog.close()
             dialog.deleteLater()
