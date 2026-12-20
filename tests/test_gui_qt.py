@@ -2185,15 +2185,30 @@ class SortTest(unittest.TestCase):
             {"key": "status", "descending": True},
         )
 
-    def test_check_sort_reorders_live_when_selection_changes(self) -> None:
+    def test_check_sort_does_not_reorder_live_and_refreshes_on_click(self) -> None:
         self.controller.selected_ids.add("b")
         self.window._on_header_clicked(COLUMN_CHECK)
         self.assertEqual(self.window.visible_ids, ["b", "a", "c"])
 
         self.window._on_row_toggled("a")
 
-        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+        self.assertEqual(self.window.visible_ids, ["b", "a", "c"])
         self.assertEqual(self.window._sort["key"], "check")
+        self.assertTrue(self.window._sort_stale)
+
+        self.window._on_header_clicked(COLUMN_CHECK)
+
+        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+        self.assertEqual(
+            self.window._sort, {"key": "check", "descending": True}
+        )
+        self.assertFalse(self.window._sort_stale)
+
+        self.window._on_header_clicked(COLUMN_CHECK)
+
+        self.assertEqual(
+            self.window._sort, {"key": "check", "descending": False}
+        )
 
     def test_reset_sort_returns_to_status_count_default(self) -> None:
         self.window._on_header_clicked(COLUMN_NAME)
@@ -2278,7 +2293,7 @@ class SortTest(unittest.TestCase):
         self.addCleanup(dialog.deleteLater)
         self.assertFalse(hasattr(dialog, "sort_pinned_checkbox"))
 
-    def test_status_sort_follows_running_count_change(self) -> None:
+    def test_status_sort_does_not_reorder_live_and_refreshes_on_click(self) -> None:
         self.assertEqual(self.window.visible_ids, ["c", "a", "b"])
 
         with patch.object(
@@ -2289,7 +2304,14 @@ class SortTest(unittest.TestCase):
             self.window._refresh_running()
             self.window._poll_events()
 
+        self.assertEqual(self.window.visible_ids, ["c", "a", "b"])
+        self.assertTrue(self.window._sort_stale)
+
+        self.window._on_header_clicked(COLUMN_STATUS)
         self.assertEqual(self.window.visible_ids, ["a", "c", "b"])
+        self.assertEqual(
+            self.window._sort, {"key": "status", "descending": True}
+        )
 
     def test_empty_list_keeps_sort_setting(self) -> None:
         self.controller.apps = []
@@ -4139,7 +4161,7 @@ class DragSelectionTest(unittest.TestCase):
         self.assertEqual(self.controller.saved, saved_after_press + 1)
         self.assertFalse(self.table.drag_active)
 
-    def test_drag_defers_sort_until_release(self) -> None:
+    def test_drag_keeps_order_and_marks_check_sort_stale(self) -> None:
         self.window._set_sort({"key": "check", "descending": False})
         before = [app.id for app in self.model.apps]
 
@@ -4150,10 +4172,16 @@ class DragSelectionTest(unittest.TestCase):
 
         self._release()
 
-        after = [app.id for app in self.model.apps]
-        self.assertNotEqual(after, before)
-        self.assertEqual(set(after[-2:]), self.controller.selected_ids)
+        self.assertEqual([app.id for app in self.model.apps], before)
         self.assertEqual(len(self.controller.selected_ids), 2)
+        self.assertTrue(self.window._sort_stale)
+
+        self.window._on_header_clicked(COLUMN_CHECK)
+        after = [app.id for app in self.model.apps]
+        self.assertEqual(set(after[:2]), self.controller.selected_ids)
+        self.assertEqual(
+            self.window._sort, {"key": "check", "descending": True}
+        )
 
     def test_pixel_scroll_mode(self) -> None:
         self.assertEqual(
@@ -4718,13 +4746,15 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertTrue(dialog.close_unselected_checkbox.isChecked())
             self.assertFalse(dialog.cancel_button.isHidden())
             self.assertTrue(dialog.back_button.isHidden())
-            self.assertTrue(dialog.next_button.isHidden())
+            self.assertFalse(dialog.next_button.isHidden())
             self.assertFalse(dialog.save_button.isHidden())
             self.assertFalse(hasattr(dialog, "delete_button"))
             self.assertFalse(hasattr(dialog, "duplicate_button"))
             self.assertIsNone(dialog.profile_id)
             self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
             self.assertFalse(dialog.clear_selection_button.isEnabled())
+            self.assertFalse(dialog.count_label.isHidden())
+            self.assertFalse(dialog.clear_selection_button.isHidden())
             self.assertIn("открыты", dialog.step_label.text())
             self.assertFalse(dialog.details_panel.isHidden())
             self.assertFalse(dialog.close_unselected_checkbox.isHidden())
@@ -4776,18 +4806,23 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertEqual(dialog.stack.currentIndex(), 2)
             self.assertTrue(dialog.header_row.isHidden())
             self.assertTrue(dialog.search_edit.isHidden())
+            self.assertTrue(dialog.count_label.isHidden())
+            self.assertTrue(dialog.clear_selection_button.isHidden())
             self.assertFalse(dialog.cancel_button.isHidden())
             self.assertFalse(dialog.back_button.isHidden())
             self.assertTrue(dialog.next_button.isHidden())
             self.assertFalse(dialog.save_button.isHidden())
-            summary = dialog.summary_view.toPlainText()
-            self.assertIn("Chrome", summary)
-            self.assertIn("Блокнот", summary)
+            self.assertIn("Chrome", dialog.launch_summary_list.text())
+            self.assertIn("Блокнот", dialog.close_summary_list.text())
+            self.assertEqual(dialog.launch_summary_badge.text(), "1")
+            self.assertEqual(dialog.close_summary_badge.text(), "1")
 
             dialog._on_back_clicked()
             self.assertEqual(dialog.step, 2)
             dialog._on_back_clicked()
             self.assertEqual(dialog.step, 1)
+            self.assertFalse(dialog.count_label.isHidden())
+            self.assertFalse(dialog.clear_selection_button.isHidden())
         finally:
             dialog.deleteLater()
 
@@ -4971,13 +5006,68 @@ class ProfileEditorDialogTest(unittest.TestCase):
             dialog.launch_model.set_checked("one", True)
             self.assertTrue(dialog.close_unselected_checkbox.isChecked())
             self.assertFalse(dialog.save_button.isHidden())
-            self.assertTrue(dialog.next_button.isHidden())
+            self.assertFalse(dialog.next_button.isHidden())
             dialog._on_save_clicked()
             self.assertEqual(
                 calls,
                 [(None, "Работа", ["one"], [], True, PROFILE_COLORS[0])],
             )
             self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+
+    def test_step_three_is_available_when_closing_all_others(self) -> None:
+        calls: list[Any] = []
+
+        def on_save(
+            profile_id,
+            name,
+            app_ids,
+            close_app_ids,
+            close_unselected,
+            color,
+        ):
+            calls.append(
+                (
+                    profile_id,
+                    name,
+                    app_ids,
+                    close_app_ids,
+                    close_unselected,
+                    color,
+                )
+            )
+            return Profile(
+                "p1",
+                name,
+                tuple(app_ids),
+                close_unselected,
+                0,
+                tuple(close_app_ids),
+                color,
+            )
+
+        dialog = self.make_dialog(on_save=on_save)
+        try:
+            dialog.name_edit.setText("Работа")
+            dialog.launch_model.set_checked("one", True)
+            dialog._on_next_clicked()
+            self.assertEqual(dialog.step, 3)
+            self.assertEqual(dialog.stack.currentIndex(), 2)
+            self.assertIn("Блокнот", dialog.launch_summary_list.text())
+            self.assertEqual(dialog.close_summary_badge.text(), "все остальные")
+            self.assertIn("Все остальные", dialog.close_summary_list.text())
+            self.assertFalse(dialog.save_button.isHidden())
+
+            dialog._on_back_clicked()
+            self.assertEqual(dialog.step, 1)
+            dialog._on_next_clicked()
+            self.assertEqual(dialog.step, 3)
+            dialog._on_save_clicked()
+            self.assertEqual(
+                calls,
+                [(None, "Работа", ["one"], [], True, PROFILE_COLORS[0])],
+            )
         finally:
             dialog.deleteLater()
 
@@ -5037,20 +5127,38 @@ class ProfileEditorDialogTest(unittest.TestCase):
         finally:
             dialog.deleteLater()
 
-    def test_check_sort_moves_selected_to_top(self) -> None:
+    def test_default_name_sort_and_check_refresh_on_click(self) -> None:
         dialog = self.make_dialog()
         try:
             model = dialog.launch_model
-            self.assertEqual(model.app_at(0).id, "two")
-            dialog.launch_table._on_header_clicked(PROFILE_TABLE_NAME)
+            table = dialog.launch_table
             self.assertEqual(model.sort_key, "name")
-            self.assertEqual(model.app_at(0).id, "two")
-            model.set_checked("one", True)
+            self.assertTrue(model.sort_descending)
             self.assertEqual(model.app_at(0).id, "two")
             self.assertEqual(model.app_at(1).id, "one")
-            dialog.launch_table.reset_sort()
+
+            model.set_checked("one", True)
+            self.assertEqual(model.app_at(1).id, "one")
+            table._on_header_clicked(PROFILE_TABLE_CHECK)
             self.assertEqual(model.sort_key, "check")
+            self.assertTrue(model.sort_descending)
             self.assertEqual(model.app_at(0).id, "one")
+
+            model.set_checked("two", True)
+            model.set_checked("one", False)
+            self.assertEqual(model.app_at(0).id, "one")
+            self.assertEqual(model.app_at(1).id, "two")
+            self.assertTrue(model.sort_stale)
+
+            table._on_header_clicked(PROFILE_TABLE_CHECK)
+            self.assertEqual(model.sort_key, "check")
+            self.assertTrue(model.sort_descending)
+            self.assertFalse(model.sort_stale)
+            self.assertEqual(model.app_at(0).id, "two")
+            self.assertEqual(model.app_at(1).id, "one")
+
+            table._on_header_clicked(PROFILE_TABLE_CHECK)
+            self.assertFalse(model.sort_descending)
         finally:
             dialog.deleteLater()
 
@@ -5060,18 +5168,8 @@ class ProfileEditorDialogTest(unittest.TestCase):
             table = dialog.launch_table
             model = dialog.launch_model
             header = table.horizontalHeader()
-            self.assertEqual(model.sort_key, "check")
-            self.assertTrue(model.sort_descending)
-            self.assertEqual(
-                header.sortIndicatorSection(), PROFILE_TABLE_CHECK
-            )
-            self.assertEqual(
-                header.sortIndicatorOrder(), Qt.SortOrder.DescendingOrder
-            )
-            table._on_header_clicked(PROFILE_TABLE_NAME)
             self.assertEqual(model.sort_key, "name")
             self.assertTrue(model.sort_descending)
-            self.assertEqual(model.app_at(0).id, "two")
             self.assertEqual(
                 header.sortIndicatorSection(), PROFILE_TABLE_NAME
             )
@@ -5086,15 +5184,23 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 header.sortIndicatorOrder(), Qt.SortOrder.AscendingOrder
             )
             table._on_header_clicked(PROFILE_TABLE_NAME)
-            self.assertEqual(model.sort_key, "check")
+            self.assertEqual(model.sort_key, "name")
             self.assertTrue(model.sort_descending)
+            self.assertEqual(model.app_at(0).id, "two")
             table._on_header_clicked(PROFILE_TABLE_PATH)
             self.assertEqual(model.sort_key, "path")
+            self.assertTrue(model.sort_descending)
             self.assertEqual(
                 header.sortIndicatorSection(), PROFILE_TABLE_PATH
             )
-            table._on_header_reset(QPoint())
+            table._on_header_clicked(PROFILE_TABLE_CHECK)
             self.assertEqual(model.sort_key, "check")
+            self.assertTrue(model.sort_descending)
+            self.assertEqual(
+                header.sortIndicatorSection(), PROFILE_TABLE_CHECK
+            )
+            table._on_header_reset(QPoint())
+            self.assertEqual(model.sort_key, "name")
             self.assertTrue(model.sort_descending)
         finally:
             dialog.deleteLater()
@@ -5167,6 +5273,169 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 dialog.launch_table.columnWidth(PROFILE_TABLE_NAME), 120
             )
         finally:
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_selection_summary_in_footer_and_no_overlap(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            dialog.show()
+            self.application.processEvents()
+            self.assertEqual(dialog.count_label.parentWidget(), dialog)
+            self.assertEqual(
+                dialog.clear_selection_button.parentWidget(), dialog
+            )
+            self.assertLess(dialog.count_label.x(), dialog.clear_selection_button.x())
+            self.assertLess(
+                dialog.clear_selection_button.x(), dialog.next_button.x()
+            )
+            color_bottom = dialog.color_row.mapTo(
+                dialog, dialog.color_row.rect().bottomLeft()
+            ).y()
+            search_top = dialog.search_edit.mapTo(
+                dialog, dialog.search_edit.rect().topLeft()
+            ).y()
+            self.assertLess(color_bottom, search_top)
+            details_bottom = dialog.details_panel.mapTo(
+                dialog, dialog.details_panel.rect().bottomLeft()
+            ).y()
+            for button in dialog.color_buttons.values():
+                self.assertLessEqual(
+                    button.mapTo(dialog, button.rect().bottomRight()).y(),
+                    details_bottom,
+                )
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_drag_multi_select_and_scroll_mode(self) -> None:
+        apps = [
+            AppInfo(
+                id=f"app-{number:02d}",
+                name=f"Приложение {number:02d}",
+                target=str(EXISTING_DIR / f"demo-{number}.exe"),
+            )
+            for number in range(30)
+        ]
+        dialog = self.make_dialog(apps=apps)
+        try:
+            dialog.resize(760, 520)
+            dialog.show()
+            self.application.processEvents()
+            table = dialog.launch_table
+            model = dialog.launch_model
+            self.assertEqual(
+                table.verticalScrollMode().name, "ScrollPerPixel"
+            )
+            height = table.viewport().height()
+            self.assertLess(table._auto_scroll_amount(1), 0)
+            self.assertGreater(table._auto_scroll_amount(height - 2), 0)
+
+            def point(row: int) -> QPoint:
+                return table.visualRect(
+                    model.index(row, PROFILE_TABLE_NAME)
+                ).center()
+
+            def event(
+                kind: QEvent.Type,
+                pos: QPoint,
+                button: Qt.MouseButton,
+                buttons: Qt.MouseButton,
+            ) -> QMouseEvent:
+                return QMouseEvent(
+                    kind,
+                    QPointF(pos),
+                    QPointF(table.viewport().mapToGlobal(pos)),
+                    button,
+                    buttons,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+
+            table.mousePressEvent(
+                event(
+                    QEvent.Type.MouseButtonPress,
+                    point(0),
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.LeftButton,
+                )
+            )
+            self.assertTrue(table.drag_active)
+            table.mouseMoveEvent(
+                event(
+                    QEvent.Type.MouseMove,
+                    point(3),
+                    Qt.MouseButton.NoButton,
+                    Qt.MouseButton.LeftButton,
+                )
+            )
+            self.application.processEvents()
+            self.assertTrue(
+                all(model.is_checked(f"app-{n:02d}") for n in range(4))
+            )
+            self.assertFalse(model.is_checked("app-04"))
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 4")
+            table.mouseReleaseEvent(
+                event(
+                    QEvent.Type.MouseButtonRelease,
+                    point(3),
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.NoButton,
+                )
+            )
+            self.assertFalse(table.drag_active)
+
+            table.mousePressEvent(
+                event(
+                    QEvent.Type.MouseButtonPress,
+                    point(1),
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.LeftButton,
+                )
+            )
+            table.mouseMoveEvent(
+                event(
+                    QEvent.Type.MouseMove,
+                    point(3),
+                    Qt.MouseButton.NoButton,
+                    Qt.MouseButton.LeftButton,
+                )
+            )
+            self.application.processEvents()
+            table.mouseReleaseEvent(
+                event(
+                    QEvent.Type.MouseButtonRelease,
+                    point(3),
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.NoButton,
+                )
+            )
+            self.assertTrue(model.is_checked("app-00"))
+            self.assertFalse(model.is_checked("app-01"))
+            self.assertFalse(model.is_checked("app-02"))
+            self.assertFalse(model.is_checked("app-03"))
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
+
+            viewport = table.viewport()
+            edge = QPoint(viewport.width() // 2, viewport.height() - 6)
+            table.mousePressEvent(
+                event(
+                    QEvent.Type.MouseButtonPress,
+                    edge,
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.LeftButton,
+                )
+            )
+            self.assertFalse(table._drag_scroll_timer.isActive())
+            table.mouseReleaseEvent(
+                event(
+                    QEvent.Type.MouseButtonRelease,
+                    edge,
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.NoButton,
+                )
+            )
+        finally:
+            dialog.launch_table._drag_scroll_timer.stop()
             dialog.close()
             dialog.deleteLater()
 

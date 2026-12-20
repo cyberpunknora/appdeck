@@ -475,6 +475,39 @@ QSS = """
     QLabel#selectedCount {
         font-weight: 600;
     }
+    QScrollArea#profileSummaryScroll, QWidget#profileSummaryContainer {
+        background: transparent;
+        border: none;
+    }
+    QToolButton#profileColorSwatch {
+        padding: 0;
+        min-width: 0;
+        min-height: 0;
+    }
+    QFrame#profileSummaryCard {
+        background: %(surface_alt)s;
+        border: 1px solid %(border)s;
+        border-radius: 8px;
+    }
+    QLabel#profileSummaryTitle {
+        color: %(text)s;
+        font-size: 11pt;
+        font-weight: 600;
+    }
+    QLabel#profileSummaryBadge {
+        background: %(surface_hover)s;
+        color: %(text_muted)s;
+        border-radius: 10px;
+        padding: 2px 8px;
+        font-size: 9pt;
+    }
+    QLabel#profileSummaryList {
+        color: %(text)s;
+    }
+    QLabel#profileSummaryEmpty {
+        color: %(text_muted)s;
+        font-style: italic;
+    }
     QFrame#detailsPanel {
         background: %(surface)s;
         border: 1px solid %(border)s;
@@ -565,7 +598,7 @@ QSS = """
         background: %(surface_alt)s;
         border: none;
     }
-    QTextBrowser#planView, QTextBrowser#profileSummary {
+    QTextBrowser#planView {
         background: transparent;
         border: none;
         color: %(text)s;

@@ -60,6 +60,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QStyle,
     QStyledItemDelegate,
@@ -288,7 +289,7 @@ PROFILE_SORT_COLUMN_KEYS = {
 PROFILE_SORT_KEY_COLUMNS = {
     key: column for column, key in PROFILE_SORT_COLUMN_KEYS.items()
 }
-PROFILE_SORT_DEFAULTS = {"key": "check", "descending": True}
+PROFILE_SORT_DEFAULTS = {"key": "name", "descending": True}
 PROFILE_APP_ROLE = int(Qt.ItemDataRole.UserRole) + 20
 PROFILE_CHECKED_ROLE = PROFILE_APP_ROLE + 1
 
@@ -1014,6 +1015,7 @@ class ProfileAppsModel(QAbstractTableModel):
         self._query = ""
         self._sort_key = PROFILE_SORT_DEFAULTS["key"]
         self._sort_descending = PROFILE_SORT_DEFAULTS["descending"]
+        self._sort_stale = False
         self._apps = self._build_visible()
 
     @property
@@ -1023,6 +1025,12 @@ class ProfileAppsModel(QAbstractTableModel):
     @property
     def sort_descending(self) -> bool:
         return self._sort_descending
+
+    @property
+    def sort_stale(self) -> bool:
+        """Отметки менялись после сортировки — порядок устарел."""
+
+        return self._sort_stale
 
     def _build_visible(self) -> list[AppInfo]:
         if self._query:
@@ -1050,17 +1058,26 @@ class ProfileAppsModel(QAbstractTableModel):
         self.beginResetModel()
         self._query = query
         self._apps = self._build_visible()
+        self._sort_stale = False
         self.endResetModel()
 
-    def set_sort(self, key: str, descending: bool) -> None:
+    def set_sort(
+        self, key: str, descending: bool, *, force: bool = False
+    ) -> None:
         if key not in PROFILE_SORT_KEY_COLUMNS:
             return
         descending = bool(descending)
-        if key == self._sort_key and descending == self._sort_descending:
+        if (
+            not force
+            and key == self._sort_key
+            and descending == self._sort_descending
+            and not self._sort_stale
+        ):
             return
         self.beginResetModel()
         self._sort_key = key
         self._sort_descending = descending
+        self._sort_stale = False
         self._apps = self._build_visible()
         self.endResetModel()
 
@@ -1086,14 +1103,32 @@ class ProfileAppsModel(QAbstractTableModel):
             self._checked.add(app_id)
         else:
             self._checked.discard(app_id)
-        if self._sort_key == "check":
-            self.beginResetModel()
-            self._apps = self._build_visible()
-            self.endResetModel()
-        else:
-            self._emit_rows_changed()
+        self._mark_selection_changed()
+        self._emit_rows_changed()
         self.check_changed.emit(app_id, checked)
         return True
+
+    def set_many_checked(
+        self, app_ids: Iterable[str], checked: bool
+    ) -> tuple[str, ...]:
+        """Отметить/снять пачку строк без пересортировки и сигналов на каждую."""
+
+        valid_ids = {app.id for app in self._all_apps}
+        changed: list[str] = []
+        for app_id in dict.fromkeys(str(item) for item in app_ids):
+            if app_id not in valid_ids:
+                continue
+            if checked == (app_id in self._checked):
+                continue
+            if checked:
+                self._checked.add(app_id)
+            else:
+                self._checked.discard(app_id)
+            changed.append(app_id)
+        if changed:
+            self._mark_selection_changed()
+            self._emit_rows_changed()
+        return tuple(changed)
 
     def clear_checked(self) -> tuple[str, ...]:
         """Снять все отметки; вернуть id, с которых отметка снята."""
@@ -1104,15 +1139,15 @@ class ProfileAppsModel(QAbstractTableModel):
             app.id for app in self._all_apps if app.id in self._checked
         )
         self._checked.clear()
-        if self._sort_key == "check":
-            self.beginResetModel()
-            self._apps = self._build_visible()
-            self.endResetModel()
-        else:
-            self._emit_rows_changed()
+        self._mark_selection_changed()
+        self._emit_rows_changed()
         for app_id in removed:
             self.check_changed.emit(app_id, False)
         return removed
+
+    def _mark_selection_changed(self) -> None:
+        if self._sort_key == "check":
+            self._sort_stale = True
 
     def _emit_rows_changed(self) -> None:
         if not self._apps:
@@ -1332,9 +1367,16 @@ class ProfileAppsTable(QTableView):
 
     Сортировка повторяет основную таблицу: клик по заголовку сортирует,
     повторный клик меняет направление, третий клик или ПКМ по заголовку
-    сбрасывает к умолчанию (отмеченные выше). Ширины колонок по умолчанию
-    подбираются под содержимое и остаются регулируемыми перетаскиванием.
+    сбрасывает к умолчанию (приложение по алфавиту). Если отметки менялись
+    после сортировки по «Выбору», повторный клик сначала пересортировывает
+    в первичном порядке, а не переворачивает направление. Ширины колонок
+    по умолчанию подбираются под содержимое и остаются регулируемыми
+    перетаскиванием. Протяжка зажатой ЛКМ с автопрокруткой у края работает
+    как в основной таблице.
     """
+
+    rows_dragged = Signal(list, bool)  # id приложений, целевое состояние
+    drag_finished = Signal()  # отпущена ЛКМ после протяжки
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1346,8 +1388,18 @@ class ProfileAppsTable(QTableView):
         self.setShowGrid(False)
         self.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.verticalHeader().setVisible(False)
         self.verticalHeader().setDefaultSectionSize(PROFILE_TABLE_ROW_HEIGHT)
+        self._drag_active = False
+        self._drag_target = False
+        self._drag_last_row: int | None = None
+        self._drag_pos: QPoint | None = None
+        self._drag_start_pos: QPoint | None = None
+        self._drag_scroll_started = False
+        self._drag_scroll_timer = QTimer(self)
+        self._drag_scroll_timer.setInterval(DRAG_SCROLL_INTERVAL_MS)
+        self._drag_scroll_timer.timeout.connect(self._auto_scroll_step)
         header = self.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(False)
@@ -1433,12 +1485,14 @@ class ProfileAppsTable(QTableView):
             return
         if key != model.sort_key:
             descending = True
+        elif model.sort_stale:
+            descending = True
         elif model.sort_descending:
             descending = False
         else:
             key = PROFILE_SORT_DEFAULTS["key"]
             descending = bool(PROFILE_SORT_DEFAULTS["descending"])
-        model.set_sort(key, descending)
+        model.set_sort(key, descending, force=True)
         self._update_sort_indicator()
 
     def _on_header_reset(self, _position: QPoint) -> None:
@@ -1451,6 +1505,7 @@ class ProfileAppsTable(QTableView):
         model.set_sort(
             PROFILE_SORT_DEFAULTS["key"],
             bool(PROFILE_SORT_DEFAULTS["descending"]),
+            force=True,
         )
         self._update_sort_indicator()
 
@@ -1472,10 +1527,93 @@ class ProfileAppsTable(QTableView):
         super().resizeEvent(event)
         self._place_empty_label()
 
+    @property
+    def drag_active(self) -> bool:
+        """Идёт ли протяжка выбора (ЛКМ зажата с нажатия на строку)."""
+
+        return self._drag_active
+
     def mouseMoveEvent(self, event: Any) -> None:
-        index = self.indexAt(event.position().toPoint())
+        position = event.position().toPoint()
+        index = self.indexAt(position)
         self.app_delegate.set_hover(index.row() if index.isValid() else -1)
+        if (
+            self._drag_active
+            and event.buttons() & Qt.MouseButton.LeftButton
+        ):
+            self._drag_pos = position
+            if (
+                not self._drag_scroll_started
+                and self._drag_start_pos is not None
+                and (position - self._drag_start_pos).manhattanLength()
+                >= DRAG_SCROLL_START_DISTANCE
+            ):
+                self._drag_scroll_started = True
+                self._drag_scroll_timer.start()
+            row = self._row_at_y(position.y())
+            if row is not None:
+                self._drag_to_row(row)
         super().mouseMoveEvent(event)
+
+    def _row_at_y(self, y: int) -> int | None:
+        model = self.model()
+        if model is None or model.rowCount() == 0:
+            return None
+        viewport = self.viewport()
+        if y < 0:
+            y = 0
+        elif y >= viewport.height():
+            y = viewport.height() - 1
+        index = self.indexAt(QPoint(viewport.width() // 2, y))
+        return index.row() if index.isValid() else None
+
+    def _drag_to_row(self, row: int) -> None:
+        model = self.model()
+        last = self._drag_last_row
+        if not isinstance(model, ProfileAppsModel) or last is None:
+            self._drag_last_row = row
+            return
+        if last == row:
+            return
+        step = 1 if row > last else -1
+        pending: list[str] = []
+        for number in range(last + step, row + step, step):
+            app = model.app_at(number)
+            if (
+                app is not None
+                and model.is_checked(app.id) != self._drag_target
+            ):
+                pending.append(app.id)
+        self._drag_last_row = row
+        if pending:
+            self.rows_dragged.emit(pending, self._drag_target)
+
+    def _auto_scroll_amount(self, y: int) -> int:
+        height = self.viewport().height()
+        if y < DRAG_SCROLL_MARGIN:
+            depth = (DRAG_SCROLL_MARGIN - max(y, 0)) / DRAG_SCROLL_MARGIN
+            return -max(1, round(DRAG_SCROLL_MAX_STEP * depth**1.5))
+        if y > height - DRAG_SCROLL_MARGIN:
+            distance = max(0, height - 1 - y)
+            depth = (DRAG_SCROLL_MARGIN - distance) / DRAG_SCROLL_MARGIN
+            return max(1, round(DRAG_SCROLL_MAX_STEP * depth**1.5))
+        return 0
+
+    def _auto_scroll_step(self) -> None:
+        if not self._drag_active or self._drag_pos is None:
+            return
+        y = self._drag_pos.y()
+        step = self._auto_scroll_amount(y)
+        if not step:
+            return
+        bar = self.verticalScrollBar()
+        before = bar.value()
+        bar.setValue(before + step)
+        if bar.value() == before:
+            return
+        row = self._row_at_y(y)
+        if row is not None:
+            self._drag_to_row(row)
 
     def leaveEvent(self, event: Any) -> None:
         self.app_delegate.set_hover(-1)
@@ -1483,27 +1621,41 @@ class ProfileAppsTable(QTableView):
 
     def mousePressEvent(self, event: Any) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            index = self.indexAt(event.position().toPoint())
+            position = event.position().toPoint()
+            index = self.indexAt(position)
             model = self.model()
             if index.isValid() and isinstance(model, ProfileAppsModel):
                 app = model.app_at(index.row())
                 if app is not None:
-                    check_index = model.index(
-                        index.row(), PROFILE_TABLE_CHECK
-                    )
-                    new_state = (
-                        Qt.CheckState.Unchecked
-                        if model.is_checked(app.id)
-                        else Qt.CheckState.Checked
-                    )
-                    model.setData(
-                        check_index,
-                        new_state,
-                        Qt.ItemDataRole.CheckStateRole,
-                    )
+                    target = not model.is_checked(app.id)
+                    self._drag_active = True
+                    self._drag_target = target
+                    self._drag_last_row = index.row()
+                    self._drag_pos = position
+                    self._drag_start_pos = position
+                    self._drag_scroll_started = False
+                    self.rows_dragged.emit([app.id], target)
                     event.accept()
                     return
         super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: Any) -> None:
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self._drag_active
+        ):
+            self._finish_drag()
+            return
+        super().mouseReleaseEvent(event)
+
+    def _finish_drag(self) -> None:
+        self._drag_active = False
+        self._drag_last_row = None
+        self._drag_pos = None
+        self._drag_start_pos = None
+        self._drag_scroll_started = False
+        self._drag_scroll_timer.stop()
+        self.drag_finished.emit()
 
 
 class ProfileEditorDialog(QDialog):
@@ -1567,6 +1719,9 @@ class ProfileEditorDialog(QDialog):
 
         # Название и цвет — только на первом шаге: на втором не шумят.
         self.details_panel = QWidget()
+        self.details_panel.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
         details = QVBoxLayout(self.details_panel)
         details.setContentsMargins(0, 0, 0, 0)
         details.setSpacing(6)
@@ -1581,8 +1736,11 @@ class ProfileEditorDialog(QDialog):
         self.name_edit.returnPressed.connect(self._on_primary_clicked)
         details.addWidget(self.name_edit)
 
-        color_row = QWidget()
-        color_layout = QHBoxLayout(color_row)
+        self.color_row = QWidget()
+        self.color_row.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
+        color_layout = QHBoxLayout(self.color_row)
         color_layout.setContentsMargins(0, 0, 0, 0)
         color_layout.setSpacing(8)
         color_layout.addWidget(QLabel("Цвет"))
@@ -1591,22 +1749,22 @@ class ProfileEditorDialog(QDialog):
             button = QToolButton()
             button.setObjectName("profileColorSwatch")
             button.setCheckable(True)
-            button.setFixedSize(26, 26)
             button.setToolTip(f"Цвет профиля {color}")
             button.setAccessibleName("Цвет профиля")
             button.setStyleSheet(
                 f"QToolButton {{ background: {color}; border: 2px solid "
-                "transparent; border-radius: 13px; }"
+                "transparent; border-radius: 13px; padding: 0; }"
                 f"QToolButton:hover {{ border-color: {theme.TEXT_MUTED}; }}"
                 f"QToolButton:checked {{ border: 2px solid {theme.TEXT}; }}"
             )
+            button.setFixedSize(26, 26)
             button.clicked.connect(
                 lambda _checked=False, value=color: self._select_color(value)
             )
-            color_layout.addWidget(button)
+            color_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
             self.color_buttons[color] = button
         color_layout.addStretch(1)
-        details.addWidget(color_row)
+        details.addWidget(self.color_row)
         main.addWidget(self.details_panel)
 
         self.header_row = QWidget()
@@ -1618,18 +1776,7 @@ class ProfileEditorDialog(QDialog):
         )
         self.step_label.setObjectName("profileStep")
         self.step_label.setWordWrap(True)
-        header_layout.addWidget(self.step_label, 1)
-        self.count_label = QLabel("Выбрано: 0")
-        self.count_label.setObjectName("profileCount")
-        header_layout.addWidget(self.count_label)
-        self.clear_selection_button = QPushButton("Снять выбор")
-        self.clear_selection_button.setObjectName("ghostPill")
-        self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
-        self.clear_selection_button.setToolTip("Снять выбор")
-        self.clear_selection_button.clicked.connect(
-            self._on_clear_selection
-        )
-        header_layout.addWidget(self.clear_selection_button)
+        header_layout.addWidget(self.step_label)
         main.addWidget(self.header_row)
 
         self.search_edit = QLineEdit()
@@ -1672,10 +1819,34 @@ class ProfileEditorDialog(QDialog):
         summary_layout = QVBoxLayout(summary_page)
         summary_layout.setContentsMargins(0, 0, 0, 0)
         summary_layout.setSpacing(0)
-        self.summary_view = QTextBrowser()
-        self.summary_view.setObjectName("profileSummary")
-        self.summary_view.setOpenExternalLinks(False)
-        summary_layout.addWidget(self.summary_view)
+        self.summary_title = QLabel("Шаг 3 из 3 · Проверка профиля")
+        self.summary_title.setObjectName("profileStep")
+        summary_layout.addWidget(self.summary_title)
+        summary_layout.addSpacing(8)
+        self.summary_scroll = QScrollArea()
+        self.summary_scroll.setObjectName("profileSummaryScroll")
+        self.summary_scroll.setWidgetResizable(True)
+        self.summary_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        summary_container = QWidget()
+        summary_container.setObjectName("profileSummaryContainer")
+        cards_layout = QVBoxLayout(summary_container)
+        cards_layout.setContentsMargins(0, 0, 6, 0)
+        cards_layout.setSpacing(12)
+        (
+            self.launch_summary_card,
+            self.launch_summary_badge,
+            self.launch_summary_list,
+        ) = self._build_summary_card("Будут запущены")
+        (
+            self.close_summary_card,
+            self.close_summary_badge,
+            self.close_summary_list,
+        ) = self._build_summary_card("Будут закрыты")
+        cards_layout.addWidget(self.launch_summary_card)
+        cards_layout.addWidget(self.close_summary_card)
+        cards_layout.addStretch(1)
+        self.summary_scroll.setWidget(summary_container)
+        summary_layout.addWidget(self.summary_scroll)
         self.stack.addWidget(summary_page)
         main.addWidget(self.stack, 1)
 
@@ -1700,9 +1871,24 @@ class ProfileEditorDialog(QDialog):
         self.error_label.setVisible(False)
         main.addWidget(self.error_label)
 
+        self.count_label = QLabel("Выбрано: 0")
+        self.count_label.setObjectName("profileCount")
+        self.count_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.clear_selection_button = QPushButton("Снять выбор")
+        self.clear_selection_button.setObjectName("ghostPill")
+        self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.clear_selection_button.setToolTip("Снять выбор")
+        self.clear_selection_button.clicked.connect(
+            self._on_clear_selection
+        )
+
         footer = QHBoxLayout()
         footer.setSpacing(8)
         footer.addStretch(1)
+        footer.addWidget(self.count_label)
+        footer.addWidget(self.clear_selection_button)
         self.cancel_button = QPushButton("Отмена")
         self.cancel_button.clicked.connect(self.reject)
         footer.addWidget(self.cancel_button)
@@ -1725,9 +1911,59 @@ class ProfileEditorDialog(QDialog):
         self.close_model.check_changed.connect(
             self._on_close_check_changed
         )
+        self.launch_table.rows_dragged.connect(
+            self._on_launch_rows_dragged
+        )
+        self.close_table.rows_dragged.connect(
+            self._on_close_rows_dragged
+        )
         self._select_color(initial_color)
         self._set_step(1)
         self.name_edit.setFocus()
+
+    def _build_summary_card(
+        self, title: str
+    ) -> tuple[QFrame, QLabel, QLabel]:
+        card = QFrame()
+        card.setObjectName("profileSummaryCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(8)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        title_label = QLabel(title)
+        title_label.setObjectName("profileSummaryTitle")
+        head.addWidget(title_label)
+        head.addStretch(1)
+        badge = QLabel("0")
+        badge.setObjectName("profileSummaryBadge")
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        head.addWidget(badge)
+        layout.addLayout(head)
+        items = QLabel("")
+        items.setObjectName("profileSummaryList")
+        items.setTextFormat(Qt.TextFormat.PlainText)
+        items.setWordWrap(True)
+        items.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
+        layout.addWidget(items)
+        return card, badge, items
+
+    @staticmethod
+    def _set_summary_items(
+        label: QLabel, items: list[str], empty_text: str
+    ) -> None:
+        if items:
+            label.setText("\n".join(f"•  {name}" for name in items))
+            object_name = "profileSummaryList"
+        else:
+            label.setText(empty_text)
+            object_name = "profileSummaryEmpty"
+        if label.objectName() != object_name:
+            label.setObjectName(object_name)
+            label.style().unpolish(label)
+            label.style().polish(label)
 
     def _select_color(self, color: str) -> None:
         if color not in self.color_buttons:
@@ -1767,6 +2003,26 @@ class ProfileEditorDialog(QDialog):
             self.launch_model.set_checked(app_id, False)
         self._update_count()
 
+    def _on_launch_rows_dragged(
+        self, app_ids: list[str], checked: bool
+    ) -> None:
+        if not app_ids:
+            return
+        if checked:
+            self.close_model.set_many_checked(app_ids, False)
+        self.launch_model.set_many_checked(app_ids, checked)
+        self._update_count()
+
+    def _on_close_rows_dragged(
+        self, app_ids: list[str], checked: bool
+    ) -> None:
+        if not app_ids:
+            return
+        if checked:
+            self.launch_model.set_many_checked(app_ids, False)
+        self.close_model.set_many_checked(app_ids, checked)
+        self._update_count()
+
     def _update_count(self, *_args: Any) -> None:
         model = self.launch_model if self.step == 1 else self.close_model
         count = len(model.checked_ids())
@@ -1790,12 +2046,11 @@ class ProfileEditorDialog(QDialog):
         closing = self.step == 2
         summary = self.step == 3
         direct_save = launch and self.close_unselected_checkbox.isChecked()
+        self.count_label.setVisible(not summary)
+        self.clear_selection_button.setVisible(not summary)
         self.cancel_button.setVisible(launch or summary)
         self.back_button.setVisible(closing or summary)
-        self.next_button.setVisible(
-            (launch and not self.close_unselected_checkbox.isChecked())
-            or closing
-        )
+        self.next_button.setVisible(launch or closing)
         self.save_button.setVisible(direct_save or summary)
         self.next_button.setText("Далее")
         self.save_button.setText("Сохранить")
@@ -1843,7 +2098,9 @@ class ProfileEditorDialog(QDialog):
     def _on_back_clicked(self) -> None:
         self._clear_error()
         if self.step == 3:
-            self._set_step(2)
+            self._set_step(
+                1 if self.close_unselected_checkbox.isChecked() else 2
+            )
         elif self.step == 2:
             self._set_step(1)
 
@@ -1851,7 +2108,9 @@ class ProfileEditorDialog(QDialog):
         if self.step == 1:
             if not self._validate_name():
                 return
-            self._set_step(2)
+            self._set_step(
+                3 if self.close_unselected_checkbox.isChecked() else 2
+            )
         elif self.step == 2:
             self._clear_error()
             self._set_step(3)
@@ -1895,30 +2154,27 @@ class ProfileEditorDialog(QDialog):
                 if app_id in apps_by_id
             ]
 
-        def fmt(items: list[str], empty: str) -> str:
-            if not items:
-                return f"<p><i>{html.escape(empty)}</i></p>"
-            rows = "".join(
-                f"<li>{html.escape(name)}</li>" for name in items
-            )
-            return f"<ul>{rows}</ul>"
-
         launched = names(self.launch_model.checked_ids())
-        close_unselected = self.close_unselected_checkbox.isChecked()
-        if close_unselected:
-            closed_html = (
-                "<p>Все остальные приложения, не отмеченные для запуска "
-                "(если это не запрещено правилами защиты).</p>"
+        self.launch_summary_badge.setText(str(len(launched)))
+        self._set_summary_items(
+            self.launch_summary_list, launched, "Ничего не выбрано."
+        )
+        if self.close_unselected_checkbox.isChecked():
+            self.close_summary_badge.setText("все остальные")
+            self._set_summary_items(
+                self.close_summary_list,
+                [
+                    "Все остальные приложения, не отмеченные для запуска "
+                    "(если это не запрещено правилами защиты)."
+                ],
+                "",
             )
         else:
             closed = names(self.close_model.checked_ids())
-            closed_html = fmt(closed, "Ничего не выбрано.")
-        self.summary_view.setHtml(
-            "<h3>Будут запущены</h3>"
-            + fmt(launched, "Ничего не выбрано.")
-            + "<h3>Будут закрыты</h3>"
-            + closed_html
-        )
+            self.close_summary_badge.setText(str(len(closed)))
+            self._set_summary_items(
+                self.close_summary_list, closed, "Ничего не выбрано."
+            )
 
 
 class AppTableModel(QAbstractTableModel):
@@ -2930,6 +3186,7 @@ class App(QMainWindow):
         self._active_filter = "all"
         self._sort = dict(SORT_DEFAULTS)
         self._saved_sort = dict(SORT_DEFAULTS)
+        self._sort_stale = False
         self._undo_stack: list[StatusSnapshot] = []
         self._redo_stack: list[StatusSnapshot] = []
         self._last_snapshot: ProcessSnapshot | None = None
@@ -3520,6 +3777,8 @@ class App(QMainWindow):
             return
         if key != self._sort["key"]:
             sort = {"key": key, "descending": True}
+        elif self._sort_stale:
+            sort = {"key": key, "descending": True}
         elif self._sort["descending"]:
             sort = {"key": key, "descending": False}
         else:
@@ -3549,13 +3808,23 @@ class App(QMainWindow):
         )
         self.visible_ids = [app.id for app in apps]
         self.model.set_apps(apps)
+        self._sort_stale = False
         self._restore_current_and_scroll(current, scroll)
         self._sync_view_selection()
+
+    def _mark_state_changed(
+        self, keys: tuple[str, ...] = ("check", "status")
+    ) -> None:
+        """Данные сортировки изменились: порядок строк устарел."""
+
+        if self._sort["key"] in keys:
+            self._sort_stale = True
 
     def _set_sort(self, sort: dict[str, Any]) -> None:
         """Применить сортировку сразу, а записать её в файл — с задержкой."""
 
         self._sort = dict(sort)
+        self._sort_stale = False
         self._update_sort_indicator()
         self._apply_sort_only()
         self._sort_save_timer.start()
@@ -3763,11 +4032,10 @@ class App(QMainWindow):
         self._sync_filter_chips()
         self._update_summary()
         self._schedule_plan_update()
-        if changed and (
-            self._active_filter == "running"
-            or self._sort["key"] == "status"
-        ):
-            self._apply_filter()
+        if changed:
+            self._mark_state_changed(("status",))
+            if self._active_filter == "running":
+                self._apply_filter(sort=False)
 
     def _on_app_action(self, payload: dict[str, Any]) -> None:
         """Занятость и результат быстрого действия над одной строкой."""
@@ -4019,9 +4287,18 @@ class App(QMainWindow):
         return True
 
     def _apply_filter(
-        self, *, take_snapshot: bool = False, sync_chips: bool = True
+        self,
+        *,
+        take_snapshot: bool = False,
+        sync_chips: bool = True,
+        sort: bool = True,
     ) -> None:
-        """Перестроить плоский список по фильтру и поиску, обновить сводку."""
+        """Перестроить плоский список по фильтру и поиску, обновить сводку.
+
+        ``sort=False`` сохраняет текущий порядок строк: выбор и статусы не
+        перекомпоновывают список, сортировка срабатывает только по клику
+        на заголовок.
+        """
 
         if take_snapshot:
             self._refresh_running()
@@ -4033,12 +4310,22 @@ class App(QMainWindow):
             self._active_filter,
             self.model.running_ids,
         )
-        apps = self.controller.sort_apps(
-            apps,
-            key=self._sort["key"],
-            descending=self._sort["descending"],
-            running_ids=self.model.running_ids,
-        )
+        if sort:
+            apps = self.controller.sort_apps(
+                apps,
+                key=self._sort["key"],
+                descending=self._sort["descending"],
+                running_ids=self.model.running_ids,
+            )
+            self._sort_stale = False
+        else:
+            order = {
+                app.id: position
+                for position, app in enumerate(self.model.apps)
+            }
+            apps = sorted(
+                apps, key=lambda app: order.get(app.id, float("inf"))
+            )
         self.visible_ids = [app.id for app in apps]
         self.model.set_apps(apps)
         self._update_empty_state()
@@ -4346,7 +4633,8 @@ class App(QMainWindow):
             f"{_plural(count, 'приложение', 'приложения', 'приложений')}"
         )
         self._push_history(snapshot)
-        self._apply_filter()
+        self._mark_state_changed(("status",))
+        self._apply_filter(sort=False)
 
     def _on_clear_selection(self) -> None:
         """«Снять выбор» и Esc: убрать все галочки."""
@@ -4391,7 +4679,8 @@ class App(QMainWindow):
             self._redo_stack.append(current)
             self._log("Изменение отменено.")
         self._update_history_buttons()
-        self._apply_filter()
+        self._mark_state_changed()
+        self._apply_filter(sort=False)
 
     def _on_history_forward(self) -> None:
         """Повторить откатанное изменение."""
@@ -4406,7 +4695,8 @@ class App(QMainWindow):
             self._undo_stack.append(current)
             self._log("Изменение повторено.")
         self._update_history_buttons()
-        self._apply_filter()
+        self._mark_state_changed()
+        self._apply_filter(sort=False)
 
     def _update_refresh_tooltip(self) -> None:
         """Возраст списка — в сводке нижней панели и подсказке обновления."""
@@ -4424,6 +4714,7 @@ class App(QMainWindow):
     ) -> None:
         self._update_counts()
         if not roles or Qt.ItemDataRole.CheckStateRole in roles:
+            self._mark_state_changed(("check",))
             self._sync_view_selection()
 
     def _on_model_reset(self) -> None:
@@ -4447,18 +4738,15 @@ class App(QMainWindow):
         self._refresh_selection_views()
 
     def _refresh_selection_views(self) -> None:
-        """Перерисовать галочки строк после смены выбора."""
+        """Перерисовать галочки строк после смены выбора.
 
+        Строки не пересортировываются: сортировка по «Выбору» применится
+        при следующем клике по заголовку (сначала в первичном порядке).
+        """
+
+        self._mark_state_changed(("check",))
         if self.table.drag_active:
-            # Протяжка: только перерисовка viewport и счётчиков. Полный
-            # refresh_checks по всем видимым строкам и пересортировка на
-            # каждом движении мыши тормозят, а при сортировке по «Выбору»
-            # ещё и уводят строки из-под курсора.
             self._sync_view_selection()
-            self._update_counts()
-            return
-        if self._sort["key"] == "check":
-            self._apply_sort_only()
             self._update_counts()
             return
         self.model.refresh_checks(self.visible_ids)
@@ -4516,7 +4804,8 @@ class App(QMainWindow):
             self._log("Не удалось изменить статус приложения.")
             return
         self._push_history(snapshot)
-        self._apply_filter()
+        self._mark_state_changed(("status",))
+        self._apply_filter(sort=False)
 
     def _start_rename(self, app: AppInfo) -> None:
         """Начать переименование прямо в ячейке «Приложение».
