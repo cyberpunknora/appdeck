@@ -16,6 +16,7 @@ from storage import (
     MAX_APP_NAME_LENGTH,
     MAX_COLUMN_WIDTH,
     MIN_COLUMN_WIDTH,
+    PROFILE_COLORS,
     PROFILE_NAME_MAX_LENGTH,
     SETTINGS_SCHEMA_VERSION,
     StorageError,
@@ -506,13 +507,16 @@ class ProfileStorageTest(unittest.TestCase):
                 "id": "work",
                 "name": "  Работа  ",
                 "app_ids": ["chrome", "notepad", "chrome", "", 3],
+                "close_app_ids": ["notepad", "chrome", "calc", "calc", 5],
                 "close_unselected": False,
+                "color": "#C42B1C",
                 "order": 1,
             },
             {
                 "id": "study",
                 "name": "Учёба",
                 "app_ids": ["word"],
+                "close_app_ids": ["word", "calc"],
                 "order": 0,
                 "ignored": True,
             },
@@ -527,19 +531,37 @@ class ProfileStorageTest(unittest.TestCase):
                     "id": "study",
                     "name": "Учёба",
                     "app_ids": ["word"],
+                    "close_app_ids": ["calc"],
                     "close_unselected": True,
+                    "color": "#2e6bf5",
                     "order": 0,
                 },
                 {
                     "id": "work",
                     "name": "Работа",
                     "app_ids": ["chrome", "notepad"],
+                    "close_app_ids": ["calc"],
                     "close_unselected": False,
+                    "color": "#c42b1c",
                     "order": 1,
                 },
             ],
         )
         self.assertEqual(normalize_settings({"profiles": raw})["profiles"], profiles)
+
+    def test_bad_color_is_replaced_by_position(self) -> None:
+        profiles = normalize_profiles(
+            [
+                {"id": "a", "name": "A", "color": "red"},
+                {"id": "b", "name": "B", "color": "#ffffff"},
+                {"id": "c", "name": "C", "color": 5},
+            ]
+        )
+
+        for position, profile in enumerate(profiles):
+            self.assertEqual(
+                profile["color"], PROFILE_COLORS[position % len(PROFILE_COLORS)]
+            )
 
     def test_broken_profiles_value_gives_empty_list(self) -> None:
         for raw in (None, "profiles", {"id": "x"}, [None, 5, "x"]):

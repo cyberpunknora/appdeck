@@ -16,12 +16,12 @@ from PySide6.QtCore import QFileInfo, QSize, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QFileIconProvider
 
-from ui import icons
+from ui import icons, theme
 
 APP_ICON_SIZE = 18
 APP_ICON_CACHE_SIZE = 256
 FALLBACK_ICON = "app"
-FALLBACK_COLOR = "#57606a"
+FALLBACK_COLOR = theme.ICON_TEXT
 
 
 class AppIconCache:

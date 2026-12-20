@@ -57,6 +57,7 @@ from discovery import (
 )
 
 LOG = logging.getLogger(__name__)
+PROFILE_COLORS = storage.PROFILE_COLORS
 
 DiscoverFunc = Callable[[bool], list[AppInfo]]
 ApplyFunc = Callable[..., OperationResult]
@@ -85,10 +86,12 @@ class ControllerEvent:
 
 @dataclass(frozen=True)
 class Profile:
-    """Именованный набор приложений для запуска одним действием.
+    """Именованный сценарий: что запустить и что закрыть при активации.
 
-    ``app_ids`` хранятся в порядке выбора; ``close_unselected`` — закрывать
-    ли приложения вне профиля; ``order`` — позиция в списке профилей.
+    ``app_ids`` — приложения, которые запускаются; ``close_app_ids`` —
+    которые закрываются; ``close_unselected`` — закрывать ли все остальные
+    приложения; ``color`` — цвет точки на капсуле; ``order`` — позиция в
+    списке профилей.
     """
 
     id: str
@@ -96,6 +99,8 @@ class Profile:
     app_ids: tuple[str, ...] = ()
     close_unselected: bool = True
     order: int = 0
+    close_app_ids: tuple[str, ...] = ()
+    color: str = ""
 
 
 def _profile_from_dict(raw: dict[str, Any]) -> Profile:
@@ -107,6 +112,10 @@ def _profile_from_dict(raw: dict[str, Any]) -> Profile:
         app_ids=tuple(str(item) for item in raw.get("app_ids", [])),
         close_unselected=bool(raw.get("close_unselected", True)),
         order=int(raw.get("order", 0)),
+        close_app_ids=tuple(
+            str(item) for item in raw.get("close_app_ids", [])
+        ),
+        color=str(raw.get("color", "")),
     )
 
 
@@ -117,7 +126,9 @@ def _profile_to_dict(profile: Profile) -> dict[str, Any]:
         "id": profile.id,
         "name": profile.name,
         "app_ids": list(profile.app_ids),
+        "close_app_ids": list(profile.close_app_ids),
         "close_unselected": profile.close_unselected,
+        "color": profile.color,
         "order": profile.order,
     }
 
@@ -436,6 +447,12 @@ class AppController:
                             app_id
                             for app_id in profile.app_ids
                             if app_id in valid_ids
+                        ),
+                        close_app_ids=tuple(
+                            app_id
+                            for app_id in profile.close_app_ids
+                            if app_id in valid_ids
+                            and app_id not in profile.app_ids
                         ),
                     )
                     for profile in self.profiles
@@ -1403,13 +1420,17 @@ class AppController:
         app_ids: Iterable[str],
         close_unselected: bool = True,
         *,
+        close_app_ids: Iterable[str] = (),
+        color: str = "",
         profile_id: str | None = None,
     ) -> Profile | None:
         """Создать новый профиль или обновить существующий.
 
-        None — пустое имя, неверный тип или неизвестный profile_id.
-        После загрузки приложений несуществующие app_ids отбрасываются;
-        порядок выбранных приложений сохраняется.
+        None — пустое имя, неверный тип/цвет или неизвестный profile_id.
+        app_ids запускаются, close_app_ids закрываются; пересечение
+        решается в пользу запуска. После загрузки приложений несуществующие
+        id отбрасываются; порядок выбранных приложений сохраняется. Пустой
+        цвет — цвет по умолчанию (у нового) или прежний (при обновлении).
         """
 
         if not isinstance(name, str) or type(close_unselected) is not bool:
@@ -1417,10 +1438,16 @@ class AppController:
         clean_name = name.strip()[: storage.PROFILE_NAME_MAX_LENGTH]
         if not clean_name:
             return None
-        if isinstance(app_ids, str):
+        if isinstance(app_ids, str) or isinstance(close_app_ids, str):
+            return None
+        if not isinstance(color, str):
+            return None
+        clean_color = color.strip().lower()
+        if clean_color and clean_color not in PROFILE_COLORS:
             return None
         try:
             raw_ids = list(app_ids)
+            raw_close_ids = list(close_app_ids)
         except TypeError:
             return None
         ids: list[str] = []
@@ -1430,11 +1457,21 @@ class AppController:
             app_id = item.strip()
             if app_id and app_id not in ids:
                 ids.append(app_id)
+        close_ids: list[str] = []
+        for item in raw_close_ids:
+            if not isinstance(item, str):
+                continue
+            app_id = item.strip()
+            if app_id and app_id not in ids and app_id not in close_ids:
+                close_ids.append(app_id)
 
         with self._lock:
             if self._apps_loaded:
                 valid_ids = {app.id for app in self.apps}
                 ids = [app_id for app_id in ids if app_id in valid_ids]
+                close_ids = [
+                    app_id for app_id in close_ids if app_id in valid_ids
+                ]
             if profile_id is not None:
                 index = next(
                     (
@@ -1447,22 +1484,35 @@ class AppController:
                 if index is None:
                     return None
                 previous = self.profiles[index]
+                chosen_color = clean_color or previous.color or (
+                    PROFILE_COLORS[
+                        previous.order % len(PROFILE_COLORS)
+                    ]
+                )
                 updated = Profile(
                     id=previous.id,
                     name=clean_name,
                     app_ids=tuple(ids),
                     close_unselected=close_unselected,
                     order=previous.order,
+                    close_app_ids=tuple(close_ids),
+                    color=chosen_color,
                 )
                 new_profiles = list(self.profiles)
                 new_profiles[index] = updated
             else:
+                order = len(self.profiles)
+                chosen_color = clean_color or PROFILE_COLORS[
+                    order % len(PROFILE_COLORS)
+                ]
                 updated = Profile(
                     id=self._new_profile_id(),
                     name=clean_name,
                     app_ids=tuple(ids),
                     close_unselected=close_unselected,
-                    order=len(self.profiles),
+                    order=order,
+                    close_app_ids=tuple(close_ids),
+                    color=chosen_color,
                 )
                 new_profiles = [*self.profiles, updated]
             if not self._commit_profiles(new_profiles):
@@ -1504,6 +1554,8 @@ class AppController:
                 app_ids=source.app_ids,
                 close_unselected=source.close_unselected,
                 order=len(self.profiles),
+                close_app_ids=source.close_app_ids,
+                color=source.color,
             )
             new_profiles = [*self.profiles, copy]
             if not self._commit_profiles(new_profiles):

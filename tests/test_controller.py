@@ -28,6 +28,7 @@ from controller import (
     AppController,
     ControllerEvent,
     ManualAppError,
+    PROFILE_COLORS,
     parse_search_query,
     sort_apps,
 )
@@ -2155,13 +2156,16 @@ class ProfileControllerTest(ControllerTestBase):
                         "id": "work",
                         "name": "Работа",
                         "app_ids": [NOTEPAD.id, "gone", NOTEPAD.id],
+                        "close_app_ids": [CALC.id, "gone", NOTEPAD.id],
                         "close_unselected": False,
+                        "color": "#0f7b0f",
                         "order": 0,
                     },
                     {
                         "id": "empty",
                         "name": "Пустой",
                         "app_ids": ["gone"],
+                        "close_app_ids": ["gone"],
                         "order": 1,
                     },
                 ]
@@ -2174,8 +2178,11 @@ class ProfileControllerTest(ControllerTestBase):
         profiles = controller.get_profiles()
         self.assertEqual([item.id for item in profiles], ["work", "empty"])
         self.assertEqual(profiles[0].app_ids, (NOTEPAD.id,))
+        self.assertEqual(profiles[0].close_app_ids, (CALC.id,))
+        self.assertEqual(profiles[0].color, "#0f7b0f")
         self.assertIs(profiles[0].close_unselected, False)
         self.assertEqual(profiles[1].app_ids, ())
+        self.assertEqual(profiles[1].close_app_ids, ())
         self.assertIs(profiles[1].close_unselected, True)
         events = drain(controller)
         profile_events = [e for e in events if e.kind == "profiles"]
@@ -2183,7 +2190,10 @@ class ProfileControllerTest(ControllerTestBase):
         self.assertEqual(len(profile_events[0].payload), 2)
         stored = load_settings(self.settings_path)["profiles"]
         self.assertEqual(stored[0]["app_ids"], [NOTEPAD.id])
+        self.assertEqual(stored[0]["close_app_ids"], [CALC.id])
+        self.assertEqual(stored[0]["color"], "#0f7b0f")
         self.assertEqual(stored[1]["app_ids"], [])
+        self.assertEqual(stored[1]["close_app_ids"], [])
 
     def test_profiles_without_changes_do_not_emit_profiles_event(self) -> None:
         save_settings(
@@ -2233,6 +2243,31 @@ class ProfileControllerTest(ControllerTestBase):
         assert profile is not None
         self.assertIs(profile.close_unselected, True)
         self.assertEqual(profile.app_ids, (NOTEPAD.id,))
+        self.assertEqual(profile.close_app_ids, ())
+        self.assertEqual(profile.color, PROFILE_COLORS[0])
+
+    def test_save_profile_stores_close_list_and_color(self) -> None:
+        controller = self.make_controller([NOTEPAD, CALC])
+        controller.start()
+        drain(controller)
+
+        profile = controller.save_profile(
+            "Работа",
+            [NOTEPAD.id],
+            close_app_ids=[CALC.id, NOTEPAD.id, CALC.id, "gone", 3],
+            color="#8A5CF6",
+        )
+
+        assert profile is not None
+        self.assertEqual(profile.app_ids, (NOTEPAD.id,))
+        self.assertEqual(profile.close_app_ids, (CALC.id,))
+        self.assertEqual(profile.color, "#8a5cf6")
+        self.assertEqual(
+            [event.kind for event in drain(controller)], ["profiles"]
+        )
+        stored = load_settings(self.settings_path)["profiles"][0]
+        self.assertEqual(stored["close_app_ids"], [CALC.id])
+        self.assertEqual(stored["color"], "#8a5cf6")
 
     def test_save_profile_updates_existing_in_place(self) -> None:
         controller = self.make_controller([NOTEPAD, CALC])
@@ -2266,6 +2301,16 @@ class ProfileControllerTest(ControllerTestBase):
 
         self.assertIsNone(controller.save_profile("   ", [NOTEPAD.id]))
         self.assertIsNone(controller.save_profile("Имя", [NOTEPAD.id], 1))
+        self.assertIsNone(
+            controller.save_profile(
+                "Имя", [NOTEPAD.id], color="#ffffff"
+            )
+        )
+        self.assertIsNone(
+            controller.save_profile(
+                "Имя", [NOTEPAD.id], close_app_ids=NOTEPAD.id
+            )
+        )
         self.assertIsNone(
             controller.save_profile(
                 "Имя", [NOTEPAD.id], profile_id="missing"
@@ -2306,7 +2351,11 @@ class ProfileControllerTest(ControllerTestBase):
         controller = self.make_controller([NOTEPAD, CALC])
         controller.start()
         source = controller.save_profile(
-            "Работа", [NOTEPAD.id, CALC.id], close_unselected=False
+            "Работа",
+            [NOTEPAD.id],
+            close_unselected=False,
+            close_app_ids=[CALC.id],
+            color="#c19c00",
         )
         assert source is not None
         drain(controller)
@@ -2321,6 +2370,8 @@ class ProfileControllerTest(ControllerTestBase):
         self.assertEqual(first_copy.name, "Работа (копия)")
         self.assertEqual(second_copy.name, "Работа (копия 2)")
         self.assertEqual(first_copy.app_ids, source.app_ids)
+        self.assertEqual(first_copy.close_app_ids, source.close_app_ids)
+        self.assertEqual(first_copy.color, source.color)
         self.assertIs(first_copy.close_unselected, False)
         self.assertEqual(
             [item.order for item in controller.get_profiles()], [0, 1, 2]

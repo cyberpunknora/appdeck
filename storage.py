@@ -82,15 +82,27 @@ APP_STATUS_FIELDS = ("favorite", "hidden", "locked", "run_as_admin")
 MAX_APP_NAME_LENGTH = 200
 
 # Профили: именованные наборы приложений. Порядок в списке задаёт порядок
-# показа; поле order нормализуется в 0..N-1. app_ids чистятся от нестроковых
-# и повторяющихся значений, несуществующие id убирает контроллер после загрузки.
+# показа; поле order нормализуется в 0..N-1. app_ids (запуск) и close_app_ids
+# (закрытие) чистятся от нестроковых и повторяющихся значений, пересечение
+# решается в пользу запуска; несуществующие id убирает контроллер после
+# загрузки. Цвет профиля — только из палитры, иначе подставляется по позиции.
 PROFILE_NAME_MAX_LENGTH = 80
 PROFILE_ID_MAX_LENGTH = 64
+PROFILE_COLORS: tuple[str, ...] = (
+    "#2e6bf5",
+    "#8a5cf6",
+    "#0f7b8a",
+    "#c19c00",
+    "#c42b1c",
+    "#0f7b0f",
+)
 PROFILE_DEFAULTS: dict[str, Any] = {
     "id": "",
     "name": "",
     "app_ids": [],
+    "close_app_ids": [],
     "close_unselected": True,
+    "color": PROFILE_COLORS[0],
     "order": 0,
 }
 
@@ -305,9 +317,28 @@ def normalize_profiles(value: Any) -> list[dict[str, Any]]:
                 if app_id and app_id not in app_ids:
                     app_ids.append(app_id)
 
+        close_app_ids: list[str] = []
+        raw_close = raw.get("close_app_ids")
+        if isinstance(raw_close, list):
+            for item in raw_close:
+                if not isinstance(item, str):
+                    continue
+                app_id = item.strip()
+                if (
+                    app_id
+                    and app_id not in app_ids
+                    and app_id not in close_app_ids
+                ):
+                    close_app_ids.append(app_id)
+
         close_unselected = raw.get("close_unselected", True)
         if type(close_unselected) is not bool:
             close_unselected = True
+
+        raw_color = raw.get("color")
+        color = raw_color.strip().lower() if isinstance(raw_color, str) else ""
+        if color not in PROFILE_COLORS:
+            color = ""
 
         raw_order = raw.get("order", index)
         order = (
@@ -323,7 +354,9 @@ def normalize_profiles(value: Any) -> list[dict[str, Any]]:
                     "id": profile_id,
                     "name": name,
                     "app_ids": app_ids,
+                    "close_app_ids": close_app_ids,
                     "close_unselected": close_unselected,
+                    "color": color,
                     "order": order,
                 },
             )
@@ -333,6 +366,8 @@ def normalize_profiles(value: Any) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for order, (_ignored_order, _ignored_index, profile) in enumerate(prepared):
         profile["order"] = order
+        if not profile["color"]:
+            profile["color"] = PROFILE_COLORS[order % len(PROFILE_COLORS)]
         result.append(profile)
     return result
 

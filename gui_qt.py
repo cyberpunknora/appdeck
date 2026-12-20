@@ -52,15 +52,15 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QStackedWidget,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -87,10 +87,11 @@ from controller import (
     AppController,
     ControllerEvent,
     ManualAppError,
+    PROFILE_COLORS,
     Profile,
     StatusSnapshot,
 )
-from ui import icons
+from ui import icons, theme
 from ui.app_icons import APP_ICON_SIZE, AppIconCache
 from ui.widgets import (
     FilterChip,
@@ -188,21 +189,21 @@ RUNNING_ROLE = APP_ROLE + 1
 BUSY_ROLE = APP_ROLE + 2
 SELECTED_ROLE = APP_ROLE + 3
 
-ICON_TEXT = "#57606a"
-ICON_MUTED = "#8c959f"
-ICON_DISABLED = "#c8d0d8"
-ICON_FAVORITE = "#9a6700"
-ICON_HIDDEN = "#8250df"
-ICON_LOCK = "#8a5a00"
-ICON_ADMIN = "#0969da"
-ICON_RUNNING = "#1a7f37"
-RUNNING_TEXT = "#1f883d"
-ICON_DANGER = "#cf222e"
-ICON_RENAME = "#0969da"
-ICON_HOVER_BG = "#e8edf2"
-SELECTION_BG = "#eaf4ff"
-HOVER_ROW_BG = "#f4f7f9"
-GRID_LINE = "#e6eaef"
+ICON_TEXT = theme.ICON_TEXT
+ICON_MUTED = theme.ICON_MUTED
+ICON_DISABLED = theme.ICON_DISABLED
+ICON_FAVORITE = theme.ICON_FAVORITE
+ICON_HIDDEN = theme.ICON_HIDDEN
+ICON_LOCK = theme.ICON_LOCK
+ICON_ADMIN = theme.ICON_ADMIN
+ICON_RUNNING = theme.ICON_RUNNING
+RUNNING_TEXT = theme.RUNNING_TEXT
+ICON_DANGER = theme.ICON_DANGER
+ICON_RENAME = theme.ICON_RENAME
+ICON_HOVER_BG = theme.ICON_HOVER_BG
+SELECTION_BG = theme.SELECTION_BG
+HOVER_ROW_BG = theme.HOVER_ROW_BG
+GRID_LINE = theme.GRID_LINE
 # Галочка строки: размер; положение — ровно по центру ячейки.
 CHECK_BOX_SIZE = 15
 NAME_EDITOR_OBJECT = "inlineRenameEditor"
@@ -254,18 +255,22 @@ FILTER_DEFINITIONS = (
     ("hidden", "Скрытые"),
 )
 
-# Капсула профилей и редактор. Цветные точки чередуются по позиции профиля.
-PROFILE_DOT_COLORS = (
-    "#2e6bf5",
-    "#8a5cf6",
-    "#0f7b8a",
-    "#c19c00",
-    "#c42b1c",
-    "#0f7b0f",
-)
-PROFILE_ACCENT = "#0969da"
-PROFILE_ERROR = "#cf222e"
+# Капсула профилей и редактор. Палитра цветов профиля — из controller
+# (хранится в settings.json); здесь только оформление.
+PROFILE_ACCENT = theme.PROFILE_ACCENT
+PROFILE_ERROR = theme.PROFILE_ERROR
 PROFILE_NAME_MAX_LENGTH = 80
+
+# Таблицы редактора профиля: те же колонки-выбор, иконка приложения 16 px,
+# строки 28 px и разделители, что у основной таблицы.
+PROFILE_TABLE_CHECK = 0
+PROFILE_TABLE_NAME = 1
+PROFILE_TABLE_PATH = 2
+PROFILE_TABLE_HEADERS = ("Выбор", "Приложение", "Путь")
+PROFILE_TABLE_ROW_HEIGHT = 28
+PROFILE_TABLE_CHECK_WIDTH = 84
+PROFILE_APP_ROLE = int(Qt.ItemDataRole.UserRole) + 20
+PROFILE_CHECKED_ROLE = PROFILE_APP_ROLE + 1
 
 
 def status_aggregate(apps: Iterable[AppInfo], key: str) -> str:
@@ -302,7 +307,7 @@ def _plan_names(names: Iterable[str]) -> str:
     items = [name for name in names]
     if not items:
         return (
-            '<p style="color:#8c959f;font-size:9pt;'
+            f'<p style="color:{theme.TEXT_MUTED};font-size:9pt;'
             'margin:0 0 4px 16px;">ничего</p>'
         )
     rows = "".join(
@@ -318,20 +323,21 @@ def plan_preview_html(preview: PlanPreview) -> str:
     start = preview.start
     stop = preview.stop
     warning = (
-        '<p style="color:#9a6700;font-size:9pt;margin:2px 0 6px 0;">'
+        f'<p style="color:{theme.YELLOW};font-size:9pt;'
+        'margin:2px 0 6px 0;">'
         f"{html.escape(PLAN_EMPTY_SELECTION_WARNING)}</p>"
         if start.empty_selection
         else ""
     )
     section = (
-        '<p style="font-size:9pt;font-weight:600;color:#57606a;'
+        f'<p style="font-size:9pt;font-weight:600;color:{theme.TEXT_MUTED};'
         'margin:8px 0 2px 0;">'
     )
     action = (
-        '<p style="font-size:10.5pt;font-weight:700;color:#1f2328;'
+        f'<p style="font-size:10.5pt;font-weight:700;color:{theme.TEXT};'
         'margin:2px 0 6px 0;">'
     )
-    count = '<span style="color:#0969da;font-weight:600;">'
+    count = f'<span style="color:{theme.ACCENT};font-weight:600;">'
 
     return "".join(
         (
@@ -344,7 +350,7 @@ def plan_preview_html(preview: PlanPreview) -> str:
             str(len(start.to_launch)),
             "</span></p>",
             _plan_names(app.name for app in start.to_launch),
-            '<hr style="color:#e1e4e8;">',
+            f'<hr style="color:{theme.BORDER};">',
             action,
             "При нажатии на СТОП</p>",
             section,
@@ -825,7 +831,7 @@ class RunningAppsDialog(QDialog):
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 if listed:
-                    item.setForeground(QColor("#6c757d"))
+                    item.setForeground(QColor(theme.TEXT_MUTED))
                 self.table.setItem(row, column, item)
 
         self.count_label.setText(
@@ -962,11 +968,390 @@ class SettingsDialog(QDialog):
         self.setting_changed.emit("show_checkboxes", checked)
 
 
-class ProfileEditorDialog(QDialog):
-    """Редактор профиля: имя, состав, «Закрывать невыбранные».
+class ProfileAppsModel(QAbstractTableModel):
+    """Таблица выбора приложений в редакторе профиля.
 
-    Без запуска: диалог лишь собирает значения и отдаёт их callback-ам
-    окна. Пустое имя не сохраняется — ошибка показывается рядом с полем.
+    Галочки хранятся отдельно от фильтра поиска: сужение списка не теряет
+    отметки скрытых фильтром строк. Пересечение списков запуска и закрытия
+    разводит диалог: при включении галочки в одной таблице вторая снимает
+    её у того же приложения.
+    """
+
+    check_changed = Signal(str, bool)  # id приложения, отмечено
+
+    def __init__(
+        self,
+        apps: Iterable[AppInfo],
+        checked_ids: Iterable[str] = (),
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._all_apps = list(apps)
+        valid_ids = {app.id for app in self._all_apps}
+        self._checked = {
+            str(item) for item in checked_ids if str(item) in valid_ids
+        }
+        self._apps = list(self._all_apps)
+        self._query = ""
+
+    def set_filter(self, text: str) -> None:
+        query = (text or "").strip().casefold()
+        if query == self._query:
+            return
+        self.beginResetModel()
+        self._query = query
+        if not query:
+            self._apps = list(self._all_apps)
+        else:
+            self._apps = [
+                app
+                for app in self._all_apps
+                if query
+                in " ".join(
+                    (app.name, app.original_name or "", app.target)
+                ).casefold()
+            ]
+        self.endResetModel()
+
+    def app_at(self, row: int) -> AppInfo | None:
+        if 0 <= row < len(self._apps):
+            return self._apps[row]
+        return None
+
+    def is_checked(self, app_id: str) -> bool:
+        return app_id in self._checked
+
+    def checked_ids(self) -> tuple[str, ...]:
+        return tuple(
+            app.id for app in self._all_apps if app.id in self._checked
+        )
+
+    def set_checked(self, app_id: str, checked: bool) -> bool:
+        if not any(app.id == app_id for app in self._all_apps):
+            return False
+        if checked == (app_id in self._checked):
+            return True
+        if checked:
+            self._checked.add(app_id)
+        else:
+            self._checked.discard(app_id)
+        self._emit_rows_changed()
+        self.check_changed.emit(app_id, checked)
+        return True
+
+    def _emit_rows_changed(self) -> None:
+        if not self._apps:
+            return
+        self.dataChanged.emit(
+            self.index(0, 0),
+            self.index(len(self._apps) - 1, len(PROFILE_TABLE_HEADERS) - 1),
+            [
+                Qt.ItemDataRole.CheckStateRole,
+                PROFILE_CHECKED_ROLE,
+            ],
+        )
+
+    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self._apps)
+
+    def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(PROFILE_TABLE_HEADERS)
+
+    def headerData(
+        self,
+        section: int,
+        orientation: Qt.Orientation,
+        role: int = Qt.ItemDataRole.DisplayRole,
+    ) -> Any:
+        if (
+            orientation == Qt.Orientation.Horizontal
+            and 0 <= section < len(PROFILE_TABLE_HEADERS)
+            and role == Qt.ItemDataRole.DisplayRole
+        ):
+            return PROFILE_TABLE_HEADERS[section]
+        return None
+
+    def data(
+        self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole
+    ) -> Any:
+        if not index.isValid() or not (0 <= index.row() < len(self._apps)):
+            return None
+        app = self._apps[index.row()]
+        column = index.column()
+        if role == PROFILE_APP_ROLE:
+            return app
+        if role == PROFILE_CHECKED_ROLE:
+            return app.id in self._checked
+        if column == PROFILE_TABLE_CHECK:
+            if role == Qt.ItemDataRole.CheckStateRole:
+                return (
+                    Qt.CheckState.Checked
+                    if app.id in self._checked
+                    else Qt.CheckState.Unchecked
+                )
+            if role == Qt.ItemDataRole.TextAlignmentRole:
+                return int(Qt.AlignmentFlag.AlignCenter)
+            return None
+        if column == PROFILE_TABLE_NAME:
+            if role in (
+                Qt.ItemDataRole.DisplayRole,
+                Qt.ItemDataRole.EditRole,
+            ):
+                return app.name
+            if role == Qt.ItemDataRole.ToolTipRole and app.hidden:
+                return "Скрытое приложение: включено в профиль явно"
+        elif column == PROFILE_TABLE_PATH:
+            if role in (
+                Qt.ItemDataRole.DisplayRole,
+                Qt.ItemDataRole.EditRole,
+            ):
+                return app.target
+            if role == Qt.ItemDataRole.ToolTipRole:
+                return app.target
+        return None
+
+    def flags(self, index: QModelIndex) -> Qt.ItemFlag:
+        if not index.isValid() or self.app_at(index.row()) is None:
+            return Qt.ItemFlag.NoItemFlags
+        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        if index.column() == PROFILE_TABLE_CHECK:
+            flags |= Qt.ItemFlag.ItemIsUserCheckable
+        return flags
+
+    def setData(
+        self,
+        index: QModelIndex,
+        value: Any,
+        role: int = Qt.ItemDataRole.EditRole,
+    ) -> bool:
+        if (
+            not index.isValid()
+            or index.column() != PROFILE_TABLE_CHECK
+            or role != Qt.ItemDataRole.CheckStateRole
+        ):
+            return False
+        app = self.app_at(index.row())
+        if app is None:
+            return False
+        state = Qt.CheckState(value)
+        return self.set_checked(app.id, state == Qt.CheckState.Checked)
+
+
+class ProfileAppsDelegate(QStyledItemDelegate):
+    """Отрисовка строк редактора профиля в стиле основной таблицы."""
+
+    def __init__(self, view: QTableView) -> None:
+        super().__init__(view)
+        self.view = view
+        self.hover_row = -1
+        self.app_icons = AppIconCache()
+
+    def set_hover(self, row: int) -> None:
+        if row == self.hover_row:
+            return
+        old = self.hover_row
+        self.hover_row = row
+        for changed in {old, row}:
+            if changed >= 0:
+                self.view.viewport().update(self._row_rect(changed))
+
+    def _row_rect(self, row: int) -> QRect:
+        model = self.view.model()
+        if model is None or row < 0 or row >= model.rowCount():
+            return QRect()
+        first = self.view.visualRect(model.index(row, 0))
+        last = self.view.visualRect(
+            model.index(row, model.columnCount() - 1)
+        )
+        return first.united(last)
+
+    def sizeHint(self, option: Any, index: QModelIndex) -> QSize:
+        hint = super().sizeHint(option, index)
+        return QSize(hint.width(), PROFILE_TABLE_ROW_HEIGHT)
+
+    def _paint_check_indicator(
+        self, painter: QPainter, option: Any, index: QModelIndex
+    ) -> None:
+        box = QRect(
+            option.rect.left()
+            + (option.rect.width() - CHECK_BOX_SIZE) // 2,
+            option.rect.top()
+            + (option.rect.height() - CHECK_BOX_SIZE) // 2,
+            CHECK_BOX_SIZE,
+            CHECK_BOX_SIZE,
+        )
+        opt = QStyleOptionViewItem(option)
+        opt.rect = box
+        opt.state |= QStyle.StateFlag.State_Enabled
+        checked = (
+            index.data(Qt.ItemDataRole.CheckStateRole)
+            == Qt.CheckState.Checked
+        )
+        opt.state |= (
+            QStyle.StateFlag.State_On
+            if checked
+            else QStyle.StateFlag.State_Off
+        )
+        self.view.style().drawPrimitive(
+            QStyle.PrimitiveElement.PE_IndicatorItemViewItemCheck,
+            opt,
+            painter,
+            self.view,
+        )
+
+    def _paint_name(
+        self, painter: QPainter, option: Any, index: QModelIndex, app: AppInfo
+    ) -> None:
+        text_option = QStyleOptionViewItem(option)
+        icon_x = option.rect.left() + NAME_CELL_PADDING
+        icon_y = (
+            option.rect.top() + (option.rect.height() - APP_ICON_SIZE) // 2
+        )
+        painter.drawPixmap(
+            QPoint(icon_x, icon_y), self.app_icons.pixmap(app.target)
+        )
+        text_option.rect = option.rect.adjusted(APP_ICON_SLOT, 0, 0, 0)
+        super().paint(painter, text_option, index)
+
+    def _paint_separator(
+        self, painter: QPainter, option: Any, index: QModelIndex
+    ) -> None:
+        if index.column() >= len(PROFILE_TABLE_HEADERS) - 1:
+            return
+        painter.save()
+        painter.setPen(QColor(GRID_LINE))
+        x = option.rect.right()
+        painter.drawLine(x, option.rect.top(), x, option.rect.bottom())
+        painter.restore()
+
+    def paint(
+        self, painter: QPainter, option: Any, index: QModelIndex
+    ) -> None:
+        app = index.data(PROFILE_APP_ROLE)
+        if not isinstance(app, AppInfo):
+            super().paint(painter, option, index)
+            return
+        checked = bool(index.data(PROFILE_CHECKED_ROLE))
+        hovered = self.hover_row == index.row()
+        if checked:
+            painter.fillRect(option.rect, QColor(SELECTION_BG))
+        elif hovered:
+            painter.fillRect(option.rect, QColor(HOVER_ROW_BG))
+
+        if index.column() == PROFILE_TABLE_CHECK:
+            self._paint_check_indicator(painter, option, index)
+        elif index.column() == PROFILE_TABLE_NAME:
+            self._paint_name(painter, option, index, app)
+        else:
+            super().paint(painter, option, index)
+        self._paint_separator(painter, option, index)
+
+
+class ProfileAppsTable(QTableView):
+    """Таблица выбора приложений: клик по строке переключает галочку."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("profileAppsTable")
+        self.setMouseTracking(True)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setAlternatingRowColors(False)
+        self.setShowGrid(False)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.verticalHeader().setVisible(False)
+        self.verticalHeader().setDefaultSectionSize(PROFILE_TABLE_ROW_HEIGHT)
+        header = self.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(
+            PROFILE_TABLE_NAME, QHeaderView.ResizeMode.Stretch
+        )
+        header.setSectionResizeMode(
+            PROFILE_TABLE_PATH, QHeaderView.ResizeMode.Stretch
+        )
+        header.setStretchLastSection(False)
+        header.setSectionsClickable(False)
+        header.setSortIndicatorShown(False)
+        self.setColumnWidth(PROFILE_TABLE_CHECK, PROFILE_TABLE_CHECK_WIDTH)
+        self.app_delegate = ProfileAppsDelegate(self)
+        self.setItemDelegate(self.app_delegate)
+        self.empty_label = QLabel(self.viewport())
+        self.empty_label.setObjectName("emptyState")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        self.empty_label.hide()
+        self._empty_text = "Ничего не найдено"
+
+    def setModel(self, model: Any) -> None:
+        super().setModel(model)
+        if model is not None:
+            model.modelReset.connect(self._update_empty)
+        self._update_empty()
+
+    def set_empty_text(self, text: str) -> None:
+        self._empty_text = text
+        self._update_empty()
+
+    def _update_empty(self) -> None:
+        model = self.model()
+        empty = model is None or model.rowCount() == 0
+        self.empty_label.setText(self._empty_text if empty else "")
+        self.empty_label.setVisible(empty)
+        self._place_empty_label()
+
+    def _place_empty_label(self) -> None:
+        self.empty_label.setGeometry(self.viewport().rect())
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self._place_empty_label()
+
+    def mouseMoveEvent(self, event: Any) -> None:
+        index = self.indexAt(event.position().toPoint())
+        self.app_delegate.set_hover(index.row() if index.isValid() else -1)
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: Any) -> None:
+        self.app_delegate.set_hover(-1)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event: Any) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            index = self.indexAt(event.position().toPoint())
+            model = self.model()
+            if index.isValid() and isinstance(model, ProfileAppsModel):
+                app = model.app_at(index.row())
+                if app is not None:
+                    check_index = model.index(
+                        index.row(), PROFILE_TABLE_CHECK
+                    )
+                    new_state = (
+                        Qt.CheckState.Unchecked
+                        if model.is_checked(app.id)
+                        else Qt.CheckState.Checked
+                    )
+                    model.setData(
+                        check_index,
+                        new_state,
+                        Qt.ItemDataRole.CheckStateRole,
+                    )
+                    event.accept()
+                    return
+        super().mousePressEvent(event)
+
+
+class ProfileEditorDialog(QDialog):
+    """Редактор профиля: что запускается и что закрывается.
+
+    Двухэтапная настройка: шаг 1 — название, цвет и список приложений для
+    запуска; шаг 2 — приложения для закрытия и флажок «Закрывать все
+    остальные приложения». Обе таблицы оформлены как основная таблица
+    приложения (выбор, иконка, путь). Без запуска и без бизнес-логики:
+    диалог лишь собирает значения и отдаёт их callback-у окна.
     """
 
     def __init__(
@@ -974,30 +1359,38 @@ class ProfileEditorDialog(QDialog):
         apps: Iterable[AppInfo],
         *,
         profile: Profile | None = None,
+        colors: Iterable[str] | None = None,
+        default_color: str = "",
         on_save: Callable[
-            [str | None, str, list[str], bool], Profile | None
+            [str | None, str, list[str], list[str], bool, str],
+            Profile | None,
         ]
         | None = None,
-        on_delete: Callable[[str], bool] | None = None,
-        on_duplicate: Callable[[str], Profile | None] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.apps = list(apps)
         self.profile_id = profile.id if profile is not None else None
         self._on_save = on_save
-        self._on_delete = on_delete
-        self._on_duplicate = on_duplicate
-        self._items: dict[str, QListWidgetItem] = {}
+        palette = tuple(colors) if colors is not None else PROFILE_COLORS
+        self.colors = palette or PROFILE_COLORS
+        if profile is not None and profile.color in self.colors:
+            initial_color = profile.color
+        elif default_color in self.colors:
+            initial_color = default_color
+        else:
+            initial_color = self.colors[0]
+        self.selected_color = initial_color
+        self.step = 1
 
         self.setWindowTitle("Профиль" if profile else "Новый профиль")
         self.setModal(True)
-        self.resize(560, 620)
-        self.setMinimumSize(420, 420)
+        self.resize(700, 680)
+        self.setMinimumSize(540, 460)
 
         main = QVBoxLayout(self)
         main.setContentsMargins(16, 16, 16, 12)
-        main.setSpacing(8)
+        main.setSpacing(10)
 
         self.title_label = QLabel(
             "Профиль" if profile else "Новый профиль"
@@ -1005,33 +1398,60 @@ class ProfileEditorDialog(QDialog):
         self.title_label.setObjectName("settingsHeading")
         main.addWidget(self.title_label)
 
+        # Название и цвет — только на первом шаге: на втором не шумят.
+        self.details_panel = QWidget()
+        details = QVBoxLayout(self.details_panel)
+        details.setContentsMargins(0, 0, 0, 0)
+        details.setSpacing(6)
+
         name_label = QLabel("Название")
-        main.addWidget(name_label)
+        details.addWidget(name_label)
         self.name_edit = QLineEdit(profile.name if profile else "")
         self.name_edit.setObjectName("profileNameEdit")
         self.name_edit.setMaxLength(PROFILE_NAME_MAX_LENGTH)
         self.name_edit.setPlaceholderText("Например, Работа")
         self.name_edit.textChanged.connect(self._clear_error)
-        self.name_edit.returnPressed.connect(self._on_save_clicked)
-        main.addWidget(self.name_edit)
+        self.name_edit.returnPressed.connect(self._on_next_clicked)
+        details.addWidget(self.name_edit)
 
-        self.error_label = QLabel("")
-        self.error_label.setObjectName("profileError")
-        self.error_label.setWordWrap(True)
-        self.error_label.setVisible(False)
-        main.addWidget(self.error_label)
+        color_row = QWidget()
+        color_layout = QHBoxLayout(color_row)
+        color_layout.setContentsMargins(0, 0, 0, 0)
+        color_layout.setSpacing(8)
+        color_layout.addWidget(QLabel("Цвет"))
+        self.color_buttons: dict[str, QToolButton] = {}
+        for color in self.colors:
+            button = QToolButton()
+            button.setObjectName("profileColorSwatch")
+            button.setCheckable(True)
+            button.setFixedSize(26, 26)
+            button.setToolTip(f"Цвет профиля {color}")
+            button.setAccessibleName("Цвет профиля")
+            button.setStyleSheet(
+                f"QToolButton {{ background: {color}; border: 2px solid "
+                "transparent; border-radius: 13px; }"
+                f"QToolButton:hover {{ border-color: {theme.TEXT_MUTED}; }}"
+                f"QToolButton:checked {{ border: 2px solid {theme.TEXT}; }}"
+            )
+            button.clicked.connect(
+                lambda _checked=False, value=color: self._select_color(value)
+            )
+            color_layout.addWidget(button)
+            self.color_buttons[color] = button
+        color_layout.addStretch(1)
+        details.addWidget(color_row)
+        main.addWidget(self.details_panel)
 
-        self.close_unselected_checkbox = QCheckBox(
-            "Закрывать невыбранные приложения"
-        )
-        self.close_unselected_checkbox.setChecked(
-            True if profile is None else profile.close_unselected
-        )
-        self.close_unselected_checkbox.setToolTip(
-            "При запуске профиля приложения вне его состава будут "
-            "закрыты, если это не запрещено правилами защиты"
-        )
-        main.addWidget(self.close_unselected_checkbox)
+        step_row = QHBoxLayout()
+        step_row.setSpacing(8)
+        self.step_label = QLabel("Шаг 1 из 2 · Запускаются")
+        self.step_label.setObjectName("profileStep")
+        step_row.addWidget(self.step_label)
+        step_row.addStretch(1)
+        self.count_label = QLabel("Выбрано: 0")
+        self.count_label.setObjectName("profileCount")
+        step_row.addWidget(self.count_label)
+        main.addLayout(step_row)
 
         self.search_edit = QLineEdit()
         self.search_edit.setObjectName("profileSearchEdit")
@@ -1040,66 +1460,86 @@ class ProfileEditorDialog(QDialog):
         self.search_edit.textChanged.connect(self._filter_apps)
         main.addWidget(self.search_edit)
 
-        self.count_label = QLabel("Выбрано: 0")
-        self.count_label.setObjectName("profileCount")
-        main.addWidget(self.count_label)
-
-        self.app_list = QListWidget()
-        self.app_list.setObjectName("profileAppList")
-        self.app_list.setSelectionMode(
-            QAbstractItemView.SelectionMode.NoSelection
+        launch_ids = profile.app_ids if profile is not None else ()
+        close_ids = profile.close_app_ids if profile is not None else ()
+        launch_set = set(launch_ids)
+        self.launch_model = ProfileAppsModel(self.apps, launch_ids, self)
+        self.close_model = ProfileAppsModel(
+            self.apps,
+            [app_id for app_id in close_ids if app_id not in launch_set],
+            self,
         )
-        self.app_list.setUniformItemSizes(True)
-        selected = set(profile.app_ids) if profile is not None else set()
-        for app in self.apps:
-            item = QListWidgetItem(app.name)
-            item.setData(int(Qt.ItemDataRole.UserRole), app.id)
-            item.setFlags(
-                Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable
-            )
-            item.setCheckState(
-                Qt.CheckState.Checked
-                if app.id in selected
-                else Qt.CheckState.Unchecked
-            )
-            if app.hidden:
-                item.setToolTip("Скрытое приложение: включено в профиль явно")
-            self.app_list.addItem(item)
-            self._items[app.id] = item
-        self.app_list.itemChanged.connect(self._update_count)
-        main.addWidget(self.app_list, 1)
+
+        self.stack = QStackedWidget()
+        launch_page = QWidget()
+        launch_layout = QVBoxLayout(launch_page)
+        launch_layout.setContentsMargins(0, 0, 0, 0)
+        launch_layout.setSpacing(0)
+        self.launch_table = ProfileAppsTable()
+        self.launch_table.setModel(self.launch_model)
+        launch_layout.addWidget(self.launch_table)
+        self.stack.addWidget(launch_page)
+
+        close_page = QWidget()
+        close_layout = QVBoxLayout(close_page)
+        close_layout.setContentsMargins(0, 0, 0, 0)
+        close_layout.setSpacing(8)
+        self.close_table = ProfileAppsTable()
+        self.close_table.setModel(self.close_model)
+        close_layout.addWidget(self.close_table, 1)
+        self.close_unselected_checkbox = QCheckBox(
+            "Закрывать все остальные приложения"
+        )
+        self.close_unselected_checkbox.setChecked(
+            True if profile is None else profile.close_unselected
+        )
+        self.close_unselected_checkbox.setToolTip(
+            "При запуске профиля приложения, не отмеченные ни для запуска, "
+            "ни для закрытия, будут закрыты, если это не запрещено "
+            "правилами защиты"
+        )
+        close_layout.addWidget(self.close_unselected_checkbox)
+        self.stack.addWidget(close_page)
+        main.addWidget(self.stack, 1)
+
+        self.error_label = QLabel("")
+        self.error_label.setObjectName("profileError")
+        self.error_label.setWordWrap(True)
+        self.error_label.setVisible(False)
+        main.addWidget(self.error_label)
 
         footer = QHBoxLayout()
         footer.setSpacing(8)
-        self.delete_button = QPushButton("Удалить")
-        self.delete_button.setObjectName("dangerButton")
-        self.delete_button.setVisible(profile is not None)
-        self.delete_button.clicked.connect(self._on_delete_clicked)
-        footer.addWidget(self.delete_button)
         footer.addStretch(1)
-
-        self.duplicate_button = QPushButton("Дублировать")
-        self.duplicate_button.setEnabled(profile is not None)
-        self.duplicate_button.setToolTip(
-            "Создать копию профиля"
-            if profile is not None
-            else "Сначала сохраните профиль"
-        )
-        self.duplicate_button.clicked.connect(self._on_duplicate_clicked)
-        footer.addWidget(self.duplicate_button)
-
-        self.cancel_button = QPushButton("Отмена")
-        self.cancel_button.clicked.connect(self.reject)
-        footer.addWidget(self.cancel_button)
-
+        self.back_button = QPushButton("Назад")
+        self.back_button.clicked.connect(self._on_back_clicked)
+        footer.addWidget(self.back_button)
+        self.next_button = QPushButton("Далее")
+        self.next_button.setObjectName("primary")
+        self.next_button.clicked.connect(self._on_next_clicked)
+        footer.addWidget(self.next_button)
         self.save_button = QPushButton("Сохранить")
         self.save_button.setObjectName("primary")
         self.save_button.clicked.connect(self._on_save_clicked)
         footer.addWidget(self.save_button)
         main.addLayout(footer)
 
-        self._update_count()
+        self.launch_model.check_changed.connect(
+            self._on_launch_check_changed
+        )
+        self.close_model.check_changed.connect(
+            self._on_close_check_changed
+        )
+        self._select_color(initial_color)
+        self._set_step(1)
         self.name_edit.setFocus()
+
+    def _select_color(self, color: str) -> None:
+        if color not in self.color_buttons:
+            return
+        self.selected_color = color
+        for value, button in self.color_buttons.items():
+            button.setChecked(value == color)
 
     def _show_error(self, message: str) -> None:
         self.error_label.setText(message)
@@ -1110,98 +1550,85 @@ class ProfileEditorDialog(QDialog):
         self.error_label.setVisible(False)
 
     def _filter_apps(self, text: str) -> None:
-        query = (text or "").strip().casefold()
-        for app in self.apps:
-            item = self._items.get(app.id)
-            if item is None:
-                continue
-            haystack = " ".join(
-                (app.name, app.original_name or "", app.target)
-            ).casefold()
-            item.setHidden(bool(query) and query not in haystack)
+        self.launch_model.set_filter(text)
+        self.close_model.set_filter(text)
 
     def _selected_app_ids(self) -> list[str]:
-        ids: list[str] = []
-        for app in self.apps:
-            item = self._items.get(app.id)
-            if item is not None and (
-                item.checkState() == Qt.CheckState.Checked
-            ):
-                ids.append(app.id)
-        return ids
+        return list(self.launch_model.checked_ids())
 
-    def _update_count(self, *_args: Any) -> None:
-        self.count_label.setText(f"Выбрано: {len(self._selected_app_ids())}")
+    def _selected_launch_ids(self) -> list[str]:
+        return list(self.launch_model.checked_ids())
 
-    def _load_profile(self, profile: Profile) -> None:
-        self.profile_id = profile.id
-        self.setWindowTitle("Профиль")
-        self.name_edit.setText(profile.name)
-        self.close_unselected_checkbox.setChecked(profile.close_unselected)
-        selected = set(profile.app_ids)
-        self.app_list.blockSignals(True)
-        try:
-            for app in self.apps:
-                item = self._items.get(app.id)
-                if item is not None:
-                    item.setCheckState(
-                        Qt.CheckState.Checked
-                        if app.id in selected
-                        else Qt.CheckState.Unchecked
-                    )
-        finally:
-            self.app_list.blockSignals(False)
-        self.delete_button.setVisible(True)
-        self.duplicate_button.setEnabled(True)
-        self._clear_error()
+    def _selected_close_ids(self) -> list[str]:
+        return list(self.close_model.checked_ids())
+
+    def _on_launch_check_changed(self, app_id: str, checked: bool) -> None:
+        if checked:
+            self.close_model.set_checked(app_id, False)
         self._update_count()
 
-    def _on_save_clicked(self) -> None:
+    def _on_close_check_changed(self, app_id: str, checked: bool) -> None:
+        if checked:
+            self.launch_model.set_checked(app_id, False)
+        self._update_count()
+
+    def _update_count(self, *_args: Any) -> None:
+        model = self.launch_model if self.step == 1 else self.close_model
+        self.count_label.setText(f"Выбрано: {len(model.checked_ids())}")
+
+    def _set_step(self, step: int) -> None:
+        self.step = 2 if step == 2 else 1
+        launching = self.step == 1
+        self.stack.setCurrentIndex(0 if launching else 1)
+        self.details_panel.setVisible(launching)
+        self.back_button.setVisible(not launching)
+        self.next_button.setVisible(launching)
+        self.save_button.setVisible(not launching)
+        self.step_label.setText(
+            "Шаг 1 из 2 · Запускаются"
+            if launching
+            else "Шаг 2 из 2 · Закрываются"
+        )
+        self.search_edit.clear()
+        self._update_count()
+
+    def _on_back_clicked(self) -> None:
+        self._clear_error()
+        self._set_step(1)
+
+    def _on_next_clicked(self) -> None:
         name = self.name_edit.text().strip()
         if not name:
             self._show_error("Введите название профиля.")
             self.name_edit.setFocus()
             return
         self._clear_error()
-        app_ids = self._selected_app_ids()
+        self._set_step(2)
+
+    def _on_save_clicked(self) -> None:
+        name = self.name_edit.text().strip()
+        if not name:
+            self._set_step(1)
+            self._show_error("Введите название профиля.")
+            self.name_edit.setFocus()
+            return
+        self._clear_error()
+        app_ids = self._selected_launch_ids()
+        close_app_ids = self._selected_close_ids()
         close_unselected = self.close_unselected_checkbox.isChecked()
         if self._on_save is not None:
             saved = self._on_save(
-                self.profile_id, name, app_ids, close_unselected
+                self.profile_id,
+                name,
+                app_ids,
+                close_app_ids,
+                close_unselected,
+                self.selected_color,
             )
             if saved is None:
                 self._show_error("Не удалось сохранить профиль.")
                 return
         self.accept()
-
-    def _on_delete_clicked(self) -> None:
-        if self.profile_id is None:
-            return
-        name = self.name_edit.text().strip() or "профиль"
-        answer = QMessageBox.question(
-            self,
-            "Удалить профиль",
-            f"Удалить профиль «{name}»?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        if self._on_delete is not None and not self._on_delete(
-            self.profile_id
-        ):
-            self._show_error("Не удалось удалить профиль.")
-            return
-        self.accept()
-
-    def _on_duplicate_clicked(self) -> None:
-        if self.profile_id is None or self._on_duplicate is None:
-            return
-        copy = self._on_duplicate(self.profile_id)
-        if copy is None:
-            self._show_error("Не удалось дублировать профиль.")
-            return
-        self._load_profile(copy)
 
 
 class AppTableModel(QAbstractTableModel):
@@ -2327,7 +2754,7 @@ class App(QMainWindow):
 
         self.start_button = QPushButton("СТАРТ")
         self.start_button.setObjectName("primaryPill")
-        self.start_button.setIcon(icons.icon("play", "#ffffff", 14))
+        self.start_button.setIcon(icons.icon("play", theme.WHITE, 14))
         self.start_button.setIconSize(QSize(14, 14))
         self.start_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
         self.start_button.clicked.connect(self._on_start)
@@ -2884,379 +3311,7 @@ class App(QMainWindow):
         app = QApplication.instance()
         if app is None:
             return
-        app.setStyle("Fusion")
-        check_icon = (ASSETS_DIR / "check.svg").as_posix()
-        stylesheet = """
-            QWidget {
-                font-family: "Segoe UI";
-                font-size: 10pt;
-                color: #24292f;
-            }
-            QMainWindow, QWidget#central, QStatusBar {
-                background: #f6f8fa;
-            }
-            QLineEdit {
-                background: #ffffff;
-                border: 1px solid #d8dee4;
-                border-radius: 5px;
-                padding: 4px 8px;
-                min-height: 20px;
-            }
-            QLineEdit:focus {
-                border-color: #0969da;
-            }
-            QFrame#searchField {
-                background: #ffffff;
-                border: 1px solid #d8dee4;
-                border-radius: 18px;
-            }
-            QFrame#searchField[focused="true"] {
-                border-color: #0969da;
-            }
-            QLineEdit#searchInput {
-                background: transparent;
-                border: none;
-                border-radius: 0;
-                padding: 0;
-                min-height: 0;
-            }
-            QLabel#searchIcon {
-                background: transparent;
-            }
-            QLineEdit#inlineRenameEditor {
-                border: 1px solid #0969da;
-                border-radius: 2px;
-                padding: 0 4px;
-                min-height: 0;
-            }
-            QPushButton, QToolButton {
-                background: #ffffff;
-                border: 1px solid #d0d7de;
-                border-radius: 5px;
-                padding: 4px 12px;
-                min-height: 20px;
-            }
-            QPushButton:hover, QToolButton:hover {
-                background: #f3f4f6;
-                border-color: #afb8c1;
-            }
-            QPushButton:pressed, QToolButton:pressed {
-                background: #ebecf0;
-            }
-            QFrame#iconPlaque {
-                background: #eceff3;
-                border: none;
-                border-radius: 18px;
-            }
-            QToolButton#roundIconButton {
-                background: transparent;
-                border: none;
-                border-radius: 15px;
-                padding: 0;
-            }
-            QToolButton#roundIconButton:hover {
-                background: #e1e6ec;
-            }
-            QToolButton#roundIconButton:pressed {
-                background: #d6dde5;
-            }
-            QToolButton#roundIconButton:disabled {
-                background: transparent;
-            }
-            QToolButton#settingsButton {
-                background: transparent;
-                border: none;
-                border-radius: 18px;
-                padding: 0;
-            }
-            QToolButton#settingsButton:hover {
-                background: #e1e6ec;
-            }
-            QToolButton#settingsButton:pressed {
-                background: #d6dde5;
-            }
-            QLabel#settingsHeading {
-                font-weight: 600;
-            }
-            QLabel#settingsHint {
-                color: #57606a;
-            }
-            QLabel#emptyState {
-                color: #8c959f;
-                font-size: 11pt;
-            }
-            QPushButton:disabled, QToolButton:disabled {
-                color: #8c959f;
-                background: #f6f8fa;
-                border-color: #e1e4e8;
-            }
-            QFrame#commandPlaque {
-                background: #eceff3;
-                border: none;
-                border-radius: 20px;
-            }
-            QPushButton#primaryPill {
-                background: #1f883d;
-                border: none;
-                border-radius: 16px;
-                color: #ffffff;
-                padding: 0 16px;
-                font-weight: 600;
-            }
-            QPushButton#primaryPill:hover {
-                background: #1a7f37;
-            }
-            QPushButton#primaryPill:pressed {
-                background: #166a2f;
-            }
-            QPushButton#primaryPill:disabled {
-                background: #a7d8b2;
-                color: #ffffff;
-            }
-            QPushButton#ghostPill {
-                background: transparent;
-                border: none;
-                border-radius: 16px;
-                color: #24292f;
-                padding: 0 12px;
-            }
-            QPushButton#ghostPill:hover {
-                background: #e1e6ec;
-            }
-            QPushButton#ghostPill:pressed {
-                background: #d6dde5;
-            }
-            QPushButton#ghostPill:disabled {
-                background: transparent;
-                color: #9aa4ae;
-            }
-            QPushButton#filtersToggle, QPushButton#panelToggle {
-                background: transparent;
-                border: 1px solid transparent;
-                border-radius: 16px;
-                color: #24292f;
-                padding: 0 12px;
-            }
-            QPushButton#filtersToggle:hover, QPushButton#panelToggle:hover {
-                background: #e1e6ec;
-            }
-            QPushButton#filtersToggle:pressed, QPushButton#panelToggle:pressed {
-                background: #d6dde5;
-            }
-            QPushButton#filtersToggle:checked {
-                background: #e1e6ec;
-            }
-            QFrame#filterBar {
-                background: transparent;
-                border: none;
-            }
-            QPushButton#filterChip {
-                background: #eceff3;
-                border: 1px solid #d0d7de;
-                border-radius: 15px;
-                padding: 0;
-                color: #57606a;
-            }
-            QPushButton#filterChip:hover {
-                background: #f3f4f6;
-                border-color: #afb8c1;
-                color: #24292f;
-            }
-            QPushButton#filterChip:pressed {
-                background: #e1e6ec;
-            }
-            QPushButton#filterChip:checked {
-                background: #ddf4ff;
-                border-color: #54aeff;
-                color: #0969da;
-            }
-            QLabel#filterChipCaption {
-                background: transparent;
-                color: #57606a;
-                font-size: 9pt;
-            }
-            QLabel#filterChipCaption[active="true"] {
-                color: #0969da;
-                font-weight: 600;
-            }
-            QLabel#filterChipCount {
-                background: transparent;
-                color: #8c959f;
-                font-size: 8pt;
-            }
-            QLabel#filterChipCount[active="true"] {
-                color: #0969da;
-            }
-            QFrame#profilesPlaque {
-                background: #eceff3;
-                border: none;
-                border-radius: 18px;
-            }
-            QPushButton#profileChip {
-                background: transparent;
-                border: none;
-                border-radius: 15px;
-                padding: 0;
-                color: #57606a;
-            }
-            QPushButton#profileChip:hover {
-                background: #e1e6ec;
-                color: #24292f;
-            }
-            QPushButton#profileChip:pressed {
-                background: #d6dde5;
-            }
-            QLabel#profileChipCaption {
-                background: transparent;
-                color: #57606a;
-                font-size: 9pt;
-            }
-            QPushButton#profileCreateChip {
-                background: transparent;
-                border: none;
-                border-radius: 15px;
-                color: #0969da;
-                padding: 0 10px;
-                font-weight: 600;
-            }
-            QPushButton#profileCreateChip:hover {
-                background: #ddf4ff;
-                color: #0969da;
-            }
-            QPushButton#profileCreateChip:pressed {
-                background: #cfe9fb;
-            }
-            QPushButton#primary {
-                background: #1f883d;
-                border: none;
-                border-radius: 5px;
-                color: #ffffff;
-                padding: 5px 16px;
-                font-weight: 600;
-            }
-            QPushButton#primary:hover {
-                background: #1a7f37;
-            }
-            QPushButton#primary:pressed {
-                background: #166a2f;
-            }
-            QPushButton#dangerButton {
-                color: #cf222e;
-            }
-            QLabel#profileError {
-                color: #cf222e;
-            }
-            QLabel#profileCount {
-                color: #57606a;
-            }
-            QListWidget#profileAppList {
-                background: #ffffff;
-                border: 1px solid #d8dee4;
-                border-radius: 5px;
-            }
-            QLabel#countCaption, QLabel#selectedCount {
-                color: #24292f;
-            }
-            QLabel#selectedCount {
-                font-weight: 600;
-            }
-            QFrame#detailsPanel {
-                background: #ffffff;
-                border: 1px solid #d8dee4;
-                border-radius: 14px;
-            }
-            QFrame#detailsHead {
-                background: transparent;
-                border: none;
-            }
-            QLabel#summaryItem {
-                color: #57606a;
-            }
-            QFrame#summarySeparator {
-                background: #d0d7de;
-                border: none;
-            }
-            QPushButton#detailsTab {
-                background: transparent;
-                border: none;
-                border-radius: 0;
-                color: #57606a;
-                font-weight: 400;
-                padding: 0 10px;
-            }
-            QPushButton#detailsTab:hover {
-                color: #24292f;
-                background: transparent;
-            }
-            QPushButton#detailsTab:checked {
-                color: #24292f;
-                font-weight: 600;
-                border-bottom: 2px solid #0969da;
-            }
-            QWidget#detailsBody {
-                background: transparent;
-            }
-            QTableView {
-                background: #ffffff;
-                border: 1px solid #d8dee4;
-                border-radius: 4px;
-                selection-background-color: #eaf4ff;
-                selection-color: #24292f;
-                outline: none;
-            }
-            QTableView::item {
-                border: none;
-                padding: 0 6px;
-            }
-            QTableView::item:selected {
-                background: #eaf4ff;
-                color: #24292f;
-            }
-            QTableView::indicator, QCheckBox::indicator {
-                width: 15px;
-                height: 15px;
-                border: 1px solid #8c959f;
-                border-radius: 3px;
-                background: #ffffff;
-            }
-            QTableView::indicator:hover, QCheckBox::indicator:hover {
-                border-color: #0969da;
-            }
-            QTableView::indicator:checked, QCheckBox::indicator:checked {
-                background: #1f883d;
-                border-color: #1a7f37;
-                image: url("__CHECK_ICON__");
-            }
-            QHeaderView::section {
-                background: #f6f8fa;
-                border: none;
-                border-right: 1px solid #e6eaef;
-                border-bottom: 1px solid #d8dee4;
-                padding: 4px 6px;
-                color: #57606a;
-                font-weight: 600;
-            }
-            QTextBrowser#planView {
-                background: transparent;
-                border: none;
-                selection-background-color: #ddf4ff;
-            }
-            QPlainTextEdit {
-                background: #ffffff;
-                border: 1px solid #e1e4e8;
-                border-radius: 4px;
-                font-family: "Cascadia Mono", "Consolas", monospace;
-                font-size: 9pt;
-                selection-background-color: #ddf4ff;
-            }
-            QStatusBar {
-                color: #57606a;
-            }
-            QStatusBar::item {
-                border: none;
-            }
-        """
-        app.setStyleSheet(stylesheet.replace("__CHECK_ICON__", check_icon))
+        theme.apply(app)
 
     # ---------------------------------------------------- события контроллера
 
@@ -3336,6 +3391,16 @@ class App(QMainWindow):
 
     # ------------------------------------------------------------------ список
 
+    def _find_profile(self, profile_id: str) -> Profile | None:
+        return next(
+            (
+                item
+                for item in self.controller.get_profiles()
+                if item.id == profile_id
+            ),
+            None,
+        )
+
     def _sync_profiles(self) -> None:
         """Перестроить капсулу профилей по списку контроллера."""
 
@@ -3353,8 +3418,8 @@ class App(QMainWindow):
         if not profiles:
             button = QPushButton("Создать профиль")
             button.setObjectName("profileCreateChip")
-            button.setIcon(icons.icon("plus", PROFILE_ACCENT, 13))
-            button.setIconSize(QSize(13, 13))
+            button.setIcon(icons.icon("plus", PROFILE_ACCENT, 14))
+            button.setIconSize(QSize(14, 14))
             button.setFixedHeight(PROFILE_CHIP_HEIGHT)
             button.setAccessibleName("Создать профиль")
             button.setToolTip("Создать профиль")
@@ -3363,21 +3428,38 @@ class App(QMainWindow):
             self.create_profile_button = button
         else:
             for position, profile in enumerate(profiles):
-                color = PROFILE_DOT_COLORS[position % len(PROFILE_DOT_COLORS)]
+                color = (
+                    profile.color
+                    or PROFILE_COLORS[position % len(PROFILE_COLORS)]
+                )
                 chip = ProfileChip(profile.name, color)
                 chip.setToolTip(
-                    f"Профиль «{profile.name}»: состав и настройки"
+                    f"Профиль «{profile.name}»: открыть редактор; "
+                    "ПКМ — переименовать, дублировать, удалить"
                 )
                 chip.clicked.connect(
                     lambda _checked=False, profile_id=profile.id: (
                         self._on_edit_profile(profile_id)
                     )
                 )
+                chip.setContextMenuPolicy(
+                    Qt.ContextMenuPolicy.CustomContextMenu
+                )
+                chip.customContextMenuRequested.connect(
+                    lambda position, profile_id=profile.id, widget=chip: (
+                        self._on_profile_context_menu(
+                            profile_id, widget.mapToGlobal(position)
+                        )
+                    )
+                )
                 self.profiles_layout.addWidget(chip)
                 self.profile_buttons[profile.id] = chip
             add_button = round_icon_button(
-                icons.icon("plus", ICON_TEXT, 14), "Создать профиль"
+                icons.icon("plus", ICON_TEXT, 15), "Создать профиль"
             )
+            add_button.setObjectName("profileAddButton")
+            add_button.setFixedSize(PROFILE_CHIP_HEIGHT, PROFILE_CHIP_HEIGHT)
+            add_button.setIconSize(QSize(15, 15))
             add_button.clicked.connect(self._on_create_profile)
             self.profiles_layout.addWidget(add_button)
             self.profile_add_button = add_button
@@ -3387,14 +3469,7 @@ class App(QMainWindow):
         self._open_profile_editor(None)
 
     def _on_edit_profile(self, profile_id: str) -> None:
-        profile = next(
-            (
-                item
-                for item in self.controller.get_profiles()
-                if item.id == profile_id
-            ),
-            None,
-        )
+        profile = self._find_profile(profile_id)
         if profile is None:
             self._log("Профиль не найден")
             self._sync_profiles()
@@ -3402,12 +3477,13 @@ class App(QMainWindow):
         self._open_profile_editor(profile)
 
     def _open_profile_editor(self, profile: Profile | None) -> None:
+        profiles = self.controller.get_profiles()
+        default_color = PROFILE_COLORS[len(profiles) % len(PROFILE_COLORS)]
         dialog = ProfileEditorDialog(
             self.controller.apps,
             profile=profile,
+            default_color=default_color,
             on_save=self._save_profile_from_editor,
-            on_delete=self._delete_profile_from_editor,
-            on_duplicate=self._duplicate_profile_from_editor,
             parent=self,
         )
         dialog.exec()
@@ -3417,12 +3493,16 @@ class App(QMainWindow):
         profile_id: str | None,
         name: str,
         app_ids: list[str],
+        close_app_ids: list[str],
         close_unselected: bool,
+        color: str,
     ) -> Profile | None:
         profile = self.controller.save_profile(
             name,
             app_ids,
             close_unselected,
+            close_app_ids=close_app_ids,
+            color=color,
             profile_id=profile_id,
         )
         if profile is None:
@@ -3432,21 +3512,85 @@ class App(QMainWindow):
         verb = "Сохранён" if profile_id else "Создан"
         self._log(
             f"{verb} профиль: {profile.name} "
-            f"(приложений: {len(profile.app_ids)})"
+            f"(запуск: {len(profile.app_ids)}, "
+            f"закрытие: {len(profile.close_app_ids)})"
         )
         return profile
 
-    def _delete_profile_from_editor(self, profile_id: str) -> bool:
-        if not self.controller.delete_profile(profile_id):
-            self._log("Не удалось удалить профиль")
-            return False
-        self._sync_profiles()
-        self._log("Профиль удалён")
-        return True
+    def _on_profile_context_menu(
+        self, profile_id: str, global_pos: QPoint
+    ) -> None:
+        profile = self._find_profile(profile_id)
+        if profile is None:
+            self._sync_profiles()
+            return
+        menu = self._build_profile_menu(profile)
+        menu.exec(global_pos)
 
-    def _duplicate_profile_from_editor(
-        self, profile_id: str
-    ) -> Profile | None:
+    def _build_profile_menu(self, profile: Profile) -> QMenu:
+        menu = QMenu(self)
+        menu.addSection(profile.name)
+        rename = menu.addAction(
+            icons.icon("pencil", ICON_RENAME), "Переименовать"
+        )
+        rename.setData("rename")
+        duplicate = menu.addAction(
+            icons.icon("copy", ICON_TEXT), "Дублировать"
+        )
+        duplicate.setData("duplicate")
+        menu.addSeparator()
+        delete = menu.addAction(icons.icon("trash", ICON_DANGER), "Удалить")
+        delete.setData("delete")
+        rename.triggered.connect(
+            lambda _checked=False, pid=profile.id: self._on_profile_rename(pid)
+        )
+        duplicate.triggered.connect(
+            lambda _checked=False, pid=profile.id: (
+                self._on_profile_duplicate(pid)
+            )
+        )
+        delete.triggered.connect(
+            lambda _checked=False, pid=profile.id: self._on_profile_delete(pid)
+        )
+        return menu
+
+    def _on_profile_rename(self, profile_id: str) -> None:
+        profile = self._find_profile(profile_id)
+        if profile is None:
+            self._sync_profiles()
+            return
+        name, accepted = QInputDialog.getText(
+            self,
+            "Переименовать профиль",
+            "Название:",
+            QLineEdit.EchoMode.Normal,
+            profile.name,
+        )
+        if not accepted:
+            return
+        clean = (name or "").strip()
+        if not clean:
+            self._log("Название профиля не может быть пустым")
+            return
+        if clean == profile.name:
+            return
+        updated = self.controller.save_profile(
+            clean,
+            profile.app_ids,
+            profile.close_unselected,
+            close_app_ids=profile.close_app_ids,
+            color=profile.color,
+            profile_id=profile.id,
+        )
+        if updated is None:
+            self._log(f"Не удалось переименовать профиль «{profile.name}»")
+            return
+        self._sync_profiles()
+        self._log(
+            f"Профиль переименован: «{profile.name}» → «{updated.name}»"
+        )
+
+    def _on_profile_duplicate(self, profile_id: str) -> Profile | None:
         profile = self.controller.duplicate_profile(profile_id)
         if profile is None:
             self._log("Не удалось дублировать профиль")
@@ -3454,6 +3598,27 @@ class App(QMainWindow):
         self._sync_profiles()
         self._log(f"Создана копия профиля: {profile.name}")
         return profile
+
+    def _on_profile_delete(self, profile_id: str) -> bool:
+        profile = self._find_profile(profile_id)
+        if profile is None:
+            self._sync_profiles()
+            return False
+        answer = QMessageBox.question(
+            self,
+            "Удалить профиль",
+            f"Удалить профиль «{profile.name}»?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        if not self.controller.delete_profile(profile_id):
+            self._log("Не удалось удалить профиль")
+            return False
+        self._sync_profiles()
+        self._log(f"Профиль удалён: {profile.name}")
+        return True
 
     def _apply_filter(
         self, *, take_snapshot: bool = False, sync_chips: bool = True

@@ -1,7 +1,7 @@
 """Контейнеры командной панели: капсулы с круглыми иконочными кнопками.
 
 Только Qt и визуальные размеры: бизнес-модули сюда не импортируются.
-Цвета и состояния задаются QSS в ``gui_qt.py`` по objectName.
+Цвета и состояния задаются QSS темы (``ui/theme.py``) по objectName.
 """
 
 from __future__ import annotations
@@ -22,8 +22,9 @@ ROUND_BUTTON_SIZE = 30
 PLAQUE_PADDING = 3
 PLAQUE_HEIGHT = ROUND_BUTTON_SIZE + PLAQUE_PADDING * 2
 BUTTON_ICON_SIZE = 16
-PROFILE_CHIP_HEIGHT = 30
-PROFILE_DOT_SIZE = 7
+# Высота кнопок капсулы профилей совпадает с кнопками второй строки.
+PROFILE_CHIP_HEIGHT = 34
+PROFILE_DOT_SIZE = 8
 
 
 def round_icon_button(icon: QIcon, tooltip: str) -> QToolButton:

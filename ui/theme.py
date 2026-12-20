@@ -1,0 +1,632 @@
+"""Тёмная тема приложения: токены цветов, палитра и общий QSS.
+
+Здесь только Qt и оформление. Бизнес-модули не импортируются, чтобы
+``gui_qt.py`` и ``ui/`` оставались визуальным слоем. Все цвета интерфейса
+берутся отсюда: литералы в других модулях не нужны.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QApplication
+
+ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
+
+# Фон окна и поверхностей.
+BG = "#15171c"
+SURFACE = "#1c1f26"
+SURFACE_ALT = "#242832"
+SURFACE_HOVER = "#2e333e"
+SURFACE_PRESSED = "#383e4a"
+
+# Границы и текст.
+BORDER = "#363c47"
+BORDER_STRONG = "#4d5665"
+TEXT = "#e6e9ee"
+TEXT_MUTED = "#9aa4b2"
+TEXT_DISABLED = "#68707d"
+
+# Акцент и состояния.
+ACCENT = "#6cb6ff"
+ACCENT_SOFT = "#1e3a5c"
+SELECTION_BG = "#203a58"
+HOVER_ROW_BG = "#22262f"
+GRID_LINE = "#2c313b"
+GREEN = "#3fb950"
+GREEN_HOVER = "#2ea043"
+GREEN_PRESSED = "#238636"
+GREEN_DISABLED = "#2f5d3c"
+RED = "#f85149"
+YELLOW = "#e3b341"
+PURPLE = "#bc8cff"
+WHITE = "#ffffff"
+
+# Иконки в таблице и на кнопках.
+ICON_TEXT = TEXT_MUTED
+ICON_MUTED = "#7d8694"
+ICON_DISABLED = "#4a515c"
+ICON_FAVORITE = YELLOW
+ICON_HIDDEN = PURPLE
+ICON_LOCK = "#d4a72c"
+ICON_ADMIN = ACCENT
+ICON_RUNNING = GREEN
+RUNNING_TEXT = "#56d364"
+ICON_DANGER = RED
+ICON_RENAME = ACCENT
+ICON_HOVER_BG = "#343a45"
+
+PROFILE_ACCENT = ACCENT
+PROFILE_ERROR = RED
+
+TOKENS = {
+    "bg": BG,
+    "surface": SURFACE,
+    "surface_alt": SURFACE_ALT,
+    "surface_hover": SURFACE_HOVER,
+    "surface_pressed": SURFACE_PRESSED,
+    "border": BORDER,
+    "border_strong": BORDER_STRONG,
+    "text": TEXT,
+    "text_muted": TEXT_MUTED,
+    "text_disabled": TEXT_DISABLED,
+    "accent": ACCENT,
+    "accent_soft": ACCENT_SOFT,
+    "selection_bg": SELECTION_BG,
+    "hover_row": HOVER_ROW_BG,
+    "grid": GRID_LINE,
+    "green": GREEN,
+    "green_hover": GREEN_HOVER,
+    "green_pressed": GREEN_PRESSED,
+    "green_disabled": GREEN_DISABLED,
+    "red": RED,
+    "yellow": YELLOW,
+    "purple": PURPLE,
+    "white": WHITE,
+}
+
+
+def build_palette() -> QPalette:
+    """Палитра Qt: тёмные фоны и светлый текст, включая disabled-состояния."""
+
+    palette = QPalette()
+    colors = {
+        QPalette.ColorRole.Window: BG,
+        QPalette.ColorRole.WindowText: TEXT,
+        QPalette.ColorRole.Base: SURFACE,
+        QPalette.ColorRole.AlternateBase: SURFACE_ALT,
+        QPalette.ColorRole.ToolTipBase: SURFACE_ALT,
+        QPalette.ColorRole.ToolTipText: TEXT,
+        QPalette.ColorRole.Text: TEXT,
+        QPalette.ColorRole.Button: SURFACE_ALT,
+        QPalette.ColorRole.ButtonText: TEXT,
+        QPalette.ColorRole.BrightText: RED,
+        QPalette.ColorRole.Link: ACCENT,
+        QPalette.ColorRole.Highlight: SELECTION_BG,
+        QPalette.ColorRole.HighlightedText: TEXT,
+        QPalette.ColorRole.PlaceholderText: TEXT_MUTED,
+        QPalette.ColorRole.Light: SURFACE_HOVER,
+        QPalette.ColorRole.Midlight: BORDER,
+        QPalette.ColorRole.Mid: BORDER_STRONG,
+        QPalette.ColorRole.Dark: BG,
+        QPalette.ColorRole.Shadow: "#0b0d10",
+    }
+    for role, color in colors.items():
+        palette.setColor(role, QColor(color))
+
+    disabled = QPalette.ColorGroup.Disabled
+    palette.setColor(disabled, QPalette.ColorRole.WindowText, QColor(TEXT_DISABLED))
+    palette.setColor(disabled, QPalette.ColorRole.Text, QColor(TEXT_DISABLED))
+    palette.setColor(disabled, QPalette.ColorRole.ButtonText, QColor(TEXT_DISABLED))
+    palette.setColor(disabled, QPalette.ColorRole.Highlight, QColor(SURFACE_HOVER))
+    palette.setColor(
+        disabled, QPalette.ColorRole.HighlightedText, QColor(TEXT_DISABLED)
+    )
+    return palette
+
+
+def stylesheet() -> str:
+    """Общий QSS: окна, диалоги, таблицы, меню и прокрутка."""
+
+    values = dict(TOKENS)
+    values["check_icon"] = (ASSETS_DIR / "check.svg").as_posix()
+    return QSS % values
+
+
+def apply(app: QApplication) -> None:
+    """Применить тему ко всему приложению, включая диалоги и меню."""
+
+    app.setStyle("Fusion")
+    app.setPalette(build_palette())
+    app.setStyleSheet(stylesheet())
+
+
+QSS = """
+    QWidget {
+        font-family: "Segoe UI";
+        font-size: 10pt;
+        color: %(text)s;
+    }
+    QMainWindow, QWidget#central, QDialog, QStatusBar, QMessageBox, QInputDialog {
+        background: %(bg)s;
+    }
+    QLabel:disabled, QCheckBox:disabled {
+        color: %(text_disabled)s;
+    }
+    QMenu {
+        background: %(surface_alt)s;
+        border: 1px solid %(border)s;
+        padding: 4px;
+    }
+    QMenu::item {
+        padding: 6px 28px 6px 10px;
+        border-radius: 4px;
+        color: %(text)s;
+    }
+    QMenu::item:selected {
+        background: %(selection_bg)s;
+        color: %(text)s;
+    }
+    QMenu::item:disabled {
+        color: %(text_disabled)s;
+    }
+    QMenu::separator {
+        height: 1px;
+        background: %(border)s;
+        margin: 4px 8px;
+    }
+    QToolTip {
+        background: %(surface_alt)s;
+        color: %(text)s;
+        border: 1px solid %(border_strong)s;
+        padding: 4px 6px;
+    }
+    QLineEdit, QPlainTextEdit {
+        background: %(surface)s;
+        border: 1px solid %(border)s;
+        border-radius: 5px;
+        padding: 4px 8px;
+        min-height: 20px;
+        color: %(text)s;
+        selection-background-color: %(selection_bg)s;
+        selection-color: %(text)s;
+    }
+    QPlainTextEdit {
+        font-family: "Cascadia Mono", "Consolas", monospace;
+        font-size: 9pt;
+        border-radius: 4px;
+    }
+    QLineEdit:focus, QPlainTextEdit:focus {
+        border-color: %(accent)s;
+    }
+    QLineEdit:disabled, QPlainTextEdit:disabled {
+        color: %(text_disabled)s;
+        background: %(bg)s;
+    }
+    QFrame#searchField {
+        background: %(surface)s;
+        border: 1px solid %(border)s;
+        border-radius: 18px;
+    }
+    QFrame#searchField[focused="true"] {
+        border-color: %(accent)s;
+    }
+    QLineEdit#searchInput {
+        background: transparent;
+        border: none;
+        border-radius: 0;
+        padding: 0;
+        min-height: 0;
+    }
+    QLabel#searchIcon {
+        background: transparent;
+    }
+    QLineEdit#inlineRenameEditor {
+        border: 1px solid %(accent)s;
+        border-radius: 2px;
+        padding: 0 4px;
+        min-height: 0;
+    }
+    QPushButton, QToolButton {
+        background: %(surface_alt)s;
+        border: 1px solid %(border)s;
+        border-radius: 5px;
+        padding: 4px 12px;
+        min-height: 20px;
+        color: %(text)s;
+    }
+    QPushButton:hover, QToolButton:hover {
+        background: %(surface_hover)s;
+        border-color: %(border_strong)s;
+    }
+    QPushButton:pressed, QToolButton:pressed {
+        background: %(surface_pressed)s;
+    }
+    QPushButton:checked, QToolButton:checked {
+        background: %(selection_bg)s;
+        border-color: %(accent)s;
+    }
+    QPushButton:disabled, QToolButton:disabled {
+        color: %(text_disabled)s;
+        background: %(bg)s;
+        border-color: %(border)s;
+    }
+    QFrame#iconPlaque {
+        background: %(surface_alt)s;
+        border: none;
+        border-radius: 18px;
+    }
+    QToolButton#roundIconButton {
+        background: transparent;
+        border: none;
+        border-radius: 15px;
+        padding: 0;
+    }
+    QToolButton#roundIconButton:hover {
+        background: %(surface_hover)s;
+    }
+    QToolButton#roundIconButton:pressed {
+        background: %(surface_pressed)s;
+    }
+    QToolButton#roundIconButton:disabled {
+        background: transparent;
+    }
+    QToolButton#settingsButton {
+        background: transparent;
+        border: none;
+        border-radius: 18px;
+        padding: 0;
+    }
+    QToolButton#settingsButton:hover {
+        background: %(surface_hover)s;
+    }
+    QToolButton#settingsButton:pressed {
+        background: %(surface_pressed)s;
+    }
+    QLabel#settingsHeading {
+        font-weight: 600;
+    }
+    QLabel#settingsHint {
+        color: %(text_muted)s;
+    }
+    QLabel#emptyState {
+        color: %(text_muted)s;
+        font-size: 11pt;
+    }
+    QFrame#commandPlaque {
+        background: %(surface_alt)s;
+        border: none;
+        border-radius: 20px;
+    }
+    QPushButton#primaryPill {
+        background: %(green)s;
+        border: none;
+        border-radius: 16px;
+        color: %(white)s;
+        padding: 0 16px;
+        font-weight: 600;
+    }
+    QPushButton#primaryPill:hover {
+        background: %(green_hover)s;
+    }
+    QPushButton#primaryPill:pressed {
+        background: %(green_pressed)s;
+    }
+    QPushButton#primaryPill:disabled {
+        background: %(green_disabled)s;
+        color: %(text_muted)s;
+    }
+    QPushButton#ghostPill {
+        background: transparent;
+        border: none;
+        border-radius: 16px;
+        color: %(text)s;
+        padding: 0 12px;
+    }
+    QPushButton#ghostPill:hover {
+        background: %(surface_hover)s;
+    }
+    QPushButton#ghostPill:pressed {
+        background: %(surface_pressed)s;
+    }
+    QPushButton#ghostPill:disabled {
+        background: transparent;
+        color: %(text_disabled)s;
+    }
+    QPushButton#filtersToggle, QPushButton#panelToggle {
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 16px;
+        color: %(text)s;
+        padding: 0 12px;
+    }
+    QPushButton#filtersToggle:hover, QPushButton#panelToggle:hover {
+        background: %(surface_hover)s;
+    }
+    QPushButton#filtersToggle:pressed, QPushButton#panelToggle:pressed {
+        background: %(surface_pressed)s;
+    }
+    QPushButton#filtersToggle:checked, QPushButton#panelToggle:checked {
+        background: %(surface_hover)s;
+    }
+    QFrame#filterBar {
+        background: transparent;
+        border: none;
+    }
+    QPushButton#filterChip {
+        background: %(surface_alt)s;
+        border: 1px solid %(border)s;
+        border-radius: 15px;
+        padding: 0;
+        color: %(text_muted)s;
+    }
+    QPushButton#filterChip:hover {
+        background: %(surface_hover)s;
+        border-color: %(border_strong)s;
+        color: %(text)s;
+    }
+    QPushButton#filterChip:pressed {
+        background: %(surface_pressed)s;
+    }
+    QPushButton#filterChip:checked {
+        background: %(selection_bg)s;
+        border-color: %(accent)s;
+        color: %(accent)s;
+    }
+    QLabel#filterChipCaption {
+        background: transparent;
+        color: %(text_muted)s;
+        font-size: 9pt;
+    }
+    QLabel#filterChipCaption[active="true"] {
+        color: %(accent)s;
+        font-weight: 600;
+    }
+    QLabel#filterChipCount {
+        background: transparent;
+        color: %(text_disabled)s;
+        font-size: 8pt;
+    }
+    QLabel#filterChipCount[active="true"] {
+        color: %(accent)s;
+    }
+    QFrame#profilesPlaque {
+        background: %(surface_alt)s;
+        border: none;
+        border-radius: 20px;
+    }
+    QPushButton#profileChip {
+        background: transparent;
+        border: none;
+        border-radius: 17px;
+        padding: 0;
+        color: %(text_muted)s;
+    }
+    QPushButton#profileChip:hover {
+        background: %(surface_hover)s;
+        color: %(text)s;
+    }
+    QPushButton#profileChip:pressed {
+        background: %(surface_pressed)s;
+    }
+    QLabel#profileChipCaption {
+        background: transparent;
+        color: %(text_muted)s;
+        font-size: 9pt;
+    }
+    QPushButton#profileCreateChip {
+        background: transparent;
+        border: none;
+        border-radius: 17px;
+        color: %(accent)s;
+        padding: 0 10px;
+        font-weight: 600;
+    }
+    QPushButton#profileCreateChip:hover {
+        background: %(selection_bg)s;
+        color: %(accent)s;
+    }
+    QPushButton#profileCreateChip:pressed {
+        background: %(surface_pressed)s;
+    }
+    QToolButton#profileAddButton {
+        background: transparent;
+        border: none;
+        border-radius: 17px;
+        padding: 0;
+    }
+    QToolButton#profileAddButton:hover {
+        background: %(surface_hover)s;
+    }
+    QToolButton#profileAddButton:pressed {
+        background: %(surface_pressed)s;
+    }
+    QPushButton#primary {
+        background: %(green)s;
+        border: none;
+        border-radius: 5px;
+        color: %(white)s;
+        padding: 5px 16px;
+        font-weight: 600;
+    }
+    QPushButton#primary:hover {
+        background: %(green_hover)s;
+    }
+    QPushButton#primary:pressed {
+        background: %(green_pressed)s;
+    }
+    QPushButton#dangerButton {
+        color: %(red)s;
+    }
+    QLabel#profileError {
+        color: %(red)s;
+    }
+    QLabel#profileCount {
+        color: %(text_muted)s;
+    }
+    QLabel#profileStep {
+        color: %(text)s;
+        font-weight: 600;
+    }
+    QLabel#countCaption, QLabel#selectedCount {
+        color: %(text)s;
+    }
+    QLabel#selectedCount {
+        font-weight: 600;
+    }
+    QFrame#detailsPanel {
+        background: %(surface)s;
+        border: 1px solid %(border)s;
+        border-radius: 14px;
+    }
+    QFrame#detailsHead {
+        background: transparent;
+        border: none;
+    }
+    QLabel#summaryItem {
+        color: %(text_muted)s;
+    }
+    QFrame#summarySeparator {
+        background: %(border)s;
+        border: none;
+    }
+    QPushButton#detailsTab {
+        background: transparent;
+        border: none;
+        border-radius: 0;
+        color: %(text_muted)s;
+        font-weight: 400;
+        padding: 0 10px;
+    }
+    QPushButton#detailsTab:hover {
+        color: %(text)s;
+        background: transparent;
+    }
+    QPushButton#detailsTab:checked {
+        color: %(text)s;
+        font-weight: 600;
+        border-bottom: 2px solid %(accent)s;
+    }
+    QWidget#detailsBody {
+        background: transparent;
+    }
+    QTableView {
+        background: %(surface)s;
+        alternate-background-color: %(surface_alt)s;
+        border: 1px solid %(border)s;
+        border-radius: 4px;
+        selection-background-color: %(selection_bg)s;
+        selection-color: %(text)s;
+        outline: none;
+        color: %(text)s;
+    }
+    QTableView::item {
+        border: none;
+        padding: 0 6px;
+    }
+    QTableView::item:selected {
+        background: %(selection_bg)s;
+        color: %(text)s;
+    }
+    QTableView::indicator, QCheckBox::indicator {
+        width: 15px;
+        height: 15px;
+        border: 1px solid %(border_strong)s;
+        border-radius: 3px;
+        background: %(bg)s;
+    }
+    QTableView::indicator:hover, QCheckBox::indicator:hover {
+        border-color: %(accent)s;
+    }
+    QTableView::indicator:checked, QCheckBox::indicator:checked {
+        background: %(green)s;
+        border-color: %(green_hover)s;
+        image: url("%(check_icon)s");
+    }
+    QTableView::indicator:disabled, QCheckBox::indicator:disabled {
+        background: %(surface_alt)s;
+        border-color: %(border)s;
+    }
+    QHeaderView::section {
+        background: %(surface_alt)s;
+        border: none;
+        border-right: 1px solid %(grid)s;
+        border-bottom: 1px solid %(border)s;
+        padding: 4px 6px;
+        color: %(text_muted)s;
+        font-weight: 600;
+    }
+    QHeaderView::section:hover {
+        background: %(surface_hover)s;
+        color: %(text)s;
+    }
+    QTableCornerButton::section {
+        background: %(surface_alt)s;
+        border: none;
+    }
+    QTextBrowser#planView {
+        background: transparent;
+        border: none;
+        color: %(text)s;
+        selection-background-color: %(selection_bg)s;
+    }
+    QStatusBar {
+        color: %(text_muted)s;
+    }
+    QStatusBar::item {
+        border: none;
+    }
+    QComboBox {
+        background: %(surface_alt)s;
+        border: 1px solid %(border)s;
+        border-radius: 5px;
+        padding: 3px 8px;
+        color: %(text)s;
+    }
+    QComboBox QAbstractItemView {
+        background: %(surface_alt)s;
+        color: %(text)s;
+        border: 1px solid %(border)s;
+        selection-background-color: %(selection_bg)s;
+        selection-color: %(text)s;
+    }
+    QScrollBar:vertical {
+        background: transparent;
+        width: 12px;
+        margin: 0;
+    }
+    QScrollBar::handle:vertical {
+        background: %(surface_hover)s;
+        min-height: 24px;
+        border-radius: 6px;
+    }
+    QScrollBar::handle:vertical:hover {
+        background: %(border_strong)s;
+    }
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+        height: 0;
+    }
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+        background: transparent;
+    }
+    QScrollBar:horizontal {
+        background: transparent;
+        height: 12px;
+        margin: 0;
+    }
+    QScrollBar::handle:horizontal {
+        background: %(surface_hover)s;
+        min-width: 24px;
+        border-radius: 6px;
+    }
+    QScrollBar::handle:horizontal:hover {
+        background: %(border_strong)s;
+    }
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
+        width: 0;
+    }
+    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+        background: transparent;
+    }
+"""
