@@ -42,6 +42,7 @@ RED = "#f85149"
 YELLOW = "#e3b341"
 PURPLE = "#bc8cff"
 WHITE = "#ffffff"
+SHADOW = "#000000"
 
 # Иконки в таблице и на кнопках.
 ICON_TEXT = TEXT_MUTED
@@ -350,15 +351,134 @@ QSS = """
     QPushButton#filtersToggle:checked, QPushButton#panelToggle:checked {
         background: %(surface_hover)s;
     }
-    QFrame#filterBar {
+    QWidget#overlayHost {
+        background: transparent;
+    }
+    QFrame#bottomBar {
+        background: %(surface)s;
+        border: 1px solid %(border)s;
+        border-radius: 14px;
+    }
+    QFrame#detailsPopup {
+        background: %(surface)s;
+        border: 1px solid %(border_strong)s;
+        border-radius: 14px;
+    }
+    QWidget#detailsHead {
+        background: transparent;
+    }
+    QLabel#summaryItem {
+        color: %(text_muted)s;
+    }
+    QFrame#summarySeparator {
+        background: %(border)s;
+        border: none;
+    }
+    QToolButton#panelClose {
         background: transparent;
         border: none;
+        border-radius: 12px;
+        padding: 0;
+    }
+    QToolButton#panelClose:hover {
+        background: %(surface_hover)s;
+    }
+    QToolButton#panelClose:pressed {
+        background: %(surface_pressed)s;
+    }
+    QPushButton#detailsTab {
+        background: transparent;
+        border: none;
+        border-radius: 0;
+        color: %(text_muted)s;
+        font-weight: 400;
+        padding: 0 10px;
+    }
+    QPushButton#detailsTab:hover {
+        color: %(text)s;
+        background: transparent;
+    }
+    QPushButton#detailsTab:checked {
+        color: %(text)s;
+        font-weight: 600;
+        border-bottom: 2px solid %(accent)s;
+    }
+    QWidget#detailsBody {
+        background: transparent;
+    }
+    QScrollArea#filterScroll, QScrollArea#filterScroll > QWidget,
+    QScrollArea#filterScroll > QWidget > QWidget, QWidget#filterChips {
+        background: transparent;
+        border: none;
+    }
+    QWidget#summaryPanel {
+        background: transparent;
+    }
+    QFrame#summaryCard {
+        background: %(surface_alt)s;
+        border: 1px solid %(border)s;
+        border-radius: 10px;
+    }
+    QLabel#summaryCardTitle {
+        color: %(text)s;
+        font-size: 10pt;
+        font-weight: 600;
+    }
+    QLabel#summaryCardSubtitle {
+        color: %(text_muted)s;
+        font-size: 9pt;
+    }
+    QLabel#summaryCardCount {
+        background: %(surface_hover)s;
+        color: %(text_muted)s;
+        border-radius: 9px;
+        padding: 1px 7px;
+        font-size: 9pt;
+        font-weight: 600;
+    }
+    QListWidget#summaryList {
+        background: %(surface)s;
+        border: 1px solid %(border)s;
+        border-radius: 8px;
+        padding: 2px;
+        color: %(text)s;
+        outline: none;
+    }
+    QListWidget#summaryList::item {
+        padding: 2px 4px;
+        border-radius: 5px;
+    }
+    QListWidget#summaryList::item:hover {
+        background: %(surface_hover)s;
+    }
+    QLabel#summaryEmpty {
+        color: %(text_muted)s;
+        font-style: italic;
+        padding: 6px;
+    }
+    QLabel#summaryEmptyState {
+        color: %(yellow)s;
+        font-size: 10.5pt;
+        padding: 12px;
+    }
+    QPlainTextEdit#logView {
+        background: %(surface_alt)s;
+        border: 1px solid %(border)s;
+        border-radius: 8px;
+        padding: 8px;
+        color: %(text)s;
+        selection-background-color: %(selection_bg)s;
+        selection-color: %(text)s;
+    }
+    QPlainTextEdit#logView:focus {
+        border-color: %(accent)s;
     }
     QPushButton#filterChip {
         background: %(surface_alt)s;
         border: 1px solid %(border)s;
         border-radius: 15px;
         padding: 0;
+        min-height: 28px;
         color: %(text_muted)s;
     }
     QPushButton#filterChip:hover {
@@ -465,84 +585,86 @@ QSS = """
     QLabel#profileCount {
         color: %(text_muted)s;
     }
-    QLabel#profileStep {
-        color: %(text)s;
-        font-weight: 600;
-    }
     QLabel#countCaption, QLabel#selectedCount {
         color: %(text)s;
     }
     QLabel#selectedCount {
         font-weight: 600;
     }
-    QScrollArea#profileSummaryScroll, QWidget#profileSummaryContainer {
-        background: transparent;
-        border: none;
+    QToolButton#profileColorButton {
+        padding: 0;
+        min-width: 26px;
+        max-width: 26px;
+        min-height: 26px;
+        max-height: 26px;
     }
     QToolButton#profileColorSwatch {
         padding: 0;
-        min-width: 0;
-        min-height: 0;
+        min-width: 22px;
+        max-width: 22px;
+        min-height: 22px;
+        max-height: 22px;
     }
-    QFrame#profileSummaryCard {
-        background: %(surface_alt)s;
-        border: 1px solid %(border)s;
-        border-radius: 8px;
+    QWidget#profileColorGrid {
+        background: transparent;
     }
-    QLabel#profileSummaryTitle {
+    QLabel#profileSectionTitle {
         color: %(text)s;
-        font-size: 11pt;
         font-weight: 600;
     }
-    QLabel#profileSummaryBadge {
+    QLabel#profileSectionBadge {
         background: %(surface_hover)s;
         color: %(text_muted)s;
-        border-radius: 10px;
-        padding: 2px 8px;
+        border-radius: 9px;
+        padding: 1px 8px;
         font-size: 9pt;
     }
-    QLabel#profileSummaryList {
+    QLabel#profileAppList {
         color: %(text)s;
     }
-    QLabel#profileSummaryEmpty {
+    QLabel#profileAppEmpty {
         color: %(text_muted)s;
         font-style: italic;
     }
-    QFrame#detailsPanel {
-        background: %(surface)s;
-        border: 1px solid %(border)s;
-        border-radius: 14px;
-    }
-    QFrame#detailsHead {
-        background: transparent;
-        border: none;
-    }
-    QLabel#summaryItem {
+    QLabel#profileAppHint {
         color: %(text_muted)s;
     }
-    QFrame#summarySeparator {
+    QFrame#profileDivider {
         background: %(border)s;
         border: none;
     }
-    QPushButton#detailsTab {
+    QPushButton#profilePickButton {
         background: transparent;
-        border: none;
-        border-radius: 0;
+        border: 1px solid %(border)s;
+        border-radius: 15px;
+        color: %(accent)s;
+        padding: 0 12px;
+        font-weight: 600;
+    }
+    QPushButton#profilePickButton:hover {
+        background: %(selection_bg)s;
+        border-color: %(accent)s;
+    }
+    QPushButton#profilePickButton:pressed {
+        background: %(surface_pressed)s;
+    }
+    QPushButton#profileModeChip {
+        background: transparent;
+        border: 1px solid %(border)s;
+        border-radius: 13px;
         color: %(text_muted)s;
-        font-weight: 400;
         padding: 0 10px;
     }
-    QPushButton#detailsTab:hover {
+    QPushButton#profileModeChip:hover {
+        background: %(surface_hover)s;
+        border-color: %(border_strong)s;
         color: %(text)s;
-        background: transparent;
     }
-    QPushButton#detailsTab:checked {
-        color: %(text)s;
+    QPushButton#profileModeChip:checked {
+        background: %(selection_bg)s;
+        border-color: %(accent)s;
+        color: %(accent)s;
         font-weight: 600;
-        border-bottom: 2px solid %(accent)s;
-    }
-    QWidget#detailsBody {
-        background: transparent;
     }
     QTableView {
         background: %(surface)s;
@@ -597,12 +719,6 @@ QSS = """
     QTableCornerButton::section {
         background: %(surface_alt)s;
         border: none;
-    }
-    QTextBrowser#planView {
-        background: transparent;
-        border: none;
-        color: %(text)s;
-        selection-background-color: %(selection_bg)s;
     }
     QStatusBar {
         color: %(text_muted)s;

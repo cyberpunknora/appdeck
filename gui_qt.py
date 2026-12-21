@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import html
 import logging
 import queue
 import sys
@@ -22,9 +21,12 @@ from typing import Any, Callable, Iterable
 from PySide6.QtCore import (
     QAbstractTableModel,
     QByteArray,
+    QEasingCurve,
     QEvent,
     QModelIndex,
+    QParallelAnimationGroup,
     QPoint,
+    QPropertyAnimation,
     QRect,
     QSize,
     Qt,
@@ -38,10 +40,10 @@ from PySide6.QtGui import (
     QDesktopServices,
     QFont,
     QFontMetrics,
+    QIcon,
     QKeySequence,
     QPainter,
     QShortcut,
-    QTextOption,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -50,10 +52,13 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGraphicsOpacityEffect,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
+    QLayout,
     QLineEdit,
     QMainWindow,
     QMenu,
@@ -69,17 +74,16 @@ from PySide6.QtWidgets import (
     QTableView,
     QTableWidget,
     QTableWidgetItem,
-    QTextBrowser,
     QToolButton,
     QToolTip,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from app_control import (
     AppInfo,
     OperationResult,
-    PlanPreview,
     ProcessSnapshot,
     RunningApplication,
     display_name,
@@ -97,10 +101,12 @@ from ui import icons, theme
 from ui.app_icons import APP_ICON_SIZE, AppIconCache
 from ui.widgets import (
     FilterChip,
+    FilterChipScroll,
     IconPlaque,
     PLAQUE_HEIGHT,
     PROFILE_CHIP_HEIGHT,
     ProfileChip,
+    SummaryPanel,
     round_icon_button,
 )
 
@@ -243,18 +249,27 @@ MASS_STATUS_ACTIONS = (
 # Сколько шагов истории статусов хранится для кнопок «Назад»/«Вперёд».
 HISTORY_LIMIT = 50
 
-# Нижняя панель «Проверка и журнал»: 36 px в свёрнутом виде и ~200 px в
-# раскрытом, в обычном потоке — таблица при раскрытии сжимается.
+# Нижняя панель: постоянный нижний бар в потоке и два pop-up поверх таблицы
+# (чипы фильтров и карточка «Сводка / Журнал»). Pop-up'ы не сжимают таблицу.
 PLAN_UPDATE_DELAY_MS = 275
 PLAN_EMPTY_SELECTION_WARNING = (
     "Ничего не выбрано: запускать нечего."
 )
-DETAILS_COLLAPSED_HEIGHT = 36
-DETAILS_EXPANDED_HEIGHT = 200
+BOTTOM_BAR_HEIGHT = 36
+DETAILS_POPUP_HEIGHT = 224
+DETAILS_POPUP_GAP = 8
+DETAILS_SIDE_MARGIN = 12
+DETAILS_HEAD_HEIGHT = 34
+DETAILS_POPUP_SHADOW_PAD = 12
+POPUP_ANIMATION_MS = 170
+POPUP_ANIMATION_SLIDE = 14
 DETAILS_AGE_UPDATE_MS = 30_000
 
-# Полоса фильтров-чипов под таблицей. Ключи совпадают с ui.active_filter.
-FILTER_BAR_HEIGHT = 42
+# Полоса фильтров-чипов — pop-up над нижним баром (или над карточкой
+# «Сводка / Журнал»). Чипы не сжимаются, а прокручиваются колесом мыши.
+FILTER_DOCK_HEIGHT = 44
+FILTER_DOCK_GAP = 8
+FILTER_DOCK_SIDE_MARGIN = 8
 FILTER_CHIP_HEIGHT = 30
 FILTER_DEFINITIONS = (
     ("all", "Все"),
@@ -292,6 +307,7 @@ PROFILE_SORT_KEY_COLUMNS = {
 PROFILE_SORT_DEFAULTS = {"key": "name", "descending": True}
 PROFILE_APP_ROLE = int(Qt.ItemDataRole.UserRole) + 20
 PROFILE_CHECKED_ROLE = PROFILE_APP_ROLE + 1
+PROFILE_EXCLUDED_ROLE = PROFILE_CHECKED_ROLE + 1
 
 
 def status_aggregate(apps: Iterable[AppInfo], key: str) -> str:
@@ -320,68 +336,6 @@ def _plural(count: int, one: str, few: str, many: str) -> str:
     if 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14:
         return few
     return many
-
-
-def _plan_names(names: Iterable[str]) -> str:
-    """Список названий для панели проверки; пусто — тихое «ничего»."""
-
-    items = [name for name in names]
-    if not items:
-        return (
-            f'<p style="color:{theme.TEXT_MUTED};font-size:9pt;'
-            'margin:0 0 4px 16px;">ничего</p>'
-        )
-    rows = "".join(
-        f'<li style="margin:1px 0;">{html.escape(name)}</li>'
-        for name in items
-    )
-    return f'<ul style="margin:0 0 4px 0;">{rows}</ul>'
-
-
-def plan_preview_html(preview: PlanPreview) -> str:
-    """HTML панели «Проверка»: сценарии СТАРТ и СТОП с названиями."""
-
-    start = preview.start
-    stop = preview.stop
-    warning = (
-        f'<p style="color:{theme.YELLOW};font-size:9pt;'
-        'margin:2px 0 6px 0;">'
-        f"{html.escape(PLAN_EMPTY_SELECTION_WARNING)}</p>"
-        if start.empty_selection
-        else ""
-    )
-    section = (
-        f'<p style="font-size:9pt;font-weight:600;color:{theme.TEXT_MUTED};'
-        'margin:8px 0 2px 0;">'
-    )
-    action = (
-        f'<p style="font-size:10.5pt;font-weight:700;color:{theme.TEXT};'
-        'margin:2px 0 6px 0;">'
-    )
-    count = f'<span style="color:{theme.ACCENT};font-weight:600;">'
-
-    return "".join(
-        (
-            action,
-            "При нажатии на СТАРТ</p>",
-            warning,
-            section,
-            "Откроется: ",
-            count,
-            str(len(start.to_launch)),
-            "</span></p>",
-            _plan_names(app.name for app in start.to_launch),
-            f'<hr style="color:{theme.BORDER};">',
-            action,
-            "При нажатии на СТОП</p>",
-            section,
-            "Закроется: ",
-            count,
-            str(len(stop.to_close)),
-            "</span></p>",
-            _plan_names(app.name for app in stop.to_close),
-        )
-    )
 
 
 def refresh_age_text(
@@ -1005,12 +959,21 @@ class ProfileAppsModel(QAbstractTableModel):
         apps: Iterable[AppInfo],
         checked_ids: Iterable[str] = (),
         parent: QWidget | None = None,
+        *,
+        excluded_ids: Iterable[str] = (),
+        excluded_hint: str = "",
     ) -> None:
         super().__init__(parent)
         self._all_apps = list(apps)
         valid_ids = {app.id for app in self._all_apps}
+        self._excluded = {
+            str(item) for item in excluded_ids if str(item) in valid_ids
+        }
+        self._excluded_hint = excluded_hint
         self._checked = {
-            str(item) for item in checked_ids if str(item) in valid_ids
+            str(item)
+            for item in checked_ids
+            if str(item) in valid_ids and str(item) not in self._excluded
         }
         self._query = ""
         self._sort_key = PROFILE_SORT_DEFAULTS["key"]
@@ -1089,6 +1052,9 @@ class ProfileAppsModel(QAbstractTableModel):
     def is_checked(self, app_id: str) -> bool:
         return app_id in self._checked
 
+    def is_excluded(self, app_id: str) -> bool:
+        return app_id in self._excluded
+
     def checked_ids(self) -> tuple[str, ...]:
         return tuple(
             app.id for app in self._all_apps if app.id in self._checked
@@ -1096,6 +1062,8 @@ class ProfileAppsModel(QAbstractTableModel):
 
     def set_checked(self, app_id: str, checked: bool) -> bool:
         if not any(app.id == app_id for app in self._all_apps):
+            return False
+        if app_id in self._excluded:
             return False
         if checked == (app_id in self._checked):
             return True
@@ -1116,7 +1084,7 @@ class ProfileAppsModel(QAbstractTableModel):
         valid_ids = {app.id for app in self._all_apps}
         changed: list[str] = []
         for app_id in dict.fromkeys(str(item) for item in app_ids):
-            if app_id not in valid_ids:
+            if app_id not in valid_ids or app_id in self._excluded:
                 continue
             if checked == (app_id in self._checked):
                 continue
@@ -1192,6 +1160,8 @@ class ProfileAppsModel(QAbstractTableModel):
             return app
         if role == PROFILE_CHECKED_ROLE:
             return app.id in self._checked
+        if role == PROFILE_EXCLUDED_ROLE:
+            return app.id in self._excluded
         if column == PROFILE_TABLE_CHECK:
             if role == Qt.ItemDataRole.CheckStateRole:
                 return (
@@ -1201,6 +1171,11 @@ class ProfileAppsModel(QAbstractTableModel):
                 )
             if role == Qt.ItemDataRole.TextAlignmentRole:
                 return int(Qt.AlignmentFlag.AlignCenter)
+            if (
+                role == Qt.ItemDataRole.ToolTipRole
+                and app.id in self._excluded
+            ):
+                return self._excluded_hint or "Недоступно для выбора"
             return None
         if column == PROFILE_TABLE_NAME:
             if role in (
@@ -1208,8 +1183,11 @@ class ProfileAppsModel(QAbstractTableModel):
                 Qt.ItemDataRole.EditRole,
             ):
                 return app.name
-            if role == Qt.ItemDataRole.ToolTipRole and app.hidden:
-                return "Скрытое приложение: включено в профиль явно"
+            if role == Qt.ItemDataRole.ToolTipRole:
+                if app.id in self._excluded and self._excluded_hint:
+                    return self._excluded_hint
+                if app.hidden:
+                    return "Скрытое приложение: включено в профиль явно"
         elif column == PROFILE_TABLE_PATH:
             if role in (
                 Qt.ItemDataRole.DisplayRole,
@@ -1224,7 +1202,12 @@ class ProfileAppsModel(QAbstractTableModel):
         if not index.isValid() or self.app_at(index.row()) is None:
             return Qt.ItemFlag.NoItemFlags
         flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-        if index.column() == PROFILE_TABLE_CHECK:
+        app = self.app_at(index.row())
+        if (
+            index.column() == PROFILE_TABLE_CHECK
+            and app is not None
+            and not self.is_excluded(app.id)
+        ):
             flags |= Qt.ItemFlag.ItemIsUserCheckable
         return flags
 
@@ -1297,7 +1280,10 @@ class ProfileAppsDelegate(QStyledItemDelegate):
         )
         opt = QStyleOptionViewItem(option)
         opt.rect = box
-        opt.state |= QStyle.StateFlag.State_Enabled
+        if index.data(PROFILE_EXCLUDED_ROLE):
+            opt.state &= ~QStyle.StateFlag.State_Enabled
+        else:
+            opt.state |= QStyle.StateFlag.State_Enabled
         checked = (
             index.data(Qt.ItemDataRole.CheckStateRole)
             == Qt.CheckState.Checked
@@ -1347,6 +1333,11 @@ class ProfileAppsDelegate(QStyledItemDelegate):
             super().paint(painter, option, index)
             return
         checked = bool(index.data(PROFILE_CHECKED_ROLE))
+        excluded = bool(index.data(PROFILE_EXCLUDED_ROLE))
+        paint_option = option
+        if excluded:
+            paint_option = QStyleOptionViewItem(option)
+            paint_option.state &= ~QStyle.StateFlag.State_Enabled
         hovered = self.hover_row == index.row()
         if checked:
             painter.fillRect(option.rect, QColor(SELECTION_BG))
@@ -1354,12 +1345,12 @@ class ProfileAppsDelegate(QStyledItemDelegate):
             painter.fillRect(option.rect, QColor(HOVER_ROW_BG))
 
         if index.column() == PROFILE_TABLE_CHECK:
-            self._paint_check_indicator(painter, option, index)
+            self._paint_check_indicator(painter, paint_option, index)
         elif index.column() == PROFILE_TABLE_NAME:
-            self._paint_name(painter, option, index, app)
+            self._paint_name(painter, paint_option, index, app)
         else:
-            super().paint(painter, option, index)
-        self._paint_separator(painter, option, index)
+            super().paint(painter, paint_option, index)
+        self._paint_separator(painter, paint_option, index)
 
 
 class ProfileAppsTable(QTableView):
@@ -1581,6 +1572,7 @@ class ProfileAppsTable(QTableView):
             app = model.app_at(number)
             if (
                 app is not None
+                and not model.is_excluded(app.id)
                 and model.is_checked(app.id) != self._drag_target
             ):
                 pending.append(app.id)
@@ -1626,7 +1618,7 @@ class ProfileAppsTable(QTableView):
             model = self.model()
             if index.isValid() and isinstance(model, ProfileAppsModel):
                 app = model.app_at(index.row())
-                if app is not None:
+                if app is not None and not model.is_excluded(app.id):
                     target = not model.is_checked(app.id)
                     self._drag_active = True
                     self._drag_target = target
@@ -1658,17 +1650,121 @@ class ProfileAppsTable(QTableView):
         self.drag_finished.emit()
 
 
-class ProfileEditorDialog(QDialog):
-    """Редактор профиля: что запускается и что закрывается.
+class ProfileAppPickerDialog(QDialog):
+    """Модальный выбор приложений для правила профиля.
 
-    Шаг 1 — название, цвет, приложения для запуска и флажок «Закрывать
-    все остальные приложения». Если флажок снят, «Далее» открывает шаг 2
-    (приложения для закрытия) и шаг 3 (сводка «что запустится / что
-    закроется»). Таблицы оформлены как основная таблица приложения
-    (выбор, иконка, путь, сортировка по заголовкам, «Снять выбор»). Без
-    запуска и без бизнес-логики: диалог лишь собирает значения и отдаёт
-    их callback-у окна.
+    Окно намеренно узкое: поиск, счётчик выбранного, кнопка «Снять выбор»,
+    таблица и «Отмена/Сохранить». Приложения из противоположного списка
+    показываются приглушёнными и не отмечаются, чтобы один профиль не
+    содержал программу одновременно в запуске и закрытии.
     """
+
+    def __init__(
+        self,
+        apps: Iterable[AppInfo],
+        *,
+        title: str,
+        checked_ids: Iterable[str] = (),
+        excluded_ids: Iterable[str] = (),
+        excluded_hint: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.resize(680, 520)
+        self.setMinimumSize(520, 380)
+
+        main = QVBoxLayout(self)
+        main.setContentsMargins(16, 16, 16, 12)
+        main.setSpacing(10)
+
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        self.search_edit = QLineEdit()
+        self.search_edit.setObjectName("profileSearchEdit")
+        self.search_edit.setPlaceholderText("Поиск приложений…")
+        self.search_edit.setClearButtonEnabled(True)
+        toolbar.addWidget(self.search_edit, 1)
+
+        self.count_label = QLabel("Выбрано: 0")
+        self.count_label.setObjectName("profileCount")
+        toolbar.addWidget(self.count_label)
+
+        self.clear_selection_button = QPushButton("Снять выбор")
+        self.clear_selection_button.setObjectName("ghostPill")
+        self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.clear_selection_button.clicked.connect(
+            self._on_clear_selection
+        )
+        toolbar.addWidget(self.clear_selection_button)
+        main.addLayout(toolbar)
+
+        self.model = ProfileAppsModel(
+            apps,
+            checked_ids,
+            self,
+            excluded_ids=excluded_ids,
+            excluded_hint=excluded_hint,
+        )
+        self.table = ProfileAppsTable()
+        self.table.setModel(self.model)
+        self.table.rows_dragged.connect(self._on_rows_dragged)
+        main.addWidget(self.table, 1)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        footer.addStretch(1)
+        self.cancel_button = QPushButton("Отмена")
+        self.cancel_button.clicked.connect(self.reject)
+        footer.addWidget(self.cancel_button)
+        self.save_button = QPushButton("Сохранить")
+        self.save_button.setObjectName("primary")
+        self.save_button.setDefault(True)
+        self.save_button.clicked.connect(self.accept)
+        footer.addWidget(self.save_button)
+        main.addLayout(footer)
+
+        self.search_edit.textChanged.connect(self.model.set_filter)
+        self.model.check_changed.connect(self._on_check_changed)
+        self._update_count()
+        self.search_edit.setFocus()
+
+    def selected_ids(self) -> list[str]:
+        return list(self.model.checked_ids())
+
+    def _on_check_changed(self, *_args: Any) -> None:
+        self._update_count()
+
+    def _on_rows_dragged(
+        self, app_ids: list[str], checked: bool
+    ) -> None:
+        self.model.set_many_checked(app_ids, checked)
+        self._update_count()
+
+    def _update_count(self, *_args: Any) -> None:
+        count = len(self.model.checked_ids())
+        self.count_label.setText(f"Выбрано: {count}")
+        self.clear_selection_button.setEnabled(count > 0)
+        self.clear_selection_button.setToolTip(
+            f"Снять выбор с {count}" if count else "Снять выбор"
+        )
+
+    def _on_clear_selection(self) -> None:
+        self.model.clear_checked()
+        self._update_count()
+
+
+class ProfileEditorDialog(QDialog):
+    """Компактный редактор профиля без пошагового мастера.
+
+    Сверху — название и цвет в одной строке, ниже — две секции: что
+    открыть и что закрыть. Приложения выбираются в отдельном модальном
+    пикере, а здесь остаётся только краткая сводка. Диалог не содержит
+    бизнес-логики: он собирает значения и отдаёт их callback-у окна.
+    """
+
+    SUMMARY_LIMIT = 5
 
     def __init__(
         self,
@@ -1688,6 +1784,8 @@ class ProfileEditorDialog(QDialog):
         self.apps = list(apps)
         self.profile_id = profile.id if profile is not None else None
         self._on_save = on_save
+        self._apps_by_id = {app.id: app for app in self.apps}
+
         palette = tuple(colors) if colors is not None else PROFILE_COLORS
         self.colors = palette or PROFILE_COLORS
         if profile is not None and profile.color in self.colors:
@@ -1697,56 +1795,190 @@ class ProfileEditorDialog(QDialog):
         else:
             initial_color = self.colors[0]
         self.selected_color = initial_color
-        self.step = 1
+
+        valid_ids = set(self._apps_by_id)
+        launch_ids = [
+            app_id
+            for app_id in (profile.app_ids if profile is not None else ())
+            if app_id in valid_ids
+        ]
+        launch_set = set(launch_ids)
+        self.launch_ids = launch_ids
+        self.close_ids = [
+            app_id
+            for app_id in (
+                profile.close_app_ids if profile is not None else ()
+            )
+            if app_id in valid_ids and app_id not in launch_set
+        ]
+        self.close_unselected = (
+            True if profile is None else profile.close_unselected
+        )
 
         heading = (
             "Редактирование профиля"
             if profile is not None
-            else "Создание нового профиля"
+            else "Новый профиль"
         )
         self.setWindowTitle(heading)
         self.setModal(True)
-        self.resize(760, 700)
-        self.setMinimumSize(560, 480)
+        self.setMinimumWidth(560)
+        self.resize(560, 420)
 
         main = QVBoxLayout(self)
         main.setContentsMargins(16, 16, 16, 12)
-        main.setSpacing(10)
+        main.setSpacing(12)
 
-        self.title_label = QLabel(heading)
-        self.title_label.setObjectName("settingsHeading")
-        main.addWidget(self.title_label)
-
-        # Название и цвет — только на первом шаге: на втором не шумят.
-        self.details_panel = QWidget()
-        self.details_panel.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        identity = QHBoxLayout()
+        identity.setSpacing(10)
+        self.color_button = QToolButton()
+        self.color_button.setObjectName("profileColorButton")
+        self.color_button.setFixedSize(30, 30)
+        self.color_button.setToolTip("Цвет профиля: выбрать из палитры")
+        self.color_button.setAccessibleName("Цвет профиля")
+        self.color_button.clicked.connect(self._show_color_menu)
+        identity.addWidget(
+            self.color_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
-        details = QVBoxLayout(self.details_panel)
-        details.setContentsMargins(0, 0, 0, 0)
-        details.setSpacing(6)
 
-        name_label = QLabel("Название")
-        details.addWidget(name_label)
         self.name_edit = QLineEdit(profile.name if profile else "")
         self.name_edit.setObjectName("profileNameEdit")
         self.name_edit.setMaxLength(PROFILE_NAME_MAX_LENGTH)
-        self.name_edit.setPlaceholderText("Например, Работа")
+        self.name_edit.setPlaceholderText("Название профиля")
+        self.name_edit.setAccessibleName("Название профиля")
+        self.name_edit.setFixedHeight(30)
         self.name_edit.textChanged.connect(self._clear_error)
-        self.name_edit.returnPressed.connect(self._on_primary_clicked)
-        details.addWidget(self.name_edit)
+        self.name_edit.returnPressed.connect(self._on_save_clicked)
+        identity.addWidget(self.name_edit, 1)
+        main.addLayout(identity)
 
-        self.color_row = QWidget()
-        self.color_row.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        self.error_label = QLabel("")
+        self.error_label.setObjectName("profileError")
+        self.error_label.setWordWrap(True)
+        self.error_label.setVisible(False)
+        main.addWidget(self.error_label)
+
+        launch_section = QWidget()
+        launch_layout = QVBoxLayout(launch_section)
+        launch_layout.setContentsMargins(0, 0, 0, 0)
+        launch_layout.setSpacing(6)
+        launch_header = QHBoxLayout()
+        launch_header.setSpacing(8)
+        launch_title = QLabel("Открыть при запуске")
+        launch_title.setObjectName("profileSectionTitle")
+        launch_header.addWidget(launch_title)
+        self.launch_count_label = QLabel("0")
+        self.launch_count_label.setObjectName("profileSectionBadge")
+        launch_header.addWidget(self.launch_count_label)
+        launch_header.addStretch(1)
+        self.launch_pick_button = QPushButton("Выбрать приложения")
+        self.launch_pick_button.setObjectName("profilePickButton")
+        self.launch_pick_button.setFixedHeight(30)
+        self.launch_pick_button.clicked.connect(self._open_launch_picker)
+        launch_header.addWidget(self.launch_pick_button)
+        launch_layout.addLayout(launch_header)
+
+        self.launch_list_label = QLabel("")
+        self.launch_list_label.setObjectName("profileAppList")
+        self.launch_list_label.setWordWrap(True)
+        self.launch_list_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.launch_list_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
         )
-        color_layout = QHBoxLayout(self.color_row)
-        color_layout.setContentsMargins(0, 0, 0, 0)
-        color_layout.setSpacing(8)
-        color_layout.addWidget(QLabel("Цвет"))
+        launch_layout.addWidget(self.launch_list_label)
+        main.addWidget(launch_section)
+
+        divider = QFrame()
+        divider.setObjectName("profileDivider")
+        divider.setFixedHeight(1)
+        main.addWidget(divider)
+
+        close_section = QWidget()
+        close_layout = QVBoxLayout(close_section)
+        close_layout.setContentsMargins(0, 0, 0, 0)
+        close_layout.setSpacing(6)
+        close_header = QHBoxLayout()
+        close_header.setSpacing(8)
+        close_title = QLabel("Закрыть при запуске")
+        close_title.setObjectName("profileSectionTitle")
+        close_header.addWidget(close_title)
+        self.close_count_label = QLabel("все")
+        self.close_count_label.setObjectName("profileSectionBadge")
+        close_header.addWidget(self.close_count_label)
+        close_header.addStretch(1)
+        self.close_pick_button = QPushButton("Выбрать приложения")
+        self.close_pick_button.setObjectName("profilePickButton")
+        self.close_pick_button.setFixedHeight(30)
+        self.close_pick_button.clicked.connect(self._open_close_picker)
+        close_header.addWidget(self.close_pick_button)
+        close_layout.addLayout(close_header)
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(6)
+        self.close_all_button = QPushButton("Все остальные")
+        self.close_all_button.setObjectName("profileModeChip")
+        self.close_all_button.setCheckable(True)
+        self.close_all_button.setAutoExclusive(True)
+        self.close_all_button.setFixedHeight(26)
+        self.close_all_button.clicked.connect(self._on_close_mode_clicked)
+        mode_row.addWidget(self.close_all_button)
+        self.close_selected_button = QPushButton("Только выбранные")
+        self.close_selected_button.setObjectName("profileModeChip")
+        self.close_selected_button.setCheckable(True)
+        self.close_selected_button.setAutoExclusive(True)
+        self.close_selected_button.setFixedHeight(26)
+        self.close_selected_button.clicked.connect(
+            self._on_close_mode_clicked
+        )
+        mode_row.addWidget(self.close_selected_button)
+        mode_row.addStretch(1)
+        close_layout.addLayout(mode_row)
+
+        self.close_list_label = QLabel("")
+        self.close_list_label.setObjectName("profileAppHint")
+        self.close_list_label.setWordWrap(True)
+        self.close_list_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.close_list_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
+        close_layout.addWidget(self.close_list_label)
+        main.addWidget(close_section)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        footer.addStretch(1)
+        self.cancel_button = QPushButton("Отмена")
+        self.cancel_button.clicked.connect(self.reject)
+        footer.addWidget(self.cancel_button)
+        self.save_button = QPushButton("Сохранить")
+        self.save_button.setObjectName("primary")
+        self.save_button.setDefault(True)
+        self.save_button.clicked.connect(self._on_save_clicked)
+        footer.addWidget(self.save_button)
+        main.addLayout(footer)
+
+        self._build_color_menu()
+        self._select_color(initial_color)
+        self.close_all_button.setChecked(self.close_unselected)
+        self.close_selected_button.setChecked(not self.close_unselected)
+        self._refresh_summary()
+        self.adjustSize()
+        self.name_edit.setFocus()
+
+    # ---------------------------------------------------------- цвет профиля
+
+    def _build_color_menu(self) -> None:
+        self.color_menu = QMenu(self)
+        self.color_menu.setObjectName("profileColorMenu")
+        action = QWidgetAction(self.color_menu)
+        grid_widget = QWidget()
+        grid_widget.setObjectName("profileColorGrid")
+        grid = QGridLayout(grid_widget)
+        grid.setContentsMargins(8, 8, 8, 8)
+        grid.setSpacing(6)
         self.color_buttons: dict[str, QToolButton] = {}
-        for color in self.colors:
-            button = QToolButton()
+        for position, color in enumerate(self.colors):
+            button = QToolButton(grid_widget)
             button.setObjectName("profileColorSwatch")
             button.setCheckable(True)
             button.setToolTip(f"Цвет профиля {color}")
@@ -1759,211 +1991,23 @@ class ProfileEditorDialog(QDialog):
             )
             button.setFixedSize(26, 26)
             button.clicked.connect(
-                lambda _checked=False, value=color: self._select_color(value)
+                lambda _checked=False, value=color: self._choose_color(value)
             )
-            color_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(button, position // 5, position % 5)
             self.color_buttons[color] = button
-        color_layout.addStretch(1)
-        details.addWidget(self.color_row)
-        main.addWidget(self.details_panel)
+        action.setDefaultWidget(grid_widget)
+        self.color_menu.addAction(action)
 
-        self.header_row = QWidget()
-        header_layout = QHBoxLayout(self.header_row)
-        header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(8)
-        self.step_label = QLabel(
-            "Приложения, которые будут открыты при активации профиля"
-        )
-        self.step_label.setObjectName("profileStep")
-        self.step_label.setWordWrap(True)
-        header_layout.addWidget(self.step_label)
-        main.addWidget(self.header_row)
-
-        self.search_edit = QLineEdit()
-        self.search_edit.setObjectName("profileSearchEdit")
-        self.search_edit.setPlaceholderText("Поиск приложений…")
-        self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.textChanged.connect(self._filter_apps)
-        main.addWidget(self.search_edit)
-
-        launch_ids = profile.app_ids if profile is not None else ()
-        close_ids = profile.close_app_ids if profile is not None else ()
-        launch_set = set(launch_ids)
-        self.launch_model = ProfileAppsModel(self.apps, launch_ids, self)
-        self.close_model = ProfileAppsModel(
-            self.apps,
-            [app_id for app_id in close_ids if app_id not in launch_set],
-            self,
+    def _show_color_menu(self) -> None:
+        self.color_menu.popup(
+            self.color_button.mapToGlobal(
+                QPoint(0, self.color_button.height() + 4)
+            )
         )
 
-        self.stack = QStackedWidget()
-        launch_page = QWidget()
-        launch_layout = QVBoxLayout(launch_page)
-        launch_layout.setContentsMargins(0, 0, 0, 0)
-        launch_layout.setSpacing(0)
-        self.launch_table = ProfileAppsTable()
-        self.launch_table.setModel(self.launch_model)
-        launch_layout.addWidget(self.launch_table)
-        self.stack.addWidget(launch_page)
-
-        close_page = QWidget()
-        close_layout = QVBoxLayout(close_page)
-        close_layout.setContentsMargins(0, 0, 0, 0)
-        close_layout.setSpacing(0)
-        self.close_table = ProfileAppsTable()
-        self.close_table.setModel(self.close_model)
-        close_layout.addWidget(self.close_table, 1)
-        self.stack.addWidget(close_page)
-
-        summary_page = QWidget()
-        summary_layout = QVBoxLayout(summary_page)
-        summary_layout.setContentsMargins(0, 0, 0, 0)
-        summary_layout.setSpacing(0)
-        self.summary_title = QLabel("Шаг 3 из 3 · Проверка профиля")
-        self.summary_title.setObjectName("profileStep")
-        summary_layout.addWidget(self.summary_title)
-        summary_layout.addSpacing(8)
-        self.summary_scroll = QScrollArea()
-        self.summary_scroll.setObjectName("profileSummaryScroll")
-        self.summary_scroll.setWidgetResizable(True)
-        self.summary_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        summary_container = QWidget()
-        summary_container.setObjectName("profileSummaryContainer")
-        cards_layout = QVBoxLayout(summary_container)
-        cards_layout.setContentsMargins(0, 0, 6, 0)
-        cards_layout.setSpacing(12)
-        (
-            self.launch_summary_card,
-            self.launch_summary_badge,
-            self.launch_summary_list,
-        ) = self._build_summary_card("Будут запущены")
-        (
-            self.close_summary_card,
-            self.close_summary_badge,
-            self.close_summary_list,
-        ) = self._build_summary_card("Будут закрыты")
-        cards_layout.addWidget(self.launch_summary_card)
-        cards_layout.addWidget(self.close_summary_card)
-        cards_layout.addStretch(1)
-        self.summary_scroll.setWidget(summary_container)
-        summary_layout.addWidget(self.summary_scroll)
-        self.stack.addWidget(summary_page)
-        main.addWidget(self.stack, 1)
-
-        self.close_unselected_checkbox = QCheckBox(
-            "Закрывать все остальные приложения"
-        )
-        self.close_unselected_checkbox.setChecked(
-            True if profile is None else profile.close_unselected
-        )
-        self.close_unselected_checkbox.setToolTip(
-            "При запуске профиля все приложения, не отмеченные для запуска, "
-            "будут закрыты, если это не запрещено правилами защиты"
-        )
-        self.close_unselected_checkbox.toggled.connect(
-            self._on_close_unselected_toggled
-        )
-        main.addWidget(self.close_unselected_checkbox)
-
-        self.error_label = QLabel("")
-        self.error_label.setObjectName("profileError")
-        self.error_label.setWordWrap(True)
-        self.error_label.setVisible(False)
-        main.addWidget(self.error_label)
-
-        self.count_label = QLabel("Выбрано: 0")
-        self.count_label.setObjectName("profileCount")
-        self.count_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
-        self.clear_selection_button = QPushButton("Снять выбор")
-        self.clear_selection_button.setObjectName("ghostPill")
-        self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
-        self.clear_selection_button.setToolTip("Снять выбор")
-        self.clear_selection_button.clicked.connect(
-            self._on_clear_selection
-        )
-
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
-        footer.addStretch(1)
-        footer.addWidget(self.count_label)
-        footer.addWidget(self.clear_selection_button)
-        self.cancel_button = QPushButton("Отмена")
-        self.cancel_button.clicked.connect(self.reject)
-        footer.addWidget(self.cancel_button)
-        self.back_button = QPushButton("Назад")
-        self.back_button.clicked.connect(self._on_back_clicked)
-        footer.addWidget(self.back_button)
-        self.next_button = QPushButton("Далее")
-        self.next_button.setObjectName("primary")
-        self.next_button.clicked.connect(self._on_next_clicked)
-        footer.addWidget(self.next_button)
-        self.save_button = QPushButton("Сохранить")
-        self.save_button.setObjectName("primary")
-        self.save_button.clicked.connect(self._on_save_clicked)
-        footer.addWidget(self.save_button)
-        main.addLayout(footer)
-
-        self.launch_model.check_changed.connect(
-            self._on_launch_check_changed
-        )
-        self.close_model.check_changed.connect(
-            self._on_close_check_changed
-        )
-        self.launch_table.rows_dragged.connect(
-            self._on_launch_rows_dragged
-        )
-        self.close_table.rows_dragged.connect(
-            self._on_close_rows_dragged
-        )
-        self._select_color(initial_color)
-        self._set_step(1)
-        self.name_edit.setFocus()
-
-    def _build_summary_card(
-        self, title: str
-    ) -> tuple[QFrame, QLabel, QLabel]:
-        card = QFrame()
-        card.setObjectName("profileSummaryCard")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(8)
-        head = QHBoxLayout()
-        head.setSpacing(8)
-        title_label = QLabel(title)
-        title_label.setObjectName("profileSummaryTitle")
-        head.addWidget(title_label)
-        head.addStretch(1)
-        badge = QLabel("0")
-        badge.setObjectName("profileSummaryBadge")
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        head.addWidget(badge)
-        layout.addLayout(head)
-        items = QLabel("")
-        items.setObjectName("profileSummaryList")
-        items.setTextFormat(Qt.TextFormat.PlainText)
-        items.setWordWrap(True)
-        items.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
-        )
-        layout.addWidget(items)
-        return card, badge, items
-
-    @staticmethod
-    def _set_summary_items(
-        label: QLabel, items: list[str], empty_text: str
-    ) -> None:
-        if items:
-            label.setText("\n".join(f"•  {name}" for name in items))
-            object_name = "profileSummaryList"
-        else:
-            label.setText(empty_text)
-            object_name = "profileSummaryEmpty"
-        if label.objectName() != object_name:
-            label.setObjectName(object_name)
-            label.style().unpolish(label)
-            label.style().polish(label)
+    def _choose_color(self, color: str) -> None:
+        self._select_color(color)
+        self.color_menu.close()
 
     def _select_color(self, color: str) -> None:
         if color not in self.color_buttons:
@@ -1971,6 +2015,125 @@ class ProfileEditorDialog(QDialog):
         self.selected_color = color
         for value, button in self.color_buttons.items():
             button.setChecked(value == color)
+        self.color_button.setStyleSheet(
+            f"QToolButton#profileColorButton {{ background: {color}; "
+            f"border: 2px solid {theme.BORDER}; border-radius: 15px; "
+            "padding: 0; }"
+            f"QToolButton#profileColorButton:hover {{ border-color: "
+            f"{theme.TEXT_MUTED}; }}"
+            f"QToolButton#profileColorButton:pressed {{ border-color: "
+            f"{theme.TEXT}; }}"
+        )
+
+    # ------------------------------------------------------- выбор приложений
+
+    def _open_launch_picker(self) -> None:
+        excluded = [] if self.close_unselected else self.close_ids
+        picker = ProfileAppPickerDialog(
+            self.apps,
+            title="Приложения для запуска",
+            checked_ids=self.launch_ids,
+            excluded_ids=excluded,
+            excluded_hint="Уже в списке закрытия",
+            parent=self,
+        )
+        if picker.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.launch_ids = picker.selected_ids()
+        launch_set = set(self.launch_ids)
+        self.close_ids = [
+            app_id for app_id in self.close_ids if app_id not in launch_set
+        ]
+        self._refresh_summary()
+
+    def _open_close_picker(self) -> None:
+        if self.close_unselected:
+            return
+        picker = ProfileAppPickerDialog(
+            self.apps,
+            title="Приложения для закрытия",
+            checked_ids=self.close_ids,
+            excluded_ids=self.launch_ids,
+            excluded_hint="Уже в списке запуска",
+            parent=self,
+        )
+        if picker.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.close_ids = picker.selected_ids()
+        self._refresh_summary()
+
+    def _on_close_mode_clicked(self) -> None:
+        self.close_unselected = self.close_all_button.isChecked()
+        if not self.close_unselected:
+            launch_set = set(self.launch_ids)
+            self.close_ids = [
+                app_id
+                for app_id in self.close_ids
+                if app_id not in launch_set
+            ]
+        self._refresh_summary()
+
+    # ------------------------------------------------------------- отрисовка
+
+    def _set_label_object(self, label: QLabel, object_name: str) -> None:
+        if label.objectName() == object_name:
+            return
+        label.setObjectName(object_name)
+        label.style().unpolish(label)
+        label.style().polish(label)
+
+    def _set_app_list(
+        self, label: QLabel, names: list[str], empty_text: str
+    ) -> None:
+        if not names:
+            label.setText(empty_text)
+            label.setToolTip("")
+            self._set_label_object(label, "profileAppEmpty")
+            return
+        shown = names[: self.SUMMARY_LIMIT]
+        text = "\n".join(f"•  {name}" for name in shown)
+        hidden = len(names) - len(shown)
+        if hidden > 0:
+            text += f"\nи ещё {hidden}"
+        label.setText(text)
+        label.setToolTip("\n".join(names))
+        self._set_label_object(label, "profileAppList")
+
+    def _names(self, app_ids: Iterable[str]) -> list[str]:
+        return [
+            self._apps_by_id[app_id].name
+            for app_id in app_ids
+            if app_id in self._apps_by_id
+        ]
+
+    def _refresh_summary(self) -> None:
+        self.launch_count_label.setText(str(len(self.launch_ids)))
+        self._set_app_list(
+            self.launch_list_label,
+            self._names(self.launch_ids),
+            "Ничего не выбрано",
+        )
+        if self.close_unselected:
+            self.close_count_label.setText("все")
+            self.close_pick_button.setVisible(False)
+            self.close_list_label.setText(
+                "Все приложения, кроме отмеченных для запуска "
+                "(если это не запрещено правилами защиты)."
+            )
+            self.close_list_label.setToolTip("")
+            self._set_label_object(self.close_list_label, "profileAppHint")
+        else:
+            self.close_count_label.setText(str(len(self.close_ids)))
+            self.close_pick_button.setVisible(True)
+            self._set_app_list(
+                self.close_list_label,
+                self._names(self.close_ids),
+                "Ничего не выбрано",
+            )
+        if self.isVisible():
+            self.adjustSize()
+
+    # -------------------------------------------------------------- действия
 
     def _show_error(self, message: str) -> None:
         self.error_label.setText(message)
@@ -1980,105 +2143,6 @@ class ProfileEditorDialog(QDialog):
         self.error_label.clear()
         self.error_label.setVisible(False)
 
-    def _filter_apps(self, text: str) -> None:
-        self.launch_model.set_filter(text)
-        self.close_model.set_filter(text)
-
-    def _selected_app_ids(self) -> list[str]:
-        return list(self.launch_model.checked_ids())
-
-    def _selected_launch_ids(self) -> list[str]:
-        return list(self.launch_model.checked_ids())
-
-    def _selected_close_ids(self) -> list[str]:
-        return list(self.close_model.checked_ids())
-
-    def _on_launch_check_changed(self, app_id: str, checked: bool) -> None:
-        if checked:
-            self.close_model.set_checked(app_id, False)
-        self._update_count()
-
-    def _on_close_check_changed(self, app_id: str, checked: bool) -> None:
-        if checked:
-            self.launch_model.set_checked(app_id, False)
-        self._update_count()
-
-    def _on_launch_rows_dragged(
-        self, app_ids: list[str], checked: bool
-    ) -> None:
-        if not app_ids:
-            return
-        if checked:
-            self.close_model.set_many_checked(app_ids, False)
-        self.launch_model.set_many_checked(app_ids, checked)
-        self._update_count()
-
-    def _on_close_rows_dragged(
-        self, app_ids: list[str], checked: bool
-    ) -> None:
-        if not app_ids:
-            return
-        if checked:
-            self.launch_model.set_many_checked(app_ids, False)
-        self.close_model.set_many_checked(app_ids, checked)
-        self._update_count()
-
-    def _update_count(self, *_args: Any) -> None:
-        model = self.launch_model if self.step == 1 else self.close_model
-        count = len(model.checked_ids())
-        self.count_label.setText(f"Выбрано: {count}")
-        self.clear_selection_button.setEnabled(count > 0)
-        self.clear_selection_button.setToolTip(
-            f"Снять выбор с {count}" if count else "Снять выбор"
-        )
-
-    def _on_clear_selection(self) -> None:
-        model = self.launch_model if self.step == 1 else self.close_model
-        model.clear_checked()
-        self._update_count()
-
-    def _on_close_unselected_toggled(self, _checked: bool) -> None:
-        if self.step == 1:
-            self._update_buttons()
-
-    def _update_buttons(self) -> None:
-        launch = self.step == 1
-        closing = self.step == 2
-        summary = self.step == 3
-        direct_save = launch and self.close_unselected_checkbox.isChecked()
-        self.count_label.setVisible(not summary)
-        self.clear_selection_button.setVisible(not summary)
-        self.cancel_button.setVisible(launch or summary)
-        self.back_button.setVisible(closing or summary)
-        self.next_button.setVisible(launch or closing)
-        self.save_button.setVisible(direct_save or summary)
-        self.next_button.setText("Далее")
-        self.save_button.setText("Сохранить")
-
-    def _set_step(self, step: int) -> None:
-        self.step = step if step in (1, 2, 3) else 1
-        launching = self.step == 1
-        closing = self.step == 2
-        summary = self.step == 3
-        self.stack.setCurrentIndex(0 if launching else (1 if closing else 2))
-        self.details_panel.setVisible(launching)
-        self.close_unselected_checkbox.setVisible(launching)
-        self.header_row.setVisible(not summary)
-        self.search_edit.setVisible(not summary)
-        if launching:
-            self.step_label.setText(
-                "Приложения, которые будут открыты при активации профиля"
-            )
-        elif closing:
-            self.step_label.setText(
-                "Приложения, которые будут закрыты при активации профиля"
-            )
-        self.search_edit.clear()
-        self._update_buttons()
-        self._update_count()
-        if summary:
-            self._update_summary()
-
     def _validate_name(self) -> bool:
         if self.name_edit.text().strip():
             self._clear_error()
@@ -2087,54 +2151,18 @@ class ProfileEditorDialog(QDialog):
         self.name_edit.setFocus()
         return False
 
-    def _on_primary_clicked(self) -> None:
-        if self.step == 2 or (
-            self.step == 1 and not self.close_unselected_checkbox.isChecked()
-        ):
-            self._on_next_clicked()
-        else:
-            self._on_save_clicked()
-
-    def _on_back_clicked(self) -> None:
-        self._clear_error()
-        if self.step == 3:
-            self._set_step(
-                1 if self.close_unselected_checkbox.isChecked() else 2
-            )
-        elif self.step == 2:
-            self._set_step(1)
-
-    def _on_next_clicked(self) -> None:
-        if self.step == 1:
-            if not self._validate_name():
-                return
-            self._set_step(
-                3 if self.close_unselected_checkbox.isChecked() else 2
-            )
-        elif self.step == 2:
-            self._clear_error()
-            self._set_step(3)
-
     def _on_save_clicked(self) -> None:
-        if self.step == 1 and not self.close_unselected_checkbox.isChecked():
-            self._on_next_clicked()
-            return
         if not self._validate_name():
-            if self.step != 1:
-                self._set_step(1)
-                self._show_error("Введите название профиля.")
-                self.name_edit.setFocus()
             return
         self._clear_error()
         name = self.name_edit.text().strip()
-        app_ids = self._selected_launch_ids()
-        close_unselected = self.close_unselected_checkbox.isChecked()
-        close_app_ids = [] if close_unselected else self._selected_close_ids()
+        close_unselected = self.close_all_button.isChecked()
+        close_app_ids = [] if close_unselected else list(self.close_ids)
         if self._on_save is not None:
             saved = self._on_save(
                 self.profile_id,
                 name,
-                app_ids,
+                list(self.launch_ids),
                 close_app_ids,
                 close_unselected,
                 self.selected_color,
@@ -2143,38 +2171,6 @@ class ProfileEditorDialog(QDialog):
                 self._show_error("Не удалось сохранить профиль.")
                 return
         self.accept()
-
-    def _update_summary(self) -> None:
-        apps_by_id = {app.id: app for app in self.apps}
-
-        def names(app_ids: Iterable[str]) -> list[str]:
-            return [
-                apps_by_id[app_id].name
-                for app_id in app_ids
-                if app_id in apps_by_id
-            ]
-
-        launched = names(self.launch_model.checked_ids())
-        self.launch_summary_badge.setText(str(len(launched)))
-        self._set_summary_items(
-            self.launch_summary_list, launched, "Ничего не выбрано."
-        )
-        if self.close_unselected_checkbox.isChecked():
-            self.close_summary_badge.setText("все остальные")
-            self._set_summary_items(
-                self.close_summary_list,
-                [
-                    "Все остальные приложения, не отмеченные для запуска "
-                    "(если это не запрещено правилами защиты)."
-                ],
-                "",
-            )
-        else:
-            closed = names(self.close_model.checked_ids())
-            self.close_summary_badge.setText(str(len(closed)))
-            self._set_summary_items(
-                self.close_summary_list, closed, "Ничего не выбрано."
-            )
 
 
 class AppTableModel(QAbstractTableModel):
@@ -3181,9 +3177,12 @@ class App(QMainWindow):
         self.controller = controller
         self.visible_ids: list[str] = []
         self._details_open = False
-        self._details_tab = "plan"
+        self._details_tab = "summary"
         self._filters_open = True
         self._active_filter = "all"
+        self._popup_animation: QParallelAnimationGroup | None = None
+        self._popup_opacity: QGraphicsOpacityEffect | None = None
+        self._popup_target = QPoint()
         self._sort = dict(SORT_DEFAULTS)
         self._saved_sort = dict(SORT_DEFAULTS)
         self._sort_stale = False
@@ -3291,15 +3290,6 @@ class App(QMainWindow):
         self.search_edit.installEventFilter(self)
         self.search_icon.installEventFilter(self)
         search_layout.addWidget(self.search_edit, 1)
-
-        self.refresh_button = round_icon_button(
-            icons.icon(
-                "refresh", ICON_TEXT, disabled_color=ICON_DISABLED
-            ),
-            "Обновить список",
-        )
-        self.refresh_button.clicked.connect(self._on_refresh)
-        search_layout.addWidget(self.refresh_button)
 
         self.add_button = round_icon_button(
             icons.icon(
@@ -3489,12 +3479,16 @@ class App(QMainWindow):
         self._selection_dirty = False
         self.apply_saved_column_widths()
 
-        # Таблица занимает всю доступную высоту; полоса фильтров и нижняя
-        # панель в потоке: при раскрытии нижняя панель сжимает таблицу,
-        # а не перекрывает её.
+        # Таблица занимает всю доступную высоту до постоянного нижнего
+        # бара; чипы фильтров и карточка «Журнал и сводка» — pop-up'ы
+        # поверх таблицы, они не сжимают её.
         layout.addWidget(self.table, 1)
-        layout.addWidget(self._build_filter_bar())
-        layout.addWidget(self._build_details_panel())
+        self.bottom_bar = self._build_bottom_bar()
+        layout.addWidget(self.bottom_bar)
+        self.filter_host = self._build_filter_dock(central)
+        self.popup_host = self._build_details_popup(central)
+        self.table.installEventFilter(self)
+        self.bottom_bar.installEventFilter(self)
 
         self._apply_details_state()
         self.setCentralWidget(central)
@@ -3506,18 +3500,73 @@ class App(QMainWindow):
         self.plan_timer.setInterval(PLAN_UPDATE_DELAY_MS)
         self.plan_timer.timeout.connect(self._update_plan_panel)
 
-    def _build_filter_bar(self) -> QFrame:
-        """Полоса чипов фильтров между таблицей и нижней панелью."""
+    def _build_bottom_bar(self) -> QFrame:
+        """Постоянный нижний бар: тумблер журнала, обновление и сводка."""
 
         bar = QFrame()
-        bar.setObjectName("filterBar")
-        bar.setFixedHeight(FILTER_BAR_HEIGHT)
+        bar.setObjectName("bottomBar")
+        bar.setFixedHeight(BOTTOM_BAR_HEIGHT)
         bar.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(4, 2, 4, 6)
-        layout.setSpacing(6)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(6, 0, 12, 0)
+        row.setSpacing(8)
+
+        self.details_toggle_button = QPushButton("Журнал и сводка")
+        self.details_toggle_button.setObjectName("panelToggle")
+        self.details_toggle_button.setIconSize(QSize(12, 12))
+        self.details_toggle_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.details_toggle_button.clicked.connect(
+            self._on_details_toggled
+        )
+        row.addWidget(self.details_toggle_button)
+
+        self.refresh_button = round_icon_button(
+            icons.icon(
+                "refresh", ICON_TEXT, disabled_color=ICON_DISABLED
+            ),
+            "Обновить список",
+        )
+        self.refresh_button.clicked.connect(self._on_refresh)
+        row.addWidget(self.refresh_button)
+
+        self.summary_widget = QWidget()
+        summary = QHBoxLayout(self.summary_widget)
+        summary.setContentsMargins(0, 0, 0, 0)
+        summary.setSpacing(10)
+        self.updated_label = QLabel("Обновлено: ещё не обновлялось")
+        self.updated_label.setObjectName("summaryItem")
+        self.found_label = QLabel("Найдено: 0")
+        self.found_label.setObjectName("summaryItem")
+        self.running_label = QLabel("Запущено: 0")
+        self.running_label.setObjectName("summaryItem")
+        summary.addWidget(self.updated_label)
+        summary.addWidget(self._summary_separator())
+        summary.addWidget(self.found_label)
+        summary.addWidget(self._summary_separator())
+        summary.addWidget(self.running_label)
+        row.addWidget(self.summary_widget)
+        row.addStretch(1)
+        return bar
+
+    def _build_filter_dock(self, parent: QWidget) -> QWidget:
+        """Pop-up с чипами фильтров: без общего фона, чипы с тенью."""
+
+        host = QWidget(parent)
+        host.setObjectName("overlayHost")
+        host_layout = QVBoxLayout(host)
+        host_layout.setContentsMargins(0, 0, 0, 0)
+        host_layout.setSpacing(0)
+
+        scroll = FilterChipScroll()
+        scroll.setFixedHeight(FILTER_DOCK_HEIGHT)
+        chips = QWidget()
+        chips.setObjectName("filterChips")
+        chips_layout = QHBoxLayout(chips)
+        chips_layout.setContentsMargins(10, 6, 10, 8)
+        chips_layout.setSpacing(6)
+        chips_layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
         self.filter_chips: dict[str, FilterChip] = {}
         for key, caption in FILTER_DEFINITIONS:
             chip = FilterChip(caption)
@@ -3527,113 +3576,79 @@ class App(QMainWindow):
                     chip_key
                 )
             )
-            layout.addWidget(chip)
+            chips_layout.addWidget(chip)
             self.filter_chips[key] = chip
-        layout.addStretch(1)
-        self.filter_bar = bar
-        return bar
+        scroll.set_content(chips)
+        host_layout.addWidget(scroll)
+        self.filter_scroll = scroll
+        return host
 
-    def _build_details_panel(self) -> QFrame:
-        """Нижняя раскрывающаяся панель «Проверка и журнал»."""
+    def _build_details_popup(self, parent: QWidget) -> QWidget:
+        """Pop-up «Сводка / Журнал» над нижним баром."""
+
+        host = QWidget(parent)
+        host.setObjectName("overlayHost")
+        host_layout = QVBoxLayout(host)
+        host_layout.setContentsMargins(
+            DETAILS_POPUP_SHADOW_PAD,
+            DETAILS_POPUP_SHADOW_PAD,
+            DETAILS_POPUP_SHADOW_PAD,
+            DETAILS_POPUP_SHADOW_PAD,
+        )
+        host_layout.setSpacing(0)
 
         panel = QFrame()
-        panel.setObjectName("detailsPanel")
-        panel.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
+        panel.setObjectName("detailsPopup")
         panel_layout = QVBoxLayout(panel)
         panel_layout.setContentsMargins(0, 0, 0, 0)
         panel_layout.setSpacing(0)
 
-        header = QFrame()
+        header = QWidget()
         header.setObjectName("detailsHead")
-        header.setFixedHeight(DETAILS_COLLAPSED_HEIGHT)
+        header.setFixedHeight(DETAILS_HEAD_HEIGHT)
         head = QHBoxLayout(header)
-        head.setContentsMargins(12, 0, 4, 0)
-        head.setSpacing(8)
+        head.setContentsMargins(10, 0, 6, 0)
+        head.setSpacing(2)
 
-        self.summary_widget = QWidget()
-        summary = QHBoxLayout(self.summary_widget)
-        summary.setContentsMargins(0, 0, 0, 0)
-        summary.setSpacing(10)
-
-        self.found_label = QLabel("Найдено: 0")
-        self.found_label.setObjectName("summaryItem")
-        self.updated_label = QLabel("Обновлено: ещё не обновлялось")
-        self.updated_label.setObjectName("summaryItem")
-        self.running_label = QLabel("Запущено: 0")
-        self.running_label.setObjectName("summaryItem")
-        summary.addWidget(self.found_label)
-        summary.addWidget(self._summary_separator())
-        summary.addWidget(self.updated_label)
-        summary.addWidget(self._summary_separator())
-        summary.addWidget(self.running_label)
-        head.addWidget(self.summary_widget)
-
-        self.details_tabs = QWidget()
-        tabs = QHBoxLayout(self.details_tabs)
-        tabs.setContentsMargins(0, 0, 0, 0)
-        tabs.setSpacing(2)
-        self.plan_tab_button = QPushButton("Проверка")
-        self.plan_tab_button.setObjectName("detailsTab")
-        self.plan_tab_button.setCheckable(True)
-        self.plan_tab_button.setChecked(True)
-        self.plan_tab_button.setAutoExclusive(True)
-        self.plan_tab_button.setFixedHeight(DETAILS_COLLAPSED_HEIGHT - 2)
-        self.plan_tab_button.clicked.connect(
-            lambda: self._select_details_tab("plan")
+        self.summary_tab_button = QPushButton("Сводка")
+        self.summary_tab_button.setObjectName("detailsTab")
+        self.summary_tab_button.setCheckable(True)
+        self.summary_tab_button.setChecked(True)
+        self.summary_tab_button.setAutoExclusive(True)
+        self.summary_tab_button.setFixedHeight(DETAILS_HEAD_HEIGHT - 2)
+        self.summary_tab_button.clicked.connect(
+            lambda: self._select_details_tab("summary")
         )
         self.log_tab_button = QPushButton("Журнал")
         self.log_tab_button.setObjectName("detailsTab")
         self.log_tab_button.setCheckable(True)
         self.log_tab_button.setAutoExclusive(True)
-        self.log_tab_button.setFixedHeight(DETAILS_COLLAPSED_HEIGHT - 2)
+        self.log_tab_button.setFixedHeight(DETAILS_HEAD_HEIGHT - 2)
         self.log_tab_button.clicked.connect(
             lambda: self._select_details_tab("log")
         )
-        tabs.addWidget(self.plan_tab_button)
-        tabs.addWidget(self.log_tab_button)
-        head.addWidget(self.details_tabs)
+        head.addWidget(self.summary_tab_button)
+        head.addWidget(self.log_tab_button)
         head.addStretch(1)
 
-        self.details_toggle_button = QPushButton("Проверка и журнал")
-        self.details_toggle_button.setObjectName("panelToggle")
-        self.details_toggle_button.setIconSize(QSize(12, 12))
-        self.details_toggle_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
-        self.details_toggle_button.clicked.connect(
-            self._on_details_toggled
-        )
-        head.addWidget(self.details_toggle_button)
+        self.details_close_button = QToolButton()
+        self.details_close_button.setObjectName("panelClose")
+        self.details_close_button.setIcon(icons.icon("x", ICON_TEXT, 12))
+        self.details_close_button.setIconSize(QSize(12, 12))
+        self.details_close_button.setFixedSize(24, 24)
+        self.details_close_button.setToolTip("Скрыть журнал и сводку")
+        self.details_close_button.clicked.connect(self._on_details_toggled)
+        head.addWidget(self.details_close_button)
         panel_layout.addWidget(header)
 
         self._details_body = QWidget()
         self._details_body.setObjectName("detailsBody")
         body_layout = QVBoxLayout(self._details_body)
-        body_layout.setContentsMargins(12, 6, 12, 10)
+        body_layout.setContentsMargins(12, 6, 12, 12)
         body_layout.setSpacing(0)
 
-        self.plan_box = QWidget()
-        self.plan_box.setObjectName("planPane")
-        plan_layout = QVBoxLayout(self.plan_box)
-        plan_layout.setContentsMargins(0, 0, 0, 0)
-        plan_layout.setSpacing(0)
-        self.plan_view = QTextBrowser()
-        self.plan_view.setObjectName("planView")
-        self.plan_view.setFrameShape(QFrame.Shape.NoFrame)
-        self.plan_view.setOpenExternalLinks(False)
-        self.plan_view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.plan_view.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
-        self.plan_view.setWordWrapMode(
-            QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere
-        )
-        self.plan_view.setToolTip(
-            "Что произойдёт при СТАРТЕ и СТОПЕ: защищённые приложения "
-            "не закрываются"
-        )
-        plan_layout.addWidget(self.plan_view)
-        body_layout.addWidget(self.plan_box, 1)
+        self.summary_box = SummaryPanel(PLAN_EMPTY_SELECTION_WARNING)
+        body_layout.addWidget(self.summary_box, 1)
 
         self.log_box = QWidget()
         self.log_box.setObjectName("logPane")
@@ -3641,14 +3656,16 @@ class App(QMainWindow):
         log_layout.setContentsMargins(0, 0, 0, 0)
         log_layout.setSpacing(0)
         self.log_text = QPlainTextEdit()
+        self.log_text.setObjectName("logView")
         self.log_text.setReadOnly(True)
         self.log_text.setMaximumBlockCount(2000)
         log_layout.addWidget(self.log_text)
         body_layout.addWidget(self.log_box, 1)
 
         panel_layout.addWidget(self._details_body, 1)
-        self.details_panel = panel
-        return panel
+        host_layout.addWidget(panel)
+        self.details_popup = panel
+        return host
 
     @staticmethod
     def _summary_separator() -> QFrame:
@@ -3657,25 +3674,145 @@ class App(QMainWindow):
         line.setFixedSize(1, 14)
         return line
 
-    def _apply_details_state(self) -> None:
-        """Свёрнута — сводка и кнопка; раскрыта — вкладки и содержимое."""
+    def _layout_overlays(self) -> None:
+        """Расположить pop-up'ы поверх таблицы, над нижним баром."""
+
+        if getattr(self, "popup_host", None) is None:
+            return
+        bottom_bar = getattr(self, "bottom_bar", None)
+        if bottom_bar is None:
+            return
+        table_rect = self.table.geometry()
+        bar_top = bottom_bar.geometry().top()
+
+        card_width = max(
+            table_rect.width() - 2 * DETAILS_SIDE_MARGIN, 240
+        )
+        popup_width = card_width + 2 * DETAILS_POPUP_SHADOW_PAD
+        popup_height = DETAILS_POPUP_HEIGHT + 2 * DETAILS_POPUP_SHADOW_PAD
+        card_top = bar_top - DETAILS_POPUP_GAP - DETAILS_POPUP_HEIGHT
+        self._popup_target = QPoint(
+            table_rect.left() + DETAILS_SIDE_MARGIN
+            - DETAILS_POPUP_SHADOW_PAD,
+            card_top - DETAILS_POPUP_SHADOW_PAD,
+        )
+        if self._popup_animation is None:
+            self.popup_host.setGeometry(
+                self._popup_target.x(),
+                self._popup_target.y(),
+                popup_width,
+                popup_height,
+            )
+
+        filter_width = max(
+            table_rect.width() - 2 * FILTER_DOCK_SIDE_MARGIN, 200
+        )
+        filter_anchor = (
+            card_top if self._details_open else bar_top
+        ) - FILTER_DOCK_GAP - FILTER_DOCK_HEIGHT
+        self.filter_host.setGeometry(
+            table_rect.left() + FILTER_DOCK_SIDE_MARGIN,
+            filter_anchor,
+            filter_width,
+            FILTER_DOCK_HEIGHT,
+        )
+        self.filter_host.raise_()
+        self.popup_host.raise_()
+
+    def _on_overlay_resize(self) -> None:
+        """Ресайз таблицы/бара: поправить pop-up'ы (анимацию завершить)."""
+
+        if getattr(self, "popup_host", None) is None:
+            return
+        if self._popup_animation is not None:
+            self._stop_popup_animation()
+            self.popup_host.setVisible(self._details_open)
+            self.filter_host.setVisible(self._filters_open)
+            self._set_popup_opacity(1.0)
+        self._layout_overlays()
+
+    def showEvent(self, event: Any) -> None:
+        super().showEvent(event)
+        if getattr(self, "popup_host", None) is None:
+            return
+        self._on_overlay_resize()
+        self._ensure_active_chip_visible()
+
+    def _stop_popup_animation(self) -> None:
+        animation = self._popup_animation
+        if animation is not None:
+            animation.stop()
+            self._popup_animation = None
+
+    def _set_popup_opacity(self, value: float) -> None:
+        if self._popup_opacity is not None:
+            self._popup_opacity.setOpacity(value)
+
+    def _ensure_popup_opacity(self) -> QGraphicsOpacityEffect:
+        if self._popup_opacity is None:
+            self._popup_opacity = QGraphicsOpacityEffect(self.popup_host)
+            self._popup_opacity.setOpacity(1.0)
+            self.popup_host.setGraphicsEffect(self._popup_opacity)
+        return self._popup_opacity
+
+    def _set_popup_visible(self, visible: bool) -> None:
+        self.popup_host.setVisible(visible)
+        self._set_popup_opacity(1.0)
+        self._layout_overlays()
+
+    def _animate_popup(self, expanded: bool) -> None:
+        """Плавно выехать снизу с растворением (или уехать обратно)."""
+
+        self._stop_popup_animation()
+        target = QPoint(self._popup_target)
+        slide = QPoint(target.x(), target.y() + POPUP_ANIMATION_SLIDE)
+        if expanded:
+            start, end = slide, target
+        else:
+            start, end = QPoint(target), slide
+        self.popup_host.move(start)
+        self.popup_host.setVisible(True)
+        opacity = self._ensure_popup_opacity()
+        opacity.setOpacity(0.0 if expanded else 1.0)
+
+        group = QParallelAnimationGroup(self)
+        pos_animation = QPropertyAnimation(
+            self.popup_host, b"pos", group
+        )
+        pos_animation.setDuration(POPUP_ANIMATION_MS)
+        pos_animation.setStartValue(start)
+        pos_animation.setEndValue(end)
+        pos_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        group.addAnimation(pos_animation)
+        fade_animation = QPropertyAnimation(opacity, b"opacity", group)
+        fade_animation.setDuration(POPUP_ANIMATION_MS)
+        fade_animation.setStartValue(0.0 if expanded else 1.0)
+        fade_animation.setEndValue(1.0 if expanded else 0.0)
+        fade_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        group.addAnimation(fade_animation)
+
+        def finish() -> None:
+            if self._popup_animation is not group:
+                return
+            self._popup_animation = None
+            if not self._details_open:
+                self.popup_host.setVisible(False)
+                self._set_popup_opacity(1.0)
+
+        group.finished.connect(finish)
+        self._popup_animation = group
+        group.start()
+
+    def _apply_details_state(self, *, animate: bool = False) -> None:
+        """Свёрнута — только бар; раскрыта — pop-up со сводкой/журналом."""
 
         expanded = self._details_open
-        self.details_panel.setFixedHeight(
-            DETAILS_EXPANDED_HEIGHT if expanded else DETAILS_COLLAPSED_HEIGHT
-        )
-        self.summary_widget.setVisible(not expanded)
-        self.details_tabs.setVisible(expanded)
-        self._details_body.setVisible(expanded)
-        self.plan_box.setVisible(
-            expanded and self._details_tab == "plan"
+        self.summary_box.setVisible(
+            expanded and self._details_tab == "summary"
         )
         self.log_box.setVisible(expanded and self._details_tab == "log")
-        self.plan_tab_button.setChecked(self._details_tab == "plan")
+        self.summary_tab_button.setChecked(self._details_tab == "summary")
         self.log_tab_button.setChecked(self._details_tab == "log")
-        self.details_toggle_button.setText(
-            "Свернуть" if expanded else "Проверка и журнал"
-        )
         self.details_toggle_button.setIcon(
             icons.icon(
                 "chevron-down" if expanded else "chevron-up",
@@ -3684,24 +3821,29 @@ class App(QMainWindow):
             )
         )
         self.details_toggle_button.setToolTip(
-            "Свернуть панель проверки и журнала"
+            "Скрыть журнал и сводку"
             if expanded
-            else "Развернуть проверку и журнал"
+            else "Показать журнал и сводку"
         )
-        self.details_panel.updateGeometry()
+        if animate and self.isVisible():
+            self._layout_overlays()
+            self._animate_popup(expanded)
+        else:
+            self._stop_popup_animation()
+            self._set_popup_visible(expanded)
 
     def _on_details_toggled(self) -> None:
-        """Развернуть или свернуть нижнюю панель и запомнить состояние."""
+        """Развернуть или свернуть pop-up «Журнал и сводка»."""
 
         opened = not self._details_open
         if not self.controller.set_ui_setting("details_open", opened):
             self._log("Не удалось сохранить состояние нижней панели")
             return
         self._details_open = opened
-        self._apply_details_state()
+        self._apply_details_state(animate=True)
 
     def _select_details_tab(self, tab: str) -> None:
-        if tab not in ("plan", "log"):
+        if tab not in ("summary", "log"):
             return
         self._details_tab = tab
         self._apply_details_state()
@@ -3709,15 +3851,18 @@ class App(QMainWindow):
     # ------------------------------------------------------------ фильтры
 
     def _apply_filters_state(self) -> None:
-        """Показать или скрыть полосу чипов и синхронизировать кнопку."""
+        """Показать или скрыть pop-up чипов и синхронизировать кнопку."""
 
-        self.filter_bar.setVisible(self._filters_open)
+        self.filter_host.setVisible(self._filters_open)
         self.filters_button.setChecked(self._filters_open)
         self.filters_button.setToolTip(
             "Скрыть полосу фильтров"
             if self._filters_open
             else "Показать полосу фильтров"
         )
+        self._layout_overlays()
+        if self._filters_open:
+            self._ensure_active_chip_visible()
 
     def _sync_filter_chips(self) -> None:
         """Обновить счётчики и активность чипов по данным контроллера."""
@@ -3727,6 +3872,14 @@ class App(QMainWindow):
             count = len(self.controller.visible_apps("", key, running))
             chip.set_count(count)
             chip.set_active(key == self._active_filter)
+        self.filter_scroll.refresh_content()
+
+    def _ensure_active_chip_visible(self) -> None:
+        if not self._filters_open or not self.filter_host.isVisible():
+            return
+        chip = self.filter_chips.get(self._active_filter)
+        if chip is not None:
+            self.filter_scroll.ensure_visible(chip)
 
     def _on_filters_toggled(self, _checked: bool = False) -> None:
         """Показать или скрыть полосу чипов и запомнить состояние."""
@@ -3746,6 +3899,7 @@ class App(QMainWindow):
             return
         if key == self._active_filter:
             self._sync_filter_chips()
+            self._ensure_active_chip_visible()
             return
         if not self.controller.set_ui_setting("active_filter", key):
             self._sync_filter_chips()
@@ -3753,6 +3907,7 @@ class App(QMainWindow):
             return
         self._active_filter = key
         self._sync_filter_chips()
+        self._ensure_active_chip_visible()
         self._apply_filter()
 
     # ------------------------------------------------------------ сортировка
@@ -3887,7 +4042,13 @@ class App(QMainWindow):
             style.polish(self.search_field)
 
     def eventFilter(self, watched: Any, event: Any) -> bool:
-        """Esc в поиске, фокус по лупе и снятие фокуса кликом мимо поля."""
+        """Esc в поиске, фокус по лупе, клик мимо поля и ресайз оверлеев."""
+
+        if event.type() == QEvent.Type.Resize and (
+            watched is getattr(self, "table", None)
+            or watched is getattr(self, "bottom_bar", None)
+        ):
+            self._on_overlay_resize()
 
         if (
             watched is getattr(self, "search_icon", None)
@@ -4502,7 +4663,7 @@ class App(QMainWindow):
         timer.start()
 
     def _update_plan_panel(self) -> None:
-        """Показать сценарии СТАРТ/СТОП; при busy состояние заморожено."""
+        """Показать сводку СТАРТ/СТОП; при busy состояние заморожено."""
 
         if self.controller.busy:
             return
@@ -4519,10 +4680,20 @@ class App(QMainWindow):
         if preview is None:
             return
 
-        scrollbar = self.plan_view.verticalScrollBar()
-        scroll = scrollbar.value()
-        self.plan_view.setHtml(plan_preview_html(preview))
-        scrollbar.setValue(scroll)
+        icons_cache = self.table.app_delegate.app_icons
+
+        def items(apps: Iterable[AppInfo]) -> list[tuple[str, QIcon]]:
+            return [
+                (app.name, QIcon(icons_cache.pixmap(app.target)))
+                for app in apps
+            ]
+
+        empty_selection = preview.start.empty_selection
+        self.summary_box.set_plan(
+            [] if empty_selection else items(preview.start.to_launch),
+            [] if empty_selection else items(preview.stop.to_close),
+            empty_selection=empty_selection,
+        )
 
     # ------------------------------------------------- кнопки СТАРТ и СТОП
 
@@ -5187,6 +5358,7 @@ class App(QMainWindow):
             active if active in self.filter_chips else "all"
         )
         self._sync_filter_chips()
+        self._ensure_active_chip_visible()
 
         raw_sort = settings.get("sort")
         sort = dict(SORT_DEFAULTS)

@@ -6,17 +6,26 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QToolButton,
+    QVBoxLayout,
     QWidget,
 )
+
+from . import icons, theme
 
 ROUND_BUTTON_SIZE = 30
 PLAQUE_PADDING = 3
@@ -25,6 +34,12 @@ BUTTON_ICON_SIZE = 16
 # Высота кнопок капсулы профилей совпадает с кнопками второй строки.
 PROFILE_CHIP_HEIGHT = 34
 PROFILE_DOT_SIZE = 8
+FILTER_CHIP_SHADOW_BLUR = 10
+FILTER_CHIP_SHADOW_OFFSET_Y = 2
+FILTER_CHIP_SHADOW_ALPHA = 150
+FILTER_SCROLL_WHEEL_STEP = 96
+SUMMARY_ROW_HEIGHT = 28
+SUMMARY_ICON_SIZE = 16
 
 
 def round_icon_button(icon: QIcon, tooltip: str) -> QToolButton:
@@ -120,6 +135,7 @@ class FilterChip(QPushButton):
 
     Подпись и число — отдельные QLabel внутри кнопки, поэтому счётчик
     можно оформить тише подписи, а активный чип подсветить целиком.
+    Чип не сжимается: при нехватке ширины его прокручивает полоса фильтров.
     """
 
     def __init__(self, caption: str, parent: QWidget | None = None) -> None:
@@ -128,6 +144,9 @@ class FilterChip(QPushButton):
         self.setObjectName("filterChip")
         self.setCheckable(True)
         self.setAccessibleName(caption)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 0, 12, 0)
         layout.setSpacing(5)
@@ -140,10 +159,25 @@ class FilterChip(QPushButton):
                 Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
             )
             layout.addWidget(label)
+        self._apply_shadow()
         self.set_active(False)
 
+    def _apply_shadow(self) -> None:
+        """Мягкая тень под пилюлей, чтобы чипы читались поверх строк."""
+
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(FILTER_CHIP_SHADOW_BLUR)
+        shadow.setOffset(0, FILTER_CHIP_SHADOW_OFFSET_Y)
+        color = QColor(theme.SHADOW)
+        color.setAlpha(FILTER_CHIP_SHADOW_ALPHA)
+        shadow.setColor(color)
+        self.setGraphicsEffect(shadow)
+
     def set_count(self, count: int) -> None:
-        self.count_label.setText(str(count))
+        text = str(count)
+        if self.count_label.text() != text:
+            self.count_label.setText(text)
+        self.updateGeometry()
 
     def set_active(self, active: bool) -> None:
         self.setChecked(active)
@@ -164,3 +198,206 @@ class FilterChip(QPushButton):
             max(hint.width(), layout_hint.width()),
             max(hint.height(), layout_hint.height()),
         )
+
+
+class FilterChipScroll(QScrollArea):
+    """Горизонтальная прокрутка чипов фильтров без видимой полосы.
+
+    Чипы не сжимаются: когда места не хватает, они уходят за край, а
+    достать их можно колесом мыши. Над не переполненной полосой колесо
+    не прокручивает ничего.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("filterScroll")
+        self.setWidgetResizable(False)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.viewport().setObjectName("filterViewport")
+        self.viewport().setAutoFillBackground(False)
+        self._content: QWidget | None = None
+
+    def set_content(self, widget: QWidget) -> None:
+        widget.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self._content = widget
+        self.setWidget(widget)
+
+    def refresh_content(self) -> None:
+        """Пересчитать ширину содержимого после смены счётчиков."""
+
+        if self._content is not None:
+            self._content.adjustSize()
+
+    def ensure_visible(self, widget: QWidget, margin: int = 12) -> None:
+        if self._content is not None:
+            self.ensureWidgetVisible(widget, margin, 0)
+
+    def wheelEvent(self, event: Any) -> None:
+        bar = self.horizontalScrollBar()
+        if bar.maximum() <= bar.minimum():
+            event.ignore()
+            return
+        delta = event.angleDelta().y()
+        if not delta:
+            delta = event.angleDelta().x()
+        if not delta:
+            pixel = event.pixelDelta()
+            delta = pixel.y() or pixel.x()
+        if delta:
+            step = round(delta * FILTER_SCROLL_WHEEL_STEP / 120)
+            bar.setValue(bar.value() - step)
+        event.accept()
+
+
+class SummaryColumn(QFrame):
+    """Колонка сводки: заголовок со счётчиком, подпись и список."""
+
+    def __init__(
+        self,
+        title: str,
+        icon: QIcon,
+        subtitle: str,
+        empty_text: str,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("summaryCard")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 10)
+        layout.setSpacing(4)
+
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(6)
+        icon_label = QLabel()
+        icon_label.setObjectName("summaryCardIcon")
+        icon_label.setFixedSize(BUTTON_ICON_SIZE, BUTTON_ICON_SIZE)
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_label.setPixmap(icon.pixmap(14, 14))
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("summaryCardTitle")
+        self.count_label = QLabel("0")
+        self.count_label.setObjectName("summaryCardCount")
+        self.count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        head.addWidget(icon_label)
+        head.addWidget(self.title_label)
+        head.addStretch(1)
+        head.addWidget(self.count_label)
+        layout.addLayout(head)
+
+        self.subtitle_label = QLabel(subtitle)
+        self.subtitle_label.setObjectName("summaryCardSubtitle")
+        layout.addWidget(self.subtitle_label)
+
+        self.list = QListWidget()
+        self.list.setObjectName("summaryList")
+        self.list.setIconSize(QSize(SUMMARY_ICON_SIZE, SUMMARY_ICON_SIZE))
+        self.list.setUniformItemSizes(True)
+        self.list.setSelectionMode(
+            QListWidget.SelectionMode.NoSelection
+        )
+        self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.list.setVerticalScrollMode(
+            QListWidget.ScrollMode.ScrollPerPixel
+        )
+        self.list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.list.setFrameShape(QFrame.Shape.NoFrame)
+        self.list.setSpacing(0)
+        self.list.setMouseTracking(False)
+        layout.addWidget(self.list, 1)
+
+        self.empty_label = QLabel(empty_text)
+        self.empty_label.setObjectName("summaryEmpty")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setWordWrap(True)
+        layout.addWidget(self.empty_label, 1)
+        self.set_items([])
+
+    def set_items(self, items: list[tuple[str, QIcon]]) -> None:
+        scroll = self.list.verticalScrollBar().value()
+        self.list.clear()
+        for name, icon in items:
+            item = QListWidgetItem(icon, name)
+            item.setToolTip(name)
+            item.setSizeHint(QSize(0, SUMMARY_ROW_HEIGHT))
+            self.list.addItem(item)
+        self.count_label.setText(str(len(items)))
+        has_items = bool(items)
+        self.list.setVisible(has_items)
+        self.empty_label.setVisible(not has_items)
+        if has_items:
+            self.list.verticalScrollBar().setValue(scroll)
+
+
+class SummaryPanel(QWidget):
+    """Вкладка «Сводка»: две колонки-списка или одно пустое состояние."""
+
+    def __init__(
+        self, empty_selection_text: str, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("summaryPanel")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self.empty_label = QLabel(empty_selection_text)
+        self.empty_label.setObjectName("summaryEmptyState")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setWordWrap(True)
+        layout.addWidget(self.empty_label, 1)
+
+        self.columns = QWidget()
+        columns_layout = QHBoxLayout(self.columns)
+        columns_layout.setContentsMargins(0, 0, 0, 0)
+        columns_layout.setSpacing(10)
+        self.open_column = SummaryColumn(
+            "Откроется",
+            icons.icon("play", theme.ICON_RUNNING, 14),
+            "При нажатии на СТАРТ",
+            "Ничего не выбрано",
+        )
+        self.close_column = SummaryColumn(
+            "Закроется",
+            icons.icon("stop", theme.ICON_DANGER, 14),
+            "При нажатии на СТОП",
+            "Среди выбранных нет запущенных",
+        )
+        columns_layout.addWidget(self.open_column, 1)
+        columns_layout.addWidget(self.close_column, 1)
+        layout.addWidget(self.columns, 1)
+        self.set_empty(True)
+
+    def set_empty(self, empty: bool) -> None:
+        self.empty_label.setVisible(empty)
+        self.columns.setVisible(not empty)
+
+    def set_plan(
+        self,
+        open_items: list[tuple[str, QIcon]],
+        close_items: list[tuple[str, QIcon]],
+        *,
+        empty_selection: bool,
+    ) -> None:
+        if empty_selection:
+            self.open_column.set_items([])
+            self.close_column.set_items([])
+            self.set_empty(True)
+            return
+        self.set_empty(False)
+        self.open_column.set_items(open_items)
+        self.close_column.set_items(close_items)

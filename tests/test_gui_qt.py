@@ -17,20 +17,30 @@ if str(ROOT) not in sys.path:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtCore import (  # noqa: E402
+    QEvent,
+    QPoint,
+    QPointF,
+    QRect,
+    QSize,
+    Qt,
+)
 from PySide6.QtGui import (  # noqa: E402
     QColor,
     QIcon,
     QKeySequence,
     QMouseEvent,
     QPixmap,
+    QWheelEvent,
 )
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
     QDialog,
     QFrame,
+    QGraphicsDropShadowEffect,
     QHeaderView,
+    QLabel,
     QLineEdit,
     QMessageBox,
     QStyleOptionViewItem,
@@ -64,6 +74,7 @@ from gui_qt import (  # noqa: E402
     APP_ICON_SIZE,
     APP_ICON_SLOT,
     APP_ROLE,
+    BOTTOM_BAR_HEIGHT,
     BUSY_ROLE,
     CHECK_BOX_SIZE,
     COLUMN_CHECK,
@@ -72,12 +83,20 @@ from gui_qt import (  # noqa: E402
     COLUMN_STATUS,
     COMMAND_BUTTON_HEIGHT,
     COMMAND_PLAQUE_HEIGHT,
-    FILTER_BAR_HEIGHT,
+    DETAILS_HEAD_HEIGHT,
+    DETAILS_POPUP_GAP,
+    DETAILS_POPUP_HEIGHT,
+    DETAILS_POPUP_SHADOW_PAD,
+    DETAILS_SIDE_MARGIN,
     FILTER_CHIP_HEIGHT,
+    FILTER_DOCK_GAP,
+    FILTER_DOCK_HEIGHT,
+    FILTER_DOCK_SIDE_MARGIN,
     GRID_LINE,
     HEADERS,
     MORE_BUTTON_WIDTH,
     NAME_CELL_PADDING,
+    POPUP_ANIMATION_MS,
     PROFILE_TABLE_CHECK,
     PROFILE_TABLE_NAME,
     PROFILE_TABLE_PATH,
@@ -90,6 +109,7 @@ from gui_qt import (  # noqa: E402
     AppTableModel,
     AppTableView,
     HISTORY_LIMIT,
+    ProfileAppPickerDialog,
     ProfileEditorDialog,
     RunningAppsDialog,
     SettingsDialog,
@@ -99,7 +119,6 @@ from gui_qt import (  # noqa: E402
     app_status_text,
     icon_column_width,
     mass_row_actions,
-    plan_preview_html,
     refresh_age_text,
     refresh_tooltip,
     status_aggregate,
@@ -1230,6 +1249,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual(button.objectName(), "roundIconButton")
         self.assertFalse(button.icon().isNull())
         self.assertIn("Обновить список", button.toolTip())
+        self.assertIs(button.parent(), self.window.bottom_bar)
         self.assertFalse(hasattr(self.window, "refresh_label"))
         self.assertFalse(hasattr(self.window, "refresh_timer"))
 
@@ -1269,11 +1289,11 @@ class GuiQtTest(unittest.TestCase):
             self.window.filters_button.height(), COMMAND_BUTTON_HEIGHT
         )
 
-    def test_search_field_contains_magnifier_and_action_buttons(self) -> None:
+    def test_search_field_contains_magnifier_and_add_button(self) -> None:
         field = self.window.search_field
         layout = field.layout()
-        self.assertIs(self.window.refresh_button.parent(), field)
         self.assertIs(self.window.add_button.parent(), field)
+        self.assertIs(self.window.refresh_button.parent(), self.window.bottom_bar)
         self.assertIsNotNone(self.window.search_icon.pixmap())
         self.assertFalse(self.window.search_icon.pixmap().isNull())
         self.assertLess(
@@ -1282,12 +1302,11 @@ class GuiQtTest(unittest.TestCase):
         )
         self.assertLess(
             layout.indexOf(self.window.search_edit),
-            layout.indexOf(self.window.refresh_button),
-        )
-        self.assertLess(
-            layout.indexOf(self.window.refresh_button),
             layout.indexOf(self.window.add_button),
         )
+        self.assertNotIn(self.window.refresh_button, [
+            layout.itemAt(i).widget() for i in range(layout.count())
+        ])
 
     def test_search_field_border_follows_focus(self) -> None:
         self.window.show()
@@ -1370,15 +1389,18 @@ class GuiQtTest(unittest.TestCase):
         self.assertFalse(self.window.search_edit.hasFocus())
         self.assertTrue(self.window.table.hasFocus())
 
-    def test_click_on_plan_clears_search_focus(self) -> None:
+    def test_click_on_popup_clears_search_focus(self) -> None:
         self.window.show()
         self.window._apply_filter()
+        self.window._details_open = True
+        self.window._apply_details_state()
+        self.application.processEvents()
         self.window.search_edit.setFocus()
         self.application.processEvents()
         self.assertTrue(self.window.search_edit.hasFocus())
 
         QTest.mouseClick(
-            self.window.plan_view.viewport(),
+            self.window.summary_box,
             Qt.MouseButton.LeftButton,
             pos=QPoint(10, 10),
         )
@@ -1397,56 +1419,114 @@ class GuiQtTest(unittest.TestCase):
         self.assertFalse(self.window.settings_button.icon().isNull())
         self.assertEqual(self.window.settings_button.toolTip(), "Настройки")
 
-    def test_details_panel_is_collapsed_by_default(self) -> None:
+    def test_bottom_bar_has_toggle_refresh_and_summary(self) -> None:
         self.window.show()
         self.window._apply_filter()
         self.application.processEvents()
 
-        self.assertEqual(self.window.details_panel.height(), 36)
+        bar = self.window.bottom_bar
+        self.assertEqual(bar.height(), BOTTOM_BAR_HEIGHT)
+        self.assertTrue(bar.isVisible())
+        self.assertTrue(self.window.table.isVisible())
         self.assertFalse(self.window._details_open)
+        self.assertFalse(self.window.popup_host.isVisible())
         self.assertTrue(self.window.summary_widget.isVisible())
-        self.assertFalse(self.window.details_tabs.isVisible())
-        self.assertFalse(self.window.plan_box.isVisible())
+        self.assertFalse(self.window.summary_box.isVisible())
         self.assertFalse(self.window.log_box.isVisible())
-        self.assertEqual(
-            self.window.found_label.text(), "Найдено: 2"
-        )
+        self.assertEqual(self.window.found_label.text(), "Найдено: 2")
         self.assertEqual(self.window.running_label.text(), "Запущено: 0")
         self.assertIn("Обновлено:", self.window.updated_label.text())
-        self.assertEqual(
-            self.window.details_toggle_button.text(), "Проверка и журнал"
-        )
 
-    def test_details_toggle_expands_in_flow_and_saves(self) -> None:
+        toggle = self.window.details_toggle_button
+        self.assertEqual(toggle.text(), "Журнал и сводка")
+        self.assertFalse(toggle.icon().isNull())
+        self.assertEqual(toggle.toolTip(), "Показать журнал и сводку")
+        refresh_x = self.window.refresh_button.mapTo(bar, QPoint(0, 0)).x()
+        updated_x = self.window.updated_label.mapTo(bar, QPoint(0, 0)).x()
+        found_x = self.window.found_label.mapTo(bar, QPoint(0, 0)).x()
+        running_x = self.window.running_label.mapTo(bar, QPoint(0, 0)).x()
+        self.assertLess(toggle.x(), refresh_x)
+        self.assertLess(refresh_x, updated_x)
+        self.assertLess(updated_x, found_x)
+        self.assertLess(found_x, running_x)
+
+    def test_details_toggle_opens_overlay_without_shrinking_table(self) -> None:
         self.window.show()
         self.window._apply_filter()
         self.application.processEvents()
-        table_height = self.window.table.height()
+        table_rect = self.window.table.geometry()
+        bar_top = self.window.bottom_bar.geometry().top()
 
         self.window.details_toggle_button.click()
-        self.application.processEvents()
-
         self.assertTrue(self.window._details_open)
         self.assertTrue(self.controller.ui_settings()["details_open"])
-        self.assertEqual(self.window.details_panel.height(), 200)
-        self.assertFalse(self.window.summary_widget.isVisible())
-        self.assertTrue(self.window.details_tabs.isVisible())
-        self.assertTrue(self.window.plan_box.isVisible())
+        self.assertTrue(self.window.popup_host.isVisible())
+        QTest.qWait(POPUP_ANIMATION_MS + 40)
+        self.application.processEvents()
+
+        self.assertTrue(self.window.summary_widget.isVisible())
+        self.assertTrue(self.window.bottom_bar.isVisible())
+        self.assertEqual(self.window.table.geometry(), table_rect)
+        self.assertEqual(self.window._details_tab, "summary")
+        self.assertTrue(self.window.summary_box.isVisible())
         self.assertFalse(self.window.log_box.isVisible())
         self.assertEqual(
-            self.window.details_toggle_button.text(), "Свернуть"
+            self.window.details_toggle_button.text(), "Журнал и сводка"
         )
         self.assertEqual(
-            self.window.details_panel.height(), 200
+            self.window.details_toggle_button.toolTip(),
+            "Скрыть журнал и сводку",
         )
-        self.assertLess(self.window.table.height(), table_height)
+        self.assertIsNotNone(self.window._popup_opacity)
+        self.assertAlmostEqual(self.window._popup_opacity.opacity(), 1.0)
+        self.assertIsNone(self.window._popup_animation)
+
+        host = self.window.popup_host.geometry()
+        self.assertEqual(
+            host.height(),
+            DETAILS_POPUP_HEIGHT + 2 * DETAILS_POPUP_SHADOW_PAD,
+        )
+        card_top = host.top() + DETAILS_POPUP_SHADOW_PAD
+        card_bottom = card_top + DETAILS_POPUP_HEIGHT
+        self.assertEqual(card_bottom, bar_top - DETAILS_POPUP_GAP)
+        self.assertEqual(
+            host.left() + DETAILS_POPUP_SHADOW_PAD,
+            table_rect.left() + DETAILS_SIDE_MARGIN,
+        )
+        self.assertEqual(
+            self.window.details_popup.height(), DETAILS_POPUP_HEIGHT
+        )
+        self.assertGreater(card_top, table_rect.top())
+        self.assertLess(card_top, table_rect.bottom())
 
         self.window.details_toggle_button.click()
+        self.assertFalse(self.window._details_open)
+        QTest.qWait(POPUP_ANIMATION_MS + 40)
+        self.application.processEvents()
+        self.assertFalse(self.window.popup_host.isVisible())
+        self.assertEqual(self.window.table.geometry(), table_rect)
+        self.assertTrue(self.window.bottom_bar.isVisible())
+        self.assertTrue(self.window.summary_widget.isVisible())
+        self.assertEqual(
+            self.window.details_toggle_button.toolTip(),
+            "Показать журнал и сводку",
+        )
+
+    def test_details_popup_close_button_hides_it(self) -> None:
+        self.window.show()
+        self.window._apply_filter()
+        self.window._details_open = True
+        self.window._apply_details_state()
+        self.application.processEvents()
+        self.assertTrue(self.window.popup_host.isVisible())
+
+        self.window.details_close_button.click()
+        QTest.qWait(POPUP_ANIMATION_MS + 40)
         self.application.processEvents()
 
         self.assertFalse(self.window._details_open)
-        self.assertEqual(self.window.details_panel.height(), 36)
-        self.assertEqual(self.window.table.height(), table_height)
+        self.assertFalse(self.window.popup_host.isVisible())
+        self.assertFalse(self.controller.ui_settings()["details_open"])
 
     def test_details_open_restored_from_settings(self) -> None:
         self.controller.settings["ui"] = {"details_open": True}
@@ -1456,32 +1536,44 @@ class GuiQtTest(unittest.TestCase):
         self.application.processEvents()
 
         self.assertTrue(window._details_open)
-        self.assertEqual(window.details_panel.height(), 200)
-        self.assertTrue(window.plan_box.isVisible())
+        self.assertTrue(window.popup_host.isVisible())
+        self.assertTrue(window.summary_box.isVisible())
+        self.assertEqual(
+            window.popup_host.height(),
+            DETAILS_POPUP_HEIGHT + 2 * DETAILS_POPUP_SHADOW_PAD,
+        )
+        window.close()
 
-    def test_details_tabs_switch_plan_and_log(self) -> None:
+    def test_details_tabs_switch_summary_and_log(self) -> None:
         self.window.show()
         self.window._apply_filter()
         self.window._details_open = True
         self.window._apply_details_state()
         self.application.processEvents()
 
+        self.assertEqual(self.window.summary_tab_button.text(), "Сводка")
+        self.assertEqual(self.window.log_tab_button.text(), "Журнал")
+        self.assertEqual(
+            self.window.summary_tab_button.height(), DETAILS_HEAD_HEIGHT - 2
+        )
         self.window.log_tab_button.click()
         self.application.processEvents()
 
         self.assertEqual(self.window._details_tab, "log")
-        self.assertFalse(self.window.plan_box.isVisible())
+        self.assertFalse(self.window.summary_box.isVisible())
         self.assertTrue(self.window.log_box.isVisible())
         self.assertTrue(self.window.log_tab_button.isChecked())
-        self.assertFalse(self.window.plan_tab_button.isChecked())
+        self.assertFalse(self.window.summary_tab_button.isChecked())
+        self.assertEqual(self.window.log_text.objectName(), "logView")
 
-        self.window.plan_tab_button.click()
+        self.window.summary_tab_button.click()
         self.application.processEvents()
-        self.assertTrue(self.window.plan_box.isVisible())
+        self.assertTrue(self.window.summary_box.isVisible())
         self.assertFalse(self.window.log_box.isVisible())
+        self.assertTrue(self.window.summary_tab_button.isChecked())
 
         self.window._select_details_tab("bogus")
-        self.assertEqual(self.window._details_tab, "plan")
+        self.assertEqual(self.window._details_tab, "summary")
 
     def test_failed_details_toggle_is_logged_and_stays_collapsed(self) -> None:
         with patch.object(
@@ -1788,11 +1880,16 @@ class FilterChipsTest(unittest.TestCase):
     def _visible_ids(self) -> list[str]:
         return list(self.window.visible_ids)
 
-    def test_filter_bar_has_seven_chips_with_counts(self) -> None:
+    def test_filter_dock_has_seven_chips_with_counts(self) -> None:
         self.window.show()
         self.application.processEvents()
 
-        self.assertEqual(self.window.filter_bar.height(), FILTER_BAR_HEIGHT)
+        self.assertEqual(
+            self.window.filter_host.height(), FILTER_DOCK_HEIGHT
+        )
+        self.assertEqual(
+            self.window.filter_scroll.height(), FILTER_DOCK_HEIGHT
+        )
         self.assertEqual(
             [chip.caption for chip in self.window.filter_chips.values()],
             [
@@ -1823,6 +1920,10 @@ class FilterChipsTest(unittest.TestCase):
         )
         for chip in self.window.filter_chips.values():
             self.assertEqual(chip.height(), FILTER_CHIP_HEIGHT)
+            self.assertEqual(chip.width(), chip.sizeHint().width())
+            self.assertIsInstance(
+                chip.graphicsEffect(), QGraphicsDropShadowEffect
+            )
         self.assertTrue(self.window.filter_chips["all"].isChecked())
         self.assertFalse(self.window.filter_chips["hidden"].isChecked())
 
@@ -1916,27 +2017,30 @@ class FilterChipsTest(unittest.TestCase):
 
         self.assertEqual(self._visible_ids(), ["plain", "hid"])
 
-    def test_filters_toggle_hides_bar_and_persists(self) -> None:
+    def test_filters_toggle_hides_dock_and_persists(self) -> None:
         self.window.show()
         self.application.processEvents()
-        self.assertTrue(self.window.filter_bar.isVisible())
+        self.assertTrue(self.window.filter_host.isVisible())
         self.assertTrue(self.window.filters_button.isChecked())
+        table_geometry = self.window.table.geometry()
 
         self.window.filters_button.click()
         self.application.processEvents()
 
         self.assertFalse(self.window._filters_open)
-        self.assertFalse(self.window.filter_bar.isVisible())
+        self.assertFalse(self.window.filter_host.isVisible())
         self.assertFalse(self.window.filters_button.isChecked())
         self.assertFalse(self.controller.ui_settings()["filters_open"])
+        self.assertEqual(self.window.table.geometry(), table_geometry)
 
         self.window.filters_button.click()
         self.application.processEvents()
 
         self.assertTrue(self.window._filters_open)
-        self.assertTrue(self.window.filter_bar.isVisible())
+        self.assertTrue(self.window.filter_host.isVisible())
         self.assertTrue(self.window.filters_button.isChecked())
         self.assertTrue(self.controller.ui_settings()["filters_open"])
+        self.assertEqual(self.window.table.geometry(), table_geometry)
 
     def test_failed_filters_toggle_reverts_and_logs(self) -> None:
         with patch.object(
@@ -1979,7 +2083,7 @@ class FilterChipsTest(unittest.TestCase):
 
         self.assertEqual(window._active_filter, "hidden")
         self.assertFalse(window._filters_open)
-        self.assertFalse(window.filter_bar.isVisible())
+        self.assertFalse(window.filter_host.isVisible())
         self.assertFalse(window.filters_button.isChecked())
         self.assertTrue(window.filter_chips["hidden"].isChecked())
         self.assertEqual(window.visible_ids, ["hid"])
@@ -2045,6 +2149,65 @@ class FilterChipsTest(unittest.TestCase):
             "В этом фильтре нет приложений",
             self.window.table.empty_label.text(),
         )
+
+    def _wheel(self, delta_y: int) -> None:
+        viewport = self.window.filter_scroll.viewport()
+        event = QWheelEvent(
+            QPointF(20, 20),
+            QPointF(20, 20),
+            QPoint(0, 0),
+            QPoint(0, delta_y),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        QApplication.sendEvent(viewport, event)
+        self.application.processEvents()
+
+    def test_chips_keep_width_and_scroll_with_wheel_in_narrow_window(self) -> None:
+        self.window.resize(680, 560)
+        self.window.show()
+        self.application.processEvents()
+        bar = self.window.filter_scroll.horizontalScrollBar()
+        viewport_width = self.window.filter_scroll.viewport().width()
+        content_width = self.window.filter_scroll.widget().width()
+        self.assertGreater(content_width, viewport_width)
+        self.assertEqual(bar.maximum(), content_width - viewport_width)
+        for chip in self.window.filter_chips.values():
+            self.assertEqual(chip.width(), chip.sizeHint().width())
+            self.assertGreaterEqual(chip.width(), chip.minimumSizeHint().width())
+            self.assertEqual(
+                chip.sizePolicy().horizontalPolicy(),
+                chip.sizePolicy().Policy.Fixed,
+            )
+
+        bar.setValue(0)
+        self._wheel(-120)
+        self.assertEqual(bar.value(), 96)
+        self._wheel(-120)
+        self.assertEqual(bar.value(), 192)
+        self._wheel(120)
+        self.assertEqual(bar.value(), 96)
+
+    def test_active_chip_is_scrolled_into_view(self) -> None:
+        self.window.resize(680, 560)
+        self.window.show()
+        self.application.processEvents()
+        bar = self.window.filter_scroll.horizontalScrollBar()
+        bar.setValue(0)
+        self.application.processEvents()
+
+        self.window._on_filter_clicked("hidden")
+        self.application.processEvents()
+
+        chip = self.window.filter_chips["hidden"]
+        viewport = self.window.filter_scroll.viewport()
+        left = chip.mapTo(viewport, QPoint(0, 0)).x()
+        self.assertGreater(bar.value(), 0)
+        self.assertGreaterEqual(left, 0)
+        self.assertLessEqual(left + chip.width(), viewport.width())
+        self.assertTrue(chip.isChecked())
 
 
 class SortTest(unittest.TestCase):
@@ -2706,7 +2869,222 @@ class SelectionAndHistoryTest(unittest.TestCase):
 
 
 class PlanPanelTest(unittest.TestCase):
-    """Нижняя панель «Проверка и журнал»: вкладка «Проверка»."""
+    """Pop-up «Сводка / Журнал»: вкладка «Сводка» с двумя колонками."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.controller = FakeController(
+            [
+                AppInfo(id="a", name="Альфа", target=EXISTING_TARGET),
+                AppInfo(id="b", name="Бета", target=EXISTING_TARGET),
+                AppInfo(id="c", name="Гамма", target=EXISTING_TARGET),
+            ]
+        )
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window.resize(1000, 620)
+        self.window._apply_filter()
+        self.window.show()
+        self.window._details_open = True
+        self.window._apply_details_state()
+        self.application.processEvents()
+
+    def tearDown(self) -> None:
+        self.window.close()
+        self.window.deleteLater()
+
+    def _preview(
+        self,
+        *,
+        open_items: list[AppInfo] | None = None,
+        close_items: list[AppInfo] | None = None,
+        empty: bool = False,
+    ) -> PlanPreview:
+        apps = self.controller.apps
+        if open_items is None:
+            open_items = [apps[0]]
+        if close_items is None:
+            close_items = [apps[1]]
+        return PlanPreview(
+            start=PlanOverview(
+                to_launch=list(open_items),
+                rows=[
+                    PlannedAction(app.id, app.name, "launch")
+                    for app in open_items
+                ],
+                empty_selection=empty,
+            ),
+            stop=StopOverview(to_close=list(close_items)),
+        )
+
+    def _summary(self):
+        return self.window.summary_box
+
+    def test_empty_selection_shows_only_warning_without_columns(self) -> None:
+        self.controller.plan = PlanPreview(
+            start=PlanOverview(empty_selection=True),
+            stop=StopOverview(),
+        )
+        self.window._update_plan_panel()
+        self.application.processEvents()
+
+        summary = self._summary()
+        self.assertTrue(summary.empty_label.isVisible())
+        self.assertIn("Ничего не выбрано", summary.empty_label.text())
+        self.assertFalse(summary.columns.isVisible())
+        self.assertFalse(summary.open_column.isVisible())
+        self.assertFalse(summary.close_column.isVisible())
+        self.assertFalse(summary.open_column.title_label.isVisible())
+        self.assertFalse(summary.close_column.title_label.isVisible())
+        self.assertEqual(summary.open_column.count_label.text(), "0")
+        self.assertEqual(summary.close_column.count_label.text(), "0")
+
+    def test_two_columns_show_open_and_close_lists_side_by_side(self) -> None:
+        alpha, beta, gamma = self.controller.apps
+        self.controller.plan = self._preview(
+            open_items=[alpha, beta, gamma],
+            close_items=[alpha],
+        )
+        self.window._update_plan_panel()
+        self.application.processEvents()
+
+        summary = self._summary()
+        self.assertFalse(summary.empty_label.isVisible())
+        self.assertTrue(summary.columns.isVisible())
+        open_col = summary.open_column
+        close_col = summary.close_column
+        self.assertEqual(open_col.title_label.text(), "Откроется")
+        self.assertEqual(close_col.title_label.text(), "Закроется")
+        self.assertEqual(open_col.subtitle_label.text(), "При нажатии на СТАРТ")
+        self.assertEqual(close_col.subtitle_label.text(), "При нажатии на СТОП")
+        self.assertEqual(open_col.count_label.text(), "3")
+        self.assertEqual(close_col.count_label.text(), "1")
+
+        self.assertTrue(open_col.list.isVisible())
+        self.assertFalse(open_col.empty_label.isVisible())
+        self.assertTrue(close_col.list.isVisible())
+        self.assertEqual(
+            [open_col.list.item(i).text() for i in range(open_col.list.count())],
+            ["Альфа", "Бета", "Гамма"],
+        )
+        self.assertEqual(close_col.list.item(0).text(), "Альфа")
+        for column in (open_col, close_col):
+            self.assertEqual(
+                column.list.iconSize(), QSize(16, 16)
+            )
+            self.assertEqual(
+                column.list.verticalScrollMode(),
+                column.list.ScrollMode.ScrollPerPixel,
+            )
+            self.assertFalse(column.list.item(0).icon().isNull())
+            self.assertEqual(column.list.item(0).toolTip(), "Альфа")
+
+        open_geom = open_col.geometry()
+        close_geom = close_col.geometry()
+        self.assertLess(open_geom.left(), close_geom.left())
+        self.assertEqual(open_geom.top(), close_geom.top())
+        self.assertLess(open_geom.right(), close_geom.left())
+        self.assertGreater(open_geom.width(), 0)
+        self.assertEqual(open_geom.width(), close_geom.width())
+
+        first = open_col.list.visualItemRect(open_col.list.item(0))
+        second = open_col.list.visualItemRect(open_col.list.item(1))
+        third = open_col.list.visualItemRect(open_col.list.item(2))
+        self.assertLess(first.top(), second.top())
+        self.assertLess(second.top(), third.top())
+
+    def test_close_column_has_own_empty_state_with_selection(self) -> None:
+        alpha = self.controller.apps[0]
+        self.controller.plan = self._preview(
+            open_items=[alpha], close_items=[]
+        )
+        self.window._update_plan_panel()
+        self.application.processEvents()
+
+        summary = self._summary()
+        self.assertTrue(summary.columns.isVisible())
+        self.assertFalse(summary.empty_label.isVisible())
+        self.assertTrue(summary.open_column.list.isVisible())
+        self.assertFalse(summary.close_column.list.isVisible())
+        self.assertTrue(summary.close_column.empty_label.isVisible())
+        self.assertIn(
+            "нет запущенных", summary.close_column.empty_label.text()
+        )
+        self.assertEqual(summary.close_column.count_label.text(), "0")
+
+    def test_stop_column_uses_stop_plan(self) -> None:
+        alpha, beta = self.controller.apps[0], self.controller.apps[1]
+        self.controller.plan = self._preview(
+            open_items=[alpha], close_items=[beta]
+        )
+        self.window._update_plan_panel()
+
+        summary = self._summary()
+        self.assertEqual(summary.open_column.list.item(0).text(), "Альфа")
+        self.assertEqual(summary.close_column.list.item(0).text(), "Бета")
+
+    def test_names_are_plain_text_not_html(self) -> None:
+        dangerous = AppInfo(
+            id="bad",
+            name="<b>Опасное</b>",
+            target=EXISTING_TARGET,
+        )
+        self.controller.plan = self._preview(
+            open_items=[dangerous], close_items=[dangerous]
+        )
+        self.window._update_plan_panel()
+
+        summary = self._summary()
+        self.assertEqual(
+            summary.open_column.list.item(0).text(), "<b>Опасное</b>"
+        )
+        self.assertEqual(
+            summary.close_column.list.item(0).text(), "<b>Опасное</b>"
+        )
+
+    def test_busy_freezes_panel_contents(self) -> None:
+        self.controller.plan = self._preview()
+        self.window._update_plan_panel()
+        summary = self._summary()
+        frozen = (
+            summary.open_column.list.item(0).text(),
+            summary.close_column.list.item(0).text(),
+            summary.open_column.count_label.text(),
+        )
+
+        self.controller.plan = PlanPreview(
+            start=PlanOverview(
+                to_launch=[
+                    AppInfo(id="x", name="Гамма", target=EXISTING_TARGET)
+                ]
+            )
+        )
+        self.controller.busy = True
+        self.window._update_plan_panel()
+
+        self.assertEqual(
+            (
+                summary.open_column.list.item(0).text(),
+                summary.close_column.list.item(0).text(),
+                summary.open_column.count_label.text(),
+            ),
+            frozen,
+        )
+
+    def test_selection_change_schedules_debounced_update(self) -> None:
+        self.window.plan_timer.stop()
+        self.window._update_counts()
+
+        self.assertTrue(self.window.plan_timer.isActive())
+        self.assertTrue(self.window.plan_timer.isSingleShot())
+        self.assertEqual(self.window.plan_timer.interval(), 275)
+
+
+
+class BottomOverlayTest(unittest.TestCase):
+    """Плавающие элементы над таблицей: чипы и pop-up не сжимают таблицу."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -2720,7 +3098,7 @@ class PlanPanelTest(unittest.TestCase):
             ]
         )
         self.window = App(self.controller)  # type: ignore[arg-type]
-        self.window.resize(1000, 620)
+        self.window.resize(760, 560)
         self.window._apply_filter()
         self.window.show()
         self.application.processEvents()
@@ -2729,96 +3107,130 @@ class PlanPanelTest(unittest.TestCase):
         self.window.close()
         self.window.deleteLater()
 
-    def _preview(self, *, empty: bool = False) -> PlanPreview:
-        alpha = self.controller.apps[0]
-        return PlanPreview(
-            start=PlanOverview(
-                to_launch=[alpha],
-                rows=[
-                    PlannedAction(alpha.id, alpha.name, "launch"),
-                ],
-                empty_selection=empty,
-            ),
-            stop=StopOverview(to_close=[alpha]),
+    def _card_rect(self) -> QRect:
+        host = self.window.popup_host.geometry()
+        return QRect(
+            host.left() + DETAILS_POPUP_SHADOW_PAD,
+            host.top() + DETAILS_POPUP_SHADOW_PAD,
+            host.width() - 2 * DETAILS_POPUP_SHADOW_PAD,
+            host.height() - 2 * DETAILS_POPUP_SHADOW_PAD,
         )
 
-    def _text(self) -> str:
-        return self.window.plan_view.toPlainText()
-
-    def test_panel_has_title_and_empty_selection_warning(self) -> None:
-        self.controller.plan = PlanPreview(
-            start=PlanOverview(empty_selection=True),
-            stop=StopOverview(),
+    def test_overlays_are_not_in_layout(self) -> None:
+        layout = self.window.centralWidget().layout()
+        self.assertEqual(layout.indexOf(self.window.filter_host), -1)
+        self.assertEqual(layout.indexOf(self.window.popup_host), -1)
+        self.assertEqual(layout.indexOf(self.window.table), 2)
+        self.assertEqual(layout.indexOf(self.window.bottom_bar), 3)
+        self.assertIs(
+            self.window.table.parentWidget(), self.window.centralWidget()
         )
-        self.window._update_plan_panel()
-
-        text = self._text()
-        self.assertIn("Ничего не выбрано", text)
-        self.assertIn("Откроется", text)
-        self.assertIn("Закроется", text)
-        self.assertEqual(text.count("ничего"), 2)
-
-    def test_both_scenarios_are_rendered(self) -> None:
-        self.controller.plan = self._preview()
-        self.window._update_plan_panel()
-
-        text = self._text()
-        self.assertIn("При нажатии на СТАРТ", text)
-        self.assertIn("При нажатии на СТОП", text)
-        self.assertIn("Откроется: 1", text)
-        self.assertEqual(text.count("Закроется: 1"), 1)
-        self.assertEqual(text.count("Альфа"), 2)
-        self.assertNotIn("Ничего не выбрано", text)
-
-    def test_stop_section_uses_stop_plan(self) -> None:
-        self.controller.plan = self._preview()
-        self.window._update_plan_panel()
-
-        stop_block = self._text().split("При нажатии на СТОП", 1)[1]
-        self.assertIn("Альфа", stop_block)
-        self.assertNotIn("Бета", stop_block)
-
-    def test_names_are_html_escaped(self) -> None:
-        dangerous = AppInfo(
-            id="bad",
-            name="<b>Опасное</b>",
-            target=EXISTING_TARGET,
+        self.assertIs(
+            self.window.filter_host.parentWidget(), self.window.centralWidget()
         )
-        preview = PlanPreview(
-            start=PlanOverview(to_launch=[dangerous]),
-            stop=StopOverview(to_close=[dangerous]),
+        self.assertIs(
+            self.window.popup_host.parentWidget(), self.window.centralWidget()
         )
 
-        markup = plan_preview_html(preview)
-
-        self.assertIn("&lt;b&gt;Опасное&lt;/b&gt;", markup)
-        self.assertNotIn("<b>Опасное</b>", markup)
-
-    def test_busy_freezes_panel_contents(self) -> None:
-        self.controller.plan = self._preview()
-        self.window._update_plan_panel()
-        frozen = self._text()
-
-        self.controller.plan = PlanPreview(
-            start=PlanOverview(
-                to_launch=[
-                    AppInfo(id="x", name="Гамма", target=EXISTING_TARGET)
-                ]
-            )
+    def test_filter_dock_floats_above_table_and_bar(self) -> None:
+        table = self.window.table.geometry()
+        bar_top = self.window.bottom_bar.geometry().top()
+        dock = self.window.filter_host.geometry()
+        self.assertTrue(self.window.filter_host.isVisible())
+        self.assertEqual(
+            dock.height(),
+            FILTER_DOCK_HEIGHT,
         )
-        self.controller.busy = True
-        self.window._update_plan_panel()
+        self.assertEqual(dock.left(), table.left() + FILTER_DOCK_SIDE_MARGIN)
+        self.assertEqual(
+            dock.width(),
+            table.width() - 2 * FILTER_DOCK_SIDE_MARGIN,
+        )
+        self.assertEqual(dock.bottom() + 1 + FILTER_DOCK_GAP, bar_top)
+        self.assertLess(dock.top(), table.bottom())
+        self.assertLess(table.top(), dock.top())
 
-        self.assertEqual(self._text(), frozen)
+        self.window.filters_button.click()
+        self.application.processEvents()
+        self.assertFalse(self.window.filter_host.isVisible())
 
-    def test_selection_change_schedules_debounced_update(self) -> None:
-        self.window.plan_timer.stop()
-        self.window._update_counts()
+        self.window.filters_button.click()
+        self.application.processEvents()
+        self.assertTrue(self.window.filter_host.isVisible())
+        self.assertEqual(self.window.table.geometry(), table)
 
-        self.assertTrue(self.window.plan_timer.isActive())
-        self.assertTrue(self.window.plan_timer.isSingleShot())
-        self.assertEqual(self.window.plan_timer.interval(), 275)
+    def test_details_popup_sits_above_bar_and_filter_dock_moves_up(self) -> None:
+        table = self.window.table.geometry()
+        bar_top = self.window.bottom_bar.geometry().top()
+        self.window._details_open = True
+        self.window._apply_details_state()
+        self.application.processEvents()
 
+        card = self._card_rect()
+        self.assertEqual(
+            card.height(), DETAILS_POPUP_HEIGHT
+        )
+        self.assertEqual(card.top(), bar_top - DETAILS_POPUP_GAP - DETAILS_POPUP_HEIGHT)
+        dock = self.window.filter_host.geometry()
+        self.assertEqual(dock.bottom() + 1 + FILTER_DOCK_GAP, card.top())
+        self.assertLess(dock.top(), table.bottom())
+        self.assertGreater(dock.bottom(), table.top())
+        self.assertEqual(self.window.table.geometry(), table)
+
+        self.window._details_open = False
+        self.window._apply_details_state()
+        self.application.processEvents()
+        dock = self.window.filter_host.geometry()
+        self.assertEqual(dock.bottom() + 1 + FILTER_DOCK_GAP, bar_top)
+        self.assertFalse(self.window.popup_host.isVisible())
+
+    def test_resize_keeps_overlays_aligned_with_table(self) -> None:
+        self.window.resize(720, 540)
+        self.window._details_open = True
+        self.window._apply_details_state()
+        self.application.processEvents()
+
+        table = self.window.table.geometry()
+        card = self._card_rect()
+        self.assertEqual(card.left(), table.left() + DETAILS_SIDE_MARGIN)
+        self.assertEqual(
+            card.right(),
+            table.right() - DETAILS_SIDE_MARGIN,
+        )
+        dock = self.window.filter_host.geometry()
+        self.assertEqual(dock.left(), table.left() + FILTER_DOCK_SIDE_MARGIN)
+        self.assertEqual(
+            dock.right(), table.right() - FILTER_DOCK_SIDE_MARGIN
+        )
+        self.assertEqual(
+            self.window.bottom_bar.geometry().left(), table.left()
+        )
+        self.assertEqual(self.window.bottom_bar.geometry().width(), table.width())
+
+    def test_popup_animation_slides_and_fades(self) -> None:
+        self.window.details_toggle_button.click()
+        self.application.processEvents()
+        animation = self.window._popup_animation
+        self.assertIsNotNone(animation)
+        self.assertTrue(self.window.popup_host.isVisible())
+        host = self.window.popup_host.geometry()
+        self.assertGreater(host.top(), 0)
+        self.assertLessEqual(self.window._popup_opacity.opacity(), 1.0)
+        QTest.qWait(POPUP_ANIMATION_MS + 40)
+        self.application.processEvents()
+        self.assertIsNone(self.window._popup_animation)
+        self.assertAlmostEqual(self.window._popup_opacity.opacity(), 1.0)
+        target = self.window.popup_host.geometry()
+        self.assertEqual(target.left(), host.left())
+        self.assertLessEqual(target.top(), host.top())
+
+        self.window.details_toggle_button.click()
+        self.assertIsNotNone(self.window._popup_animation)
+        self.assertTrue(self.window.popup_host.isVisible())
+        QTest.qWait(POPUP_ANIMATION_MS + 40)
+        self.application.processEvents()
+        self.assertIsNone(self.window._popup_animation)
+        self.assertFalse(self.window.popup_host.isVisible())
 
 
 class RowActionsTest(unittest.TestCase):
@@ -4692,446 +5104,187 @@ class ProfileCapsuleTest(unittest.TestCase):
         self.assertEqual(list(self.window.profile_buttons), ["p1"])
 
 
-class ProfileEditorDialogTest(unittest.TestCase):
+class ProfileAppPickerDialogTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.application = QApplication.instance() or QApplication([])
 
-    def make_dialog(
+    def make_picker(
         self,
-        profile: Profile | None = None,
         apps: list[AppInfo] | None = None,
-        on_save: Any = None,
-        default_color: str = "",
-    ) -> ProfileEditorDialog:
-        return ProfileEditorDialog(
+        *,
+        checked_ids: Iterable[str] = (),
+        excluded_ids: Iterable[str] = (),
+        excluded_hint: str = "",
+        title: str = "Приложения для запуска",
+    ) -> ProfileAppPickerDialog:
+        return ProfileAppPickerDialog(
             apps if apps is not None else APPS,
-            profile=profile,
-            default_color=default_color,
-            on_save=on_save,
+            title=title,
+            checked_ids=checked_ids,
+            excluded_ids=excluded_ids,
+            excluded_hint=excluded_hint,
         )
 
-    def test_new_profile_dialog_defaults(self) -> None:
-        dialog = self.make_dialog()
+    def test_defaults_search_and_clear(self) -> None:
+        picker = self.make_picker(checked_ids=("one",))
         try:
             self.assertEqual(
-                dialog.windowTitle(), "Создание нового профиля"
+                picker.windowTitle(), "Приложения для запуска"
             )
-            self.assertEqual(dialog.title_label.text(), "Создание нового профиля")
-            self.assertEqual(dialog.launch_model.rowCount(), 2)
-            self.assertEqual(dialog.close_model.rowCount(), 2)
-            for column, header in enumerate(
-                ("Выбор", "Приложение", "Путь")
-            ):
-                self.assertEqual(
-                    dialog.launch_model.headerData(
-                        column, Qt.Orientation.Horizontal
-                    ),
-                    header,
-                )
-            self.assertEqual(dialog.step, 1)
-            self.assertEqual(dialog.stack.currentIndex(), 0)
-            self.assertEqual(len(dialog.color_buttons), 10)
-            self.assertEqual(dialog.selected_color, PROFILE_COLORS[0])
-            self.assertTrue(
-                dialog.color_buttons[PROFILE_COLORS[0]].isChecked()
-            )
+            self.assertEqual(picker.count_label.text(), "Выбрано: 1")
+            self.assertTrue(picker.clear_selection_button.isEnabled())
+            self.assertEqual(picker.model.rowCount(), 2)
+
+            picker.search_edit.setText("chrome")
+            self.assertEqual(picker.model.rowCount(), 1)
+            self.assertEqual(picker.model.app_at(0).id, "two")
+            self.assertTrue(picker.model.is_checked("one"))
+
+            picker.search_edit.setText("")
+            self.assertEqual(picker.model.rowCount(), 2)
+            picker.clear_selection_button.click()
+            self.assertEqual(picker.selected_ids(), [])
+            self.assertEqual(picker.count_label.text(), "Выбрано: 0")
+            self.assertFalse(picker.clear_selection_button.isEnabled())
+        finally:
+            picker.deleteLater()
+
+    def test_save_and_cancel_buttons(self) -> None:
+        picker = self.make_picker(checked_ids=("two",))
+        try:
+            picker.model.set_checked("one", True)
+            picker.save_button.click()
             self.assertEqual(
-                sum(
-                    button.isChecked()
-                    for button in dialog.color_buttons.values()
+                picker.result(), QDialog.DialogCode.Accepted
+            )
+            self.assertEqual(picker.selected_ids(), ["one", "two"])
+        finally:
+            picker.deleteLater()
+
+        picker = self.make_picker(checked_ids=("one",))
+        try:
+            picker.model.set_checked("two", True)
+            picker.cancel_button.click()
+            self.assertEqual(
+                picker.result(), QDialog.DialogCode.Rejected
+            )
+        finally:
+            picker.deleteLater()
+
+    def test_excluded_apps_are_disabled_and_kept_out(self) -> None:
+        picker = self.make_picker(
+            checked_ids=("one",),
+            excluded_ids=("one",),
+            excluded_hint="Уже в списке закрытия",
+        )
+        try:
+            self.assertTrue(picker.model.is_excluded("one"))
+            self.assertFalse(picker.model.is_checked("one"))
+            self.assertEqual(picker.selected_ids(), [])
+            self.assertEqual(picker.count_label.text(), "Выбрано: 0")
+            row = next(
+                index
+                for index in range(picker.model.rowCount())
+                if picker.model.app_at(index).id == "one"
+            )
+            flags = picker.model.flags(
+                picker.model.index(row, PROFILE_TABLE_CHECK)
+            )
+            self.assertFalse(
+                flags & Qt.ItemFlag.ItemIsUserCheckable
+            )
+            self.assertFalse(picker.model.set_checked("one", True))
+            self.assertEqual(picker.model.checked_ids(), ())
+            self.assertEqual(
+                picker.model.data(
+                    picker.model.index(row, PROFILE_TABLE_NAME),
+                    Qt.ItemDataRole.ToolTipRole,
                 ),
-                1,
+                "Уже в списке закрытия",
             )
-            self.assertTrue(dialog.close_unselected_checkbox.isChecked())
-            self.assertFalse(dialog.cancel_button.isHidden())
-            self.assertTrue(dialog.back_button.isHidden())
-            self.assertFalse(dialog.next_button.isHidden())
-            self.assertFalse(dialog.save_button.isHidden())
-            self.assertFalse(hasattr(dialog, "delete_button"))
-            self.assertFalse(hasattr(dialog, "duplicate_button"))
-            self.assertIsNone(dialog.profile_id)
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
-            self.assertFalse(dialog.clear_selection_button.isEnabled())
-            self.assertFalse(dialog.count_label.isHidden())
-            self.assertFalse(dialog.clear_selection_button.isHidden())
-            self.assertIn("открыты", dialog.step_label.text())
-            self.assertFalse(dialog.details_panel.isHidden())
-            self.assertFalse(dialog.close_unselected_checkbox.isHidden())
-        finally:
-            dialog.deleteLater()
-
-    def test_existing_profile_is_prefilled(self) -> None:
-        profile = Profile(
-            "p1",
-            "Работа",
-            ("two",),
-            False,
-            0,
-            close_app_ids=("one",),
-            color="#c19c00",
-        )
-        dialog = self.make_dialog(profile)
-        try:
-            self.assertEqual(dialog.windowTitle(), "Редактирование профиля")
-            self.assertEqual(dialog.name_edit.text(), "Работа")
-            self.assertFalse(dialog.close_unselected_checkbox.isChecked())
-            self.assertFalse(dialog.launch_model.is_checked("one"))
-            self.assertTrue(dialog.launch_model.is_checked("two"))
-            self.assertTrue(dialog.close_model.is_checked("one"))
-            self.assertFalse(dialog.close_model.is_checked("two"))
-            self.assertEqual(dialog.selected_color, "#c19c00")
-            self.assertTrue(dialog.color_buttons["#c19c00"].isChecked())
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
-            self.assertFalse(dialog.cancel_button.isHidden())
-            self.assertTrue(dialog.back_button.isHidden())
-            self.assertFalse(dialog.next_button.isHidden())
-            self.assertTrue(dialog.save_button.isHidden())
-
-            dialog._on_next_clicked()
-            self.assertEqual(dialog.step, 2)
-            self.assertEqual(dialog.stack.currentIndex(), 1)
-            self.assertTrue(dialog.details_panel.isHidden())
-            self.assertTrue(dialog.close_unselected_checkbox.isHidden())
-            self.assertTrue(dialog.cancel_button.isHidden())
-            self.assertFalse(dialog.back_button.isHidden())
-            self.assertFalse(dialog.next_button.isHidden())
-            self.assertTrue(dialog.save_button.isHidden())
-            self.assertIn("закрыты", dialog.step_label.text())
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
-            self.assertTrue(dialog.clear_selection_button.isEnabled())
-
-            dialog._on_next_clicked()
-            self.assertEqual(dialog.step, 3)
-            self.assertEqual(dialog.stack.currentIndex(), 2)
-            self.assertTrue(dialog.header_row.isHidden())
-            self.assertTrue(dialog.search_edit.isHidden())
-            self.assertTrue(dialog.count_label.isHidden())
-            self.assertTrue(dialog.clear_selection_button.isHidden())
-            self.assertFalse(dialog.cancel_button.isHidden())
-            self.assertFalse(dialog.back_button.isHidden())
-            self.assertTrue(dialog.next_button.isHidden())
-            self.assertFalse(dialog.save_button.isHidden())
-            self.assertIn("Chrome", dialog.launch_summary_list.text())
-            self.assertIn("Блокнот", dialog.close_summary_list.text())
-            self.assertEqual(dialog.launch_summary_badge.text(), "1")
-            self.assertEqual(dialog.close_summary_badge.text(), "1")
-
-            dialog._on_back_clicked()
-            self.assertEqual(dialog.step, 2)
-            dialog._on_back_clicked()
-            self.assertEqual(dialog.step, 1)
-            self.assertFalse(dialog.count_label.isHidden())
-            self.assertFalse(dialog.clear_selection_button.isHidden())
-        finally:
-            dialog.deleteLater()
-
-    def test_search_filters_both_tables_and_keeps_checks(self) -> None:
-        dialog = self.make_dialog()
-        try:
-            dialog.launch_model.set_checked("one", True)
-            dialog.search_edit.setText("chrome")
-            self.assertEqual(dialog.launch_model.rowCount(), 1)
-            self.assertEqual(dialog.close_model.rowCount(), 1)
             self.assertEqual(
-                dialog.launch_model.app_at(0).id,
-                "two",
+                picker.model.data(
+                    picker.model.index(row, PROFILE_TABLE_CHECK),
+                    Qt.ItemDataRole.ToolTipRole,
+                ),
+                "Уже в списке закрытия",
             )
-            self.assertTrue(dialog.launch_model.is_checked("one"))
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
-            self.assertTrue(dialog.launch_table.empty_label.isHidden())
-
-            dialog.search_edit.setText("блок")
-            self.assertEqual(dialog.launch_model.rowCount(), 1)
-            self.assertEqual(
-                dialog.launch_model.app_at(0).id, "one"
-            )
-
-            dialog.search_edit.setText("")
-            self.assertEqual(dialog.launch_model.rowCount(), 2)
-            self.assertEqual(dialog.close_model.rowCount(), 2)
+            self.assertTrue(picker.model.set_checked("two", True))
+            self.assertEqual(picker.selected_ids(), ["two"])
         finally:
-            dialog.deleteLater()
+            picker.deleteLater()
+
+    def test_excluded_row_click_does_not_toggle(self) -> None:
+        picker = self.make_picker(excluded_ids=("one",))
+        try:
+            picker.show()
+            self.application.processEvents()
+            table = picker.table
+            model = picker.model
+            for row in range(model.rowCount()):
+                app = model.app_at(row)
+                if app is not None and app.id == "one":
+                    point = table.visualRect(
+                        model.index(row, PROFILE_TABLE_NAME)
+                    ).center()
+                    break
+            else:
+                self.fail("one not found")
+            QTest.mouseClick(
+                table.viewport(),
+                Qt.MouseButton.LeftButton,
+                pos=point,
+            )
+            self.application.processEvents()
+            self.assertFalse(model.is_checked("one"))
+            self.assertEqual(picker.count_label.text(), "Выбрано: 0")
+        finally:
+            picker.close()
+            picker.deleteLater()
 
     def test_hidden_app_is_listed_for_explicit_selection(self) -> None:
         apps = [
             *APPS,
-            AppInfo(id="secret", name="Скрытая", target=MISSING_TARGET, hidden=True),
+            AppInfo(
+                id="secret",
+                name="Скрытая",
+                target=MISSING_TARGET,
+                hidden=True,
+            ),
         ]
-        dialog = self.make_dialog(apps=apps)
+        picker = self.make_picker(apps)
         try:
-            model = dialog.launch_model
+            model = picker.model
             self.assertEqual(model.rowCount(), 3)
             row = next(
                 index
                 for index in range(model.rowCount())
                 if model.app_at(index).id == "secret"
             )
-            name_index = model.index(row, 1)
             self.assertIn(
                 "Скрыт",
                 model.data(
-                    name_index, Qt.ItemDataRole.ToolTipRole
+                    model.index(row, PROFILE_TABLE_NAME),
+                    Qt.ItemDataRole.ToolTipRole,
                 )
                 or "",
             )
             model.setData(
-                model.index(row, 0),
+                model.index(row, PROFILE_TABLE_CHECK),
                 Qt.CheckState.Checked,
                 Qt.ItemDataRole.CheckStateRole,
             )
-            self.assertEqual(dialog._selected_launch_ids(), ["secret"])
+            self.assertEqual(picker.selected_ids(), ["secret"])
+            self.assertEqual(picker.count_label.text(), "Выбрано: 1")
         finally:
-            dialog.deleteLater()
-
-    def test_two_step_validation_and_save_button_state(self) -> None:
-        calls: list[Any] = []
-        dialog = self.make_dialog(on_save=lambda *args: calls.append(args))
-        try:
-            dialog._on_next_clicked()
-            self.assertFalse(dialog.error_label.isHidden())
-            self.assertIn("название", dialog.error_label.text().lower())
-            self.assertEqual(dialog.step, 1)
-            self.assertEqual(calls, [])
-
-            dialog._on_save_clicked()
-            self.assertFalse(dialog.error_label.isHidden())
-            self.assertEqual(calls, [])
-            self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
-
-            dialog.name_edit.setText("  Работа  ")
-            dialog.close_unselected_checkbox.setChecked(False)
-            self.assertTrue(dialog.save_button.isHidden())
-            self.assertFalse(dialog.next_button.isHidden())
-            dialog._on_primary_clicked()
-            self.assertTrue(dialog.error_label.isHidden())
-            self.assertEqual(dialog.step, 2)
-        finally:
-            dialog.deleteLater()
-
-    def test_save_passes_all_values(self) -> None:
-        calls: list[Any] = []
-        chosen = "#0f7b8a"
-
-        def on_save(
-            profile_id,
-            name,
-            app_ids,
-            close_app_ids,
-            close_unselected,
-            color,
-        ):
-            calls.append(
-                (
-                    profile_id,
-                    name,
-                    app_ids,
-                    close_app_ids,
-                    close_unselected,
-                    color,
-                )
-            )
-            return Profile(
-                "p1",
-                name,
-                tuple(app_ids),
-                close_unselected,
-                0,
-                tuple(close_app_ids),
-                color,
-            )
-
-        dialog = self.make_dialog(on_save=on_save)
-        try:
-            dialog.name_edit.setText("  Работа  ")
-            dialog.launch_model.set_checked("one", True)
-            dialog.close_unselected_checkbox.setChecked(False)
-            dialog._on_next_clicked()
-            dialog.close_model.set_checked("two", True)
-            dialog._on_next_clicked()
-            self.assertEqual(dialog.step, 3)
-            dialog.color_buttons[chosen].click()
-            dialog._on_save_clicked()
-            self.assertEqual(
-                calls,
-                [
-                    (
-                        None,
-                        "Работа",
-                        ["one"],
-                        ["two"],
-                        False,
-                        chosen,
-                    )
-                ],
-            )
-            self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
-        finally:
-            dialog.deleteLater()
-
-    def test_direct_save_when_closing_all_others(self) -> None:
-        calls: list[Any] = []
-
-        def on_save(
-            profile_id,
-            name,
-            app_ids,
-            close_app_ids,
-            close_unselected,
-            color,
-        ):
-            calls.append(
-                (
-                    profile_id,
-                    name,
-                    app_ids,
-                    close_app_ids,
-                    close_unselected,
-                    color,
-                )
-            )
-            return Profile(
-                "p1",
-                name,
-                tuple(app_ids),
-                close_unselected,
-                0,
-                tuple(close_app_ids),
-                color,
-            )
-
-        dialog = self.make_dialog(on_save=on_save)
-        try:
-            dialog.name_edit.setText("Работа")
-            dialog.launch_model.set_checked("one", True)
-            self.assertTrue(dialog.close_unselected_checkbox.isChecked())
-            self.assertFalse(dialog.save_button.isHidden())
-            self.assertFalse(dialog.next_button.isHidden())
-            dialog._on_save_clicked()
-            self.assertEqual(
-                calls,
-                [(None, "Работа", ["one"], [], True, PROFILE_COLORS[0])],
-            )
-            self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
-        finally:
-            dialog.deleteLater()
-
-    def test_step_three_is_available_when_closing_all_others(self) -> None:
-        calls: list[Any] = []
-
-        def on_save(
-            profile_id,
-            name,
-            app_ids,
-            close_app_ids,
-            close_unselected,
-            color,
-        ):
-            calls.append(
-                (
-                    profile_id,
-                    name,
-                    app_ids,
-                    close_app_ids,
-                    close_unselected,
-                    color,
-                )
-            )
-            return Profile(
-                "p1",
-                name,
-                tuple(app_ids),
-                close_unselected,
-                0,
-                tuple(close_app_ids),
-                color,
-            )
-
-        dialog = self.make_dialog(on_save=on_save)
-        try:
-            dialog.name_edit.setText("Работа")
-            dialog.launch_model.set_checked("one", True)
-            dialog._on_next_clicked()
-            self.assertEqual(dialog.step, 3)
-            self.assertEqual(dialog.stack.currentIndex(), 2)
-            self.assertIn("Блокнот", dialog.launch_summary_list.text())
-            self.assertEqual(dialog.close_summary_badge.text(), "все остальные")
-            self.assertIn("Все остальные", dialog.close_summary_list.text())
-            self.assertFalse(dialog.save_button.isHidden())
-
-            dialog._on_back_clicked()
-            self.assertEqual(dialog.step, 1)
-            dialog._on_next_clicked()
-            self.assertEqual(dialog.step, 3)
-            dialog._on_save_clicked()
-            self.assertEqual(
-                calls,
-                [(None, "Работа", ["one"], [], True, PROFILE_COLORS[0])],
-            )
-        finally:
-            dialog.deleteLater()
-
-    def test_mutual_exclusion_and_counts(self) -> None:
-        dialog = self.make_dialog()
-        try:
-            dialog.launch_model.set_checked("one", True)
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
-
-            dialog.close_model.set_checked("one", True)
-            self.assertFalse(dialog.launch_model.is_checked("one"))
-            self.assertTrue(dialog.close_model.is_checked("one"))
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
-
-            dialog.close_model.set_checked("two", True)
-            dialog.name_edit.setText("Работа")
-            dialog.close_unselected_checkbox.setChecked(False)
-            dialog._on_next_clicked()
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 2")
-
-            dialog._on_next_clicked()
-            self.assertEqual(dialog.step, 3)
-            dialog._on_back_clicked()
-            dialog._on_back_clicked()
-            self.assertEqual(dialog.step, 1)
-            dialog.launch_model.set_checked("two", True)
-            self.assertFalse(dialog.close_model.is_checked("two"))
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
-        finally:
-            dialog.deleteLater()
-
-    def test_color_selection_is_exclusive(self) -> None:
-        dialog = self.make_dialog()
-        try:
-            self.assertEqual(len(PROFILE_COLORS), 10)
-            self.assertEqual(len(dialog.color_buttons), 10)
-            chosen = PROFILE_COLORS[2]
-            dialog.color_buttons[chosen].click()
-            self.assertEqual(dialog.selected_color, chosen)
-            checked = [
-                color
-                for color, button in dialog.color_buttons.items()
-                if button.isChecked()
-            ]
-            self.assertEqual(checked, [chosen])
-        finally:
-            dialog.deleteLater()
-
-    def test_save_failure_keeps_dialog_open(self) -> None:
-        dialog = self.make_dialog(on_save=lambda *_args: None)
-        try:
-            dialog.name_edit.setText("Работа")
-            dialog._on_save_clicked()
-            self.assertFalse(dialog.error_label.isHidden())
-            self.assertIn("Не удалось", dialog.error_label.text())
-            self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
-        finally:
-            dialog.deleteLater()
+            picker.deleteLater()
 
     def test_default_name_sort_and_check_refresh_on_click(self) -> None:
-        dialog = self.make_dialog()
+        picker = self.make_picker()
         try:
-            model = dialog.launch_model
-            table = dialog.launch_table
+            model = picker.model
+            table = picker.table
             self.assertEqual(model.sort_key, "name")
             self.assertTrue(model.sort_descending)
             self.assertEqual(model.app_at(0).id, "two")
@@ -5160,13 +5313,13 @@ class ProfileEditorDialogTest(unittest.TestCase):
             table._on_header_clicked(PROFILE_TABLE_CHECK)
             self.assertFalse(model.sort_descending)
         finally:
-            dialog.deleteLater()
+            picker.deleteLater()
 
     def test_sort_headers_and_reset(self) -> None:
-        dialog = self.make_dialog()
+        picker = self.make_picker()
         try:
-            table = dialog.launch_table
-            model = dialog.launch_model
+            table = picker.table
+            model = picker.model
             header = table.horizontalHeader()
             self.assertEqual(model.sort_key, "name")
             self.assertTrue(model.sort_descending)
@@ -5174,17 +5327,13 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 header.sortIndicatorSection(), PROFILE_TABLE_NAME
             )
             self.assertEqual(
-                header.sortIndicatorOrder(), Qt.SortOrder.DescendingOrder
+                header.sortIndicatorOrder(),
+                Qt.SortOrder.DescendingOrder,
             )
             table._on_header_clicked(PROFILE_TABLE_NAME)
-            self.assertEqual(model.sort_key, "name")
             self.assertFalse(model.sort_descending)
             self.assertEqual(model.app_at(0).id, "one")
-            self.assertEqual(
-                header.sortIndicatorOrder(), Qt.SortOrder.AscendingOrder
-            )
             table._on_header_clicked(PROFILE_TABLE_NAME)
-            self.assertEqual(model.sort_key, "name")
             self.assertTrue(model.sort_descending)
             self.assertEqual(model.app_at(0).id, "two")
             table._on_header_clicked(PROFILE_TABLE_PATH)
@@ -5195,7 +5344,6 @@ class ProfileEditorDialogTest(unittest.TestCase):
             )
             table._on_header_clicked(PROFILE_TABLE_CHECK)
             self.assertEqual(model.sort_key, "check")
-            self.assertTrue(model.sort_descending)
             self.assertEqual(
                 header.sortIndicatorSection(), PROFILE_TABLE_CHECK
             )
@@ -5203,31 +5351,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertEqual(model.sort_key, "name")
             self.assertTrue(model.sort_descending)
         finally:
-            dialog.deleteLater()
-
-    def test_clear_selection_button(self) -> None:
-        dialog = self.make_dialog()
-        try:
-            dialog.launch_model.set_checked("one", True)
-            dialog.launch_model.set_checked("two", True)
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 2")
-            self.assertTrue(dialog.clear_selection_button.isEnabled())
-            dialog.clear_selection_button.click()
-            self.assertEqual(dialog.launch_model.checked_ids(), ())
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
-            self.assertFalse(dialog.clear_selection_button.isEnabled())
-
-            dialog.name_edit.setText("Работа")
-            dialog.close_unselected_checkbox.setChecked(False)
-            dialog._on_next_clicked()
-            dialog.close_model.set_checked("one", True)
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
-            dialog.clear_selection_button.click()
-            self.assertEqual(dialog.close_model.checked_ids(), ())
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
-            self.assertFalse(dialog.clear_selection_button.isEnabled())
-        finally:
-            dialog.deleteLater()
+            picker.deleteLater()
 
     def test_columns_fit_contents_and_remain_adjustable(self) -> None:
         long_name = "Очень длинное название приложения"
@@ -5242,71 +5366,75 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 target=r"C:\Windows\System32\calc.exe",
             ),
         ]
-        dialog = self.make_dialog(apps=apps)
+        picker = self.make_picker(apps)
         try:
-            dialog.show()
+            picker.resize(760, 520)
+            picker.show()
             self.application.processEvents()
-            for table in (dialog.launch_table, dialog.close_table):
-                header = table.horizontalHeader()
-                for column in (
-                    PROFILE_TABLE_CHECK,
-                    PROFILE_TABLE_NAME,
-                    PROFILE_TABLE_PATH,
-                ):
-                    self.assertEqual(
-                        header.sectionResizeMode(column),
-                        QHeaderView.ResizeMode.Interactive,
-                    )
-                self.assertGreaterEqual(
-                    table.columnWidth(PROFILE_TABLE_NAME),
-                    table.fontMetrics().horizontalAdvance(long_name),
+            table = picker.table
+            header = table.horizontalHeader()
+            for column in (
+                PROFILE_TABLE_CHECK,
+                PROFILE_TABLE_NAME,
+                PROFILE_TABLE_PATH,
+            ):
+                self.assertEqual(
+                    header.sectionResizeMode(column),
+                    QHeaderView.ResizeMode.Interactive,
                 )
-                self.assertGreaterEqual(
-                    table.columnWidth(PROFILE_TABLE_PATH),
-                    table.fontMetrics().horizontalAdvance(long_target),
-                )
-                self.assertGreaterEqual(
-                    table.columnWidth(PROFILE_TABLE_CHECK), 64
-                )
-            dialog.launch_table.setColumnWidth(PROFILE_TABLE_NAME, 120)
-            self.assertEqual(
-                dialog.launch_table.columnWidth(PROFILE_TABLE_NAME), 120
+            self.assertGreaterEqual(
+                table.columnWidth(PROFILE_TABLE_NAME),
+                table.fontMetrics().horizontalAdvance(long_name),
             )
+            self.assertGreaterEqual(
+                table.columnWidth(PROFILE_TABLE_PATH),
+                table.fontMetrics().horizontalAdvance(long_target),
+            )
+            self.assertGreaterEqual(
+                table.columnWidth(PROFILE_TABLE_CHECK), 64
+            )
+            table.setColumnWidth(PROFILE_TABLE_NAME, 120)
+            self.assertEqual(table.columnWidth(PROFILE_TABLE_NAME), 120)
         finally:
-            dialog.close()
-            dialog.deleteLater()
+            picker.close()
+            picker.deleteLater()
 
-    def test_selection_summary_in_footer_and_no_overlap(self) -> None:
-        dialog = self.make_dialog()
+    def test_table_click_toggles_checkbox(self) -> None:
+        picker = self.make_picker()
         try:
-            dialog.show()
+            picker.show()
             self.application.processEvents()
-            self.assertEqual(dialog.count_label.parentWidget(), dialog)
-            self.assertEqual(
-                dialog.clear_selection_button.parentWidget(), dialog
+            table = picker.table
+            model = picker.model
+
+            def center_for(app_id: str) -> QPoint:
+                for row in range(model.rowCount()):
+                    app = model.app_at(row)
+                    if app is not None and app.id == app_id:
+                        return table.visualRect(
+                            model.index(row, PROFILE_TABLE_NAME)
+                        ).center()
+                raise AssertionError(app_id)
+
+            QTest.mouseClick(
+                table.viewport(),
+                Qt.MouseButton.LeftButton,
+                pos=center_for("one"),
             )
-            self.assertLess(dialog.count_label.x(), dialog.clear_selection_button.x())
-            self.assertLess(
-                dialog.clear_selection_button.x(), dialog.next_button.x()
+            self.application.processEvents()
+            self.assertTrue(model.is_checked("one"))
+            self.assertEqual(picker.count_label.text(), "Выбрано: 1")
+            QTest.mouseClick(
+                table.viewport(),
+                Qt.MouseButton.LeftButton,
+                pos=center_for("one"),
             )
-            color_bottom = dialog.color_row.mapTo(
-                dialog, dialog.color_row.rect().bottomLeft()
-            ).y()
-            search_top = dialog.search_edit.mapTo(
-                dialog, dialog.search_edit.rect().topLeft()
-            ).y()
-            self.assertLess(color_bottom, search_top)
-            details_bottom = dialog.details_panel.mapTo(
-                dialog, dialog.details_panel.rect().bottomLeft()
-            ).y()
-            for button in dialog.color_buttons.values():
-                self.assertLessEqual(
-                    button.mapTo(dialog, button.rect().bottomRight()).y(),
-                    details_bottom,
-                )
+            self.application.processEvents()
+            self.assertFalse(model.is_checked("one"))
+            self.assertEqual(picker.count_label.text(), "Выбрано: 0")
         finally:
-            dialog.close()
-            dialog.deleteLater()
+            picker.close()
+            picker.deleteLater()
 
     def test_drag_multi_select_and_scroll_mode(self) -> None:
         apps = [
@@ -5317,19 +5445,21 @@ class ProfileEditorDialogTest(unittest.TestCase):
             )
             for number in range(30)
         ]
-        dialog = self.make_dialog(apps=apps)
+        picker = self.make_picker(apps)
         try:
-            dialog.resize(760, 520)
-            dialog.show()
+            picker.resize(760, 520)
+            picker.show()
             self.application.processEvents()
-            table = dialog.launch_table
-            model = dialog.launch_model
+            table = picker.table
+            model = picker.model
             self.assertEqual(
                 table.verticalScrollMode().name, "ScrollPerPixel"
             )
             height = table.viewport().height()
             self.assertLess(table._auto_scroll_amount(1), 0)
-            self.assertGreater(table._auto_scroll_amount(height - 2), 0)
+            self.assertGreater(
+                table._auto_scroll_amount(height - 2), 0
+            )
 
             def point(row: int) -> QPoint:
                 return table.visualRect(
@@ -5373,7 +5503,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 all(model.is_checked(f"app-{n:02d}") for n in range(4))
             )
             self.assertFalse(model.is_checked("app-04"))
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 4")
+            self.assertEqual(picker.count_label.text(), "Выбрано: 4")
             table.mouseReleaseEvent(
                 event(
                     QEvent.Type.MouseButtonRelease,
@@ -5413,7 +5543,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertFalse(model.is_checked("app-01"))
             self.assertFalse(model.is_checked("app-02"))
             self.assertFalse(model.is_checked("app-03"))
-            self.assertEqual(dialog.count_label.text(), "Выбрано: 1")
+            self.assertEqual(picker.count_label.text(), "Выбрано: 1")
 
             viewport = table.viewport()
             edge = QPoint(viewport.width() // 2, viewport.height() - 6)
@@ -5435,45 +5565,455 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 )
             )
         finally:
-            dialog.launch_table._drag_scroll_timer.stop()
-            dialog.close()
+            picker.table._drag_scroll_timer.stop()
+            picker.close()
+            picker.deleteLater()
+
+
+class FakeProfilePicker:
+    instances: list[FakeProfilePicker] = []
+
+    def __init__(
+        self,
+        apps: Iterable[AppInfo],
+        *,
+        title: str,
+        checked_ids: Iterable[str] = (),
+        excluded_ids: Iterable[str] = (),
+        excluded_hint: str = "",
+        parent: Any = None,
+    ) -> None:
+        self.apps = list(apps)
+        self.title = title
+        self.checked_ids = list(checked_ids)
+        self.excluded_ids = list(excluded_ids)
+        self.excluded_hint = excluded_hint
+        self.parent = parent
+        self.result = QDialog.DialogCode.Accepted
+        self.picked: list[str] = []
+        FakeProfilePicker.instances.append(self)
+
+    def exec(self) -> int:
+        return self.result
+
+    def selected_ids(self) -> list[str]:
+        return list(self.picked)
+
+
+class ProfileEditorDialogTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def make_dialog(
+        self,
+        profile: Profile | None = None,
+        apps: list[AppInfo] | None = None,
+        on_save: Any = None,
+        default_color: str = "",
+    ) -> ProfileEditorDialog:
+        return ProfileEditorDialog(
+            apps if apps is not None else APPS,
+            profile=profile,
+            default_color=default_color,
+            on_save=on_save,
+        )
+
+    def test_new_profile_dialog_defaults(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            self.assertEqual(dialog.windowTitle(), "Новый профиль")
+            for removed in (
+                "title_label",
+                "stack",
+                "next_button",
+                "back_button",
+                "launch_model",
+                "close_model",
+                "launch_table",
+                "close_table",
+            ):
+                self.assertFalse(hasattr(dialog, removed), removed)
+            self.assertEqual(dialog.launch_ids, [])
+            self.assertEqual(dialog.close_ids, [])
+            self.assertTrue(dialog.close_unselected)
+            self.assertEqual(len(dialog.color_buttons), 10)
+            self.assertEqual(dialog.selected_color, PROFILE_COLORS[0])
+            self.assertTrue(
+                dialog.color_buttons[PROFILE_COLORS[0]].isChecked()
+            )
+            self.assertEqual(
+                dialog.color_button.objectName(), "profileColorButton"
+            )
+            self.assertEqual(dialog.color_button.minimumWidth(), 30)
+            self.assertEqual(dialog.color_button.maximumWidth(), 30)
+            self.assertEqual(dialog.color_button.minimumHeight(), 30)
+            self.assertEqual(dialog.color_button.maximumHeight(), 30)
+            self.assertEqual(
+                dialog.color_menu.objectName(), "profileColorMenu"
+            )
+            self.assertIsNone(dialog.profile_id)
+            self.assertTrue(dialog.close_all_button.isChecked())
+            self.assertFalse(dialog.close_selected_button.isChecked())
+            self.assertTrue(dialog.close_pick_button.isHidden())
+            self.assertFalse(dialog.cancel_button.isHidden())
+            self.assertFalse(dialog.save_button.isHidden())
+            self.assertTrue(dialog.error_label.isHidden())
+            self.assertEqual(dialog.launch_count_label.text(), "0")
+            self.assertEqual(
+                dialog.launch_list_label.text(), "Ничего не выбрано"
+            )
+            self.assertEqual(
+                dialog.launch_list_label.objectName(), "profileAppEmpty"
+            )
+            self.assertEqual(dialog.close_count_label.text(), "все")
+            self.assertIn(
+                "Все приложения", dialog.close_list_label.text()
+            )
+            self.assertEqual(
+                dialog.close_list_label.objectName(), "profileAppHint"
+            )
+            self.assertFalse(hasattr(dialog, "delete_button"))
+            self.assertFalse(hasattr(dialog, "duplicate_button"))
+        finally:
             dialog.deleteLater()
 
-    def test_table_click_toggles_checkbox(self) -> None:
+    def test_existing_profile_is_prefilled(self) -> None:
+        profile = Profile(
+            "p1",
+            "Работа",
+            ("two",),
+            False,
+            0,
+            close_app_ids=("one",),
+            color="#c19c00",
+        )
+        dialog = self.make_dialog(profile)
+        try:
+            self.assertEqual(
+                dialog.windowTitle(), "Редактирование профиля"
+            )
+            self.assertEqual(dialog.name_edit.text(), "Работа")
+            self.assertEqual(dialog.selected_color, "#c19c00")
+            self.assertTrue(dialog.color_buttons["#c19c00"].isChecked())
+            self.assertEqual(dialog.launch_ids, ["two"])
+            self.assertEqual(dialog.close_ids, ["one"])
+            self.assertFalse(dialog.close_all_button.isChecked())
+            self.assertTrue(dialog.close_selected_button.isChecked())
+            self.assertFalse(dialog.close_pick_button.isHidden())
+            self.assertEqual(dialog.launch_count_label.text(), "1")
+            self.assertIn("Chrome", dialog.launch_list_label.text())
+            self.assertEqual(dialog.close_count_label.text(), "1")
+            self.assertIn("Блокнот", dialog.close_list_label.text())
+
+            dialog.close_all_button.click()
+            self.assertTrue(dialog.close_unselected)
+            self.assertTrue(dialog.close_pick_button.isHidden())
+            self.assertEqual(dialog.close_count_label.text(), "все")
+            self.assertIn(
+                "Все приложения", dialog.close_list_label.text()
+            )
+
+            dialog.close_selected_button.click()
+            self.assertFalse(dialog.close_unselected)
+            self.assertFalse(dialog.close_pick_button.isHidden())
+            self.assertEqual(dialog.close_ids, ["one"])
+            self.assertEqual(dialog.close_count_label.text(), "1")
+            self.assertIn("Блокнот", dialog.close_list_label.text())
+        finally:
+            dialog.deleteLater()
+
+    def test_identity_row_is_compact_and_has_no_inner_heading(self) -> None:
         dialog = self.make_dialog()
         try:
             dialog.show()
             self.application.processEvents()
-            table = dialog.launch_table
-            model = dialog.launch_model
-
-            def center_for(app_id: str) -> QPoint:
-                for row in range(model.rowCount()):
-                    app = model.app_at(row)
-                    if app is not None and app.id == app_id:
-                        return table.visualRect(
-                            model.index(row, PROFILE_TABLE_NAME)
-                        ).center()
-                raise AssertionError(app_id)
-
-            QTest.mouseClick(
-                table.viewport(),
-                Qt.MouseButton.LeftButton,
-                pos=center_for("one"),
+            self.assertEqual(
+                dialog.findChildren(QLabel, "settingsHeading"), []
             )
-            self.application.processEvents()
-            self.assertTrue(model.is_checked("one"))
-            QTest.mouseClick(
-                table.viewport(),
-                Qt.MouseButton.LeftButton,
-                pos=center_for("one"),
+            color_rect = dialog.color_button.geometry()
+            name_rect = dialog.name_edit.geometry()
+            self.assertLessEqual(
+                abs(color_rect.center().y() - name_rect.center().y()), 1
             )
-            self.application.processEvents()
-            self.assertFalse(model.is_checked("one"))
+            self.assertLess(color_rect.right(), name_rect.left())
+            self.assertGreater(name_rect.width(), 300)
+            self.assertLess(dialog.height(), 600)
         finally:
             dialog.close()
             dialog.deleteLater()
 
+    def test_color_palette_selection_is_exclusive(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            self.assertEqual(len(PROFILE_COLORS), 10)
+            self.assertEqual(len(dialog.color_buttons), 10)
+            chosen = PROFILE_COLORS[2]
+            dialog.color_buttons[chosen].click()
+            self.assertEqual(dialog.selected_color, chosen)
+            checked = [
+                color
+                for color, button in dialog.color_buttons.items()
+                if button.isChecked()
+            ]
+            self.assertEqual(checked, [chosen])
+            self.assertIn(chosen, dialog.color_button.styleSheet())
+            self.assertEqual(
+                dialog.color_button.toolTip(),
+                "Цвет профиля: выбрать из палитры",
+            )
+        finally:
+            dialog.deleteLater()
+
+    def test_validation_and_save_pass_all_values(self) -> None:
+        calls: list[Any] = []
+        chosen = "#0f7b8a"
+
+        def on_save(
+            profile_id,
+            name,
+            app_ids,
+            close_app_ids,
+            close_unselected,
+            color,
+        ):
+            calls.append(
+                (
+                    profile_id,
+                    name,
+                    app_ids,
+                    close_app_ids,
+                    close_unselected,
+                    color,
+                )
+            )
+            return Profile(
+                "p1",
+                name,
+                tuple(app_ids),
+                close_unselected,
+                0,
+                tuple(close_app_ids),
+                color,
+            )
+
+        dialog = self.make_dialog(on_save=on_save)
+        try:
+            dialog._on_save_clicked()
+            self.assertFalse(dialog.error_label.isHidden())
+            self.assertIn(
+                "название", dialog.error_label.text().lower()
+            )
+            self.assertEqual(calls, [])
+            self.assertNotEqual(
+                dialog.result(), QDialog.DialogCode.Accepted
+            )
+
+            dialog.name_edit.setText("  Работа  ")
+            dialog.launch_ids = ["one"]
+            dialog.close_ids = ["two"]
+            dialog.close_selected_button.click()
+            dialog._refresh_summary()
+            dialog.color_buttons[chosen].click()
+            dialog._on_save_clicked()
+            self.assertEqual(
+                calls,
+                [
+                    (
+                        None,
+                        "Работа",
+                        ["one"],
+                        ["two"],
+                        False,
+                        chosen,
+                    )
+                ],
+            )
+            self.assertEqual(
+                dialog.result(), QDialog.DialogCode.Accepted
+            )
+        finally:
+            dialog.deleteLater()
+
+    def test_save_when_closing_all_others_sends_empty_close_list(
+        self,
+    ) -> None:
+        calls: list[Any] = []
+
+        def on_save(
+            profile_id,
+            name,
+            app_ids,
+            close_app_ids,
+            close_unselected,
+            color,
+        ):
+            calls.append(
+                (
+                    profile_id,
+                    name,
+                    app_ids,
+                    close_app_ids,
+                    close_unselected,
+                    color,
+                )
+            )
+            return Profile(
+                "p1",
+                name,
+                tuple(app_ids),
+                close_unselected,
+                0,
+                tuple(close_app_ids),
+                color,
+            )
+
+        dialog = self.make_dialog(on_save=on_save)
+        try:
+            dialog.name_edit.setText("Работа")
+            dialog.launch_ids = ["one"]
+            dialog.close_ids = ["two"]
+            dialog._refresh_summary()
+            self.assertTrue(dialog.close_all_button.isChecked())
+            dialog._on_save_clicked()
+            self.assertEqual(
+                calls,
+                [
+                    (
+                        None,
+                        "Работа",
+                        ["one"],
+                        [],
+                        True,
+                        PROFILE_COLORS[0],
+                    )
+                ],
+            )
+        finally:
+            dialog.deleteLater()
+
+    def test_save_failure_keeps_dialog_open(self) -> None:
+        dialog = self.make_dialog(on_save=lambda *_args: None)
+        try:
+            dialog.name_edit.setText("Работа")
+            dialog._on_save_clicked()
+            self.assertFalse(dialog.error_label.isHidden())
+            self.assertIn("Не удалось", dialog.error_label.text())
+            self.assertNotEqual(
+                dialog.result(), QDialog.DialogCode.Accepted
+            )
+        finally:
+            dialog.deleteLater()
+
+    def test_long_summary_is_truncated_to_limit(self) -> None:
+        apps = [
+            AppInfo(
+                id=f"app-{number}",
+                name=f"Приложение {number}",
+                target=EXISTING_TARGET,
+            )
+            for number in range(8)
+        ]
+        dialog = self.make_dialog(apps=apps)
+        try:
+            dialog.launch_ids = [app.id for app in apps]
+            dialog._refresh_summary()
+            self.assertEqual(dialog.launch_count_label.text(), "8")
+            text = dialog.launch_list_label.text()
+            self.assertEqual(text.count("•"), 5)
+            self.assertIn("Приложение 0", text)
+            self.assertNotIn("Приложение 5", text)
+            self.assertIn("и ещё 3", text)
+            self.assertIn("Приложение 7", dialog.launch_list_label.toolTip())
+        finally:
+            dialog.deleteLater()
+
+    def test_close_mode_switch_cleans_overlap_and_keeps_choice(
+        self,
+    ) -> None:
+        dialog = self.make_dialog()
+        try:
+            dialog.launch_ids = ["one"]
+            dialog.close_ids = ["one", "two"]
+            dialog.close_selected_button.click()
+            self.assertFalse(dialog.close_unselected)
+            self.assertEqual(dialog.close_ids, ["two"])
+            self.assertEqual(dialog.close_count_label.text(), "1")
+            self.assertIn("Chrome", dialog.close_list_label.text())
+            self.assertNotIn("Блокнот", dialog.close_list_label.text())
+
+            dialog.close_all_button.click()
+            self.assertEqual(dialog.close_ids, ["two"])
+            self.assertEqual(dialog.close_count_label.text(), "все")
+
+            dialog.close_selected_button.click()
+            self.assertEqual(dialog.close_ids, ["two"])
+            self.assertIn("Chrome", dialog.close_list_label.text())
+        finally:
+            dialog.deleteLater()
+
+    def make_fake_picker(self, picked, result=QDialog.DialogCode.Accepted):
+        created = []
+
+        class Picker(FakeProfilePicker):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.picked = list(picked)
+                self.result = result
+                created.append(self)
+
+        return Picker, created
+
+    def test_picker_integration_updates_lists_and_summary(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            Picker, created = self.make_fake_picker(["one"])
+            with patch("gui_qt.ProfileAppPickerDialog", Picker):
+                dialog._open_launch_picker()
+            self.assertEqual(len(created), 1)
+            self.assertEqual(created[0].title, "Приложения для запуска")
+            self.assertEqual(created[0].excluded_ids, [])
+            self.assertEqual(created[0].checked_ids, [])
+            self.assertEqual(dialog.launch_ids, ["one"])
+            self.assertEqual(dialog.launch_count_label.text(), "1")
+            self.assertIn("Блокнот", dialog.launch_list_label.text())
+
+            dialog.close_selected_button.click()
+            Picker, created = self.make_fake_picker(["two"])
+            with patch("gui_qt.ProfileAppPickerDialog", Picker):
+                dialog._open_close_picker()
+            self.assertEqual(len(created), 1)
+            self.assertEqual(created[0].title, "Приложения для закрытия")
+            self.assertEqual(created[0].checked_ids, [])
+            self.assertEqual(created[0].excluded_ids, ["one"])
+            self.assertEqual(
+                created[0].excluded_hint, "Уже в списке запуска"
+            )
+            self.assertEqual(dialog.close_ids, ["two"])
+            self.assertIn("Chrome", dialog.close_list_label.text())
+
+            Picker, created = self.make_fake_picker(["two"])
+            with patch("gui_qt.ProfileAppPickerDialog", Picker):
+                dialog._open_launch_picker()
+            self.assertEqual(created[0].checked_ids, ["one"])
+            self.assertEqual(created[0].excluded_ids, ["two"])
+            self.assertEqual(
+                created[0].excluded_hint, "Уже в списке закрытия"
+            )
+            self.assertEqual(dialog.launch_ids, ["two"])
+            self.assertEqual(dialog.close_ids, [])
+            self.assertIn(
+                "Ничего не выбрано", dialog.close_list_label.text()
+            )
+
+            Picker, created = self.make_fake_picker(
+                ["one"], QDialog.DialogCode.Rejected
+            )
+            with patch("gui_qt.ProfileAppPickerDialog", Picker):
+                dialog._open_launch_picker()
+            self.assertEqual(dialog.launch_ids, ["two"])
+        finally:
+            dialog.deleteLater()
 
 if __name__ == "__main__":
     unittest.main()
