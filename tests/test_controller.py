@@ -1397,6 +1397,7 @@ class SettingsTest(ControllerTestBase):
                 "show_path": False,
                 "show_checkboxes": True,
                 "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
+                "column_widths_custom": False,
                 "details_open": False,
                 "filters_open": True,
                 "active_filter": "all",

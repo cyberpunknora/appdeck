@@ -5,6 +5,9 @@ from __future__ import annotations
 import ctypes
 import logging
 import sys
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,6 +22,7 @@ LOG_PATH = BASE_DIR / "app.log"
 LOG = logging.getLogger("app_opener")
 
 UI_CHOICES = ("qt", "tk")
+FRESH_FLAG = "--fresh"
 
 
 def configure_logging() -> None:
@@ -85,6 +89,30 @@ def parse_ui_argument(arguments: list[str]) -> str:
     return ui
 
 
+def is_fresh_run(arguments: list[str]) -> bool:
+    """Запуск как у нового пользователя: ``--fresh`` игнорирует данные."""
+
+    return FRESH_FLAG in arguments
+
+
+@contextmanager
+def fresh_environment(directory: Path) -> Iterator[Path]:
+    """Направить кэш и apps.json автопоиска во временную папку ``--fresh``."""
+
+    import discovery
+
+    fresh_dir = Path(directory)
+    old_cache = discovery.CACHE_PATH
+    old_apps = discovery.APPS_CONFIG_PATH
+    discovery.CACHE_PATH = fresh_dir / "apps_cache.json"
+    discovery.APPS_CONFIG_PATH = fresh_dir / "apps.json"
+    try:
+        yield fresh_dir
+    finally:
+        discovery.CACHE_PATH = old_cache
+        discovery.APPS_CONFIG_PATH = old_apps
+
+
 def run_tk(controller: AppController) -> None:
     import tkinter as tk
 
@@ -121,10 +149,29 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(elevated_close_main(arguments))
 
     ui = parse_ui_argument(arguments)
+    fresh = is_fresh_run(arguments)
 
     from controller import AppController
 
     configure_logging()
+    if fresh:
+        # Временный профиль: пустые settings.json и apps.json, без кэша —
+        # первый запуск с чистого листа, реальные файлы пользователя не
+        # читаются и не меняются.
+        with tempfile.TemporaryDirectory(
+            prefix="app-opener-fresh-"
+        ) as directory:
+            with fresh_environment(Path(directory)) as fresh_dir:
+                controller = AppController(
+                    settings_path=fresh_dir / "settings.json",
+                    apps_path=fresh_dir / "apps.json",
+                )
+                if ui == "qt":
+                    run_qt(controller)
+                else:
+                    run_tk(controller)
+        return
+
     controller = AppController()
 
     if ui == "qt":

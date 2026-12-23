@@ -215,14 +215,35 @@ QSS = """
         border-color: %(border_strong)s;
     }
     QFrame#searchField[focused="true"] {
+        background: %(surface)s;
         border-color: %(accent)s;
+    }
+    QFrame#searchField[focused="true"]:hover {
+        background: %(surface_hover)s;
     }
     QLineEdit#searchInput {
         background: transparent;
         border: none;
         border-radius: 0;
-        padding: 0;
+        padding: 0 4px 0 0;
         min-height: 0;
+        selection-background-color: %(accent_soft)s;
+        selection-color: %(text)s;
+    }
+    QToolButton#searchAddButton {
+        background: transparent;
+        border: none;
+        border-radius: 15px;
+        padding: 0;
+    }
+    QToolButton#searchAddButton:hover {
+        background: %(surface_hover)s;
+    }
+    QToolButton#searchAddButton:pressed {
+        background: %(surface_pressed)s;
+    }
+    QToolButton#searchAddButton:disabled {
+        background: transparent;
     }
     QLineEdit#inlineRenameEditor {
         border: 1px solid %(accent)s;

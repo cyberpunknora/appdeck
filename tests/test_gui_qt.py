@@ -97,10 +97,12 @@ from gui_qt import (  # noqa: E402
     NAME_CELL_PADDING,
     POPUP_ANIMATION_MS,
     PROFILE_TABLE_CHECK,
+    PROFILE_TABLE_FILLER,
     PROFILE_TABLE_NAME,
     PROFILE_TABLE_PATH,
     RUNNING_ROLE,
     RUNNING_TABLE_CHECK,
+    RUNNING_TABLE_FILLER,
     RUNNING_TABLE_HEADERS,
     RUNNING_TABLE_NAME,
     RUNNING_TABLE_PATH,
@@ -426,6 +428,9 @@ class FakeController:
                 ),
             },
             "geometry": ui.get("geometry", ""),
+            "column_widths_custom": bool(
+                ui.get("column_widths_custom", False)
+            ),
         }
 
     def sort_apps(
@@ -486,6 +491,9 @@ class FakeController:
                 return False
         elif key == "geometry":
             if not isinstance(value, str):
+                return False
+        elif key == "column_widths_custom":
+            if not isinstance(value, bool):
                 return False
         else:
             return False
@@ -1327,20 +1335,29 @@ class GuiQtTest(unittest.TestCase):
     def test_search_field_contains_magnifier_and_add_button(self) -> None:
         field = self.window.search_field
         layout = field.layout()
-        self.assertIs(self.window.add_button.parent(), field)
+        top = self.window.centralWidget().layout().itemAt(0).layout()
+        self.assertIsNot(self.window.add_button.parent(), field)
         self.assertIs(self.window.refresh_button.parent(), self.window.bottom_bar)
-        self.assertFalse(hasattr(self.window, "search_icon"))
-        self.assertIn(self.window.search_action, self.window.search_edit.actions())
-        self.assertFalse(self.window.search_action.icon().isNull())
+        self.assertEqual(self.window.search_icon.objectName(), "searchIcon")
+        self.assertFalse(self.window.search_icon.pixmap().isNull())
+        self.assertEqual(self.window.search_edit.objectName(), "searchInput")
+        self.assertTrue(self.window.search_edit.isClearButtonEnabled())
+        self.assertLess(
+            layout.indexOf(self.window.search_icon),
+            layout.indexOf(self.window.search_edit),
+        )
         self.assertGreater(
             layout.indexOf(self.window.search_edit),
             -1,
         )
         self.assertLess(
-            layout.indexOf(self.window.search_edit),
-            layout.indexOf(self.window.add_button),
+            top.indexOf(self.window.add_button),
+            top.indexOf(self.window.search_field),
         )
         self.assertEqual(layout.count(), 2)
+        self.assertNotIn(self.window.add_button, [
+            layout.itemAt(i).widget() for i in range(layout.count())
+        ])
         self.assertNotIn(self.window.refresh_button, [
             layout.itemAt(i).widget() for i in range(layout.count())
         ])
@@ -1744,16 +1761,29 @@ class GuiQtTest(unittest.TestCase):
 
     def test_columns_have_starting_widths(self) -> None:
         self.window._on_setting_changed("show_path", True)
+        self.window._apply_filter()
         table = self.window.table
+        header = table.horizontalHeader()
 
-        self.assertEqual(table.columnWidth(COLUMN_CHECK), 100)
-        self.assertEqual(table.columnWidth(COLUMN_STATUS), 166)
-        self.assertEqual(table.columnWidth(COLUMN_NAME), 338)
-        self.assertEqual(table.columnWidth(COLUMN_PATH), 318)
+        for column in (
+            COLUMN_CHECK,
+            COLUMN_STATUS,
+            COLUMN_NAME,
+            COLUMN_PATH,
+        ):
+            with self.subTest(column=column):
+                self.assertGreaterEqual(
+                    table.columnWidth(column),
+                    max(
+                        table.sizeHintForColumn(column),
+                        header.sectionSizeHint(column),
+                    ),
+                )
 
     def test_saved_column_widths_are_applied_and_saved(self) -> None:
         self.controller.settings["ui"] = {
             "show_path": True,
+            "column_widths_custom": True,
             "column_widths": {
                 "check": 60,
                 "status": 200,
@@ -1781,9 +1811,13 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual(saved["status"], 200)
         self.assertEqual(saved["name"], 444)
         self.assertEqual(saved["path"], 350)
+        self.assertTrue(
+            self.controller.ui_settings()["column_widths_custom"]
+        )
 
     def test_old_action_widths_are_dropped(self) -> None:
         self.controller.settings["ui"] = {
+            "column_widths_custom": True,
             "column_widths": {
                 "check": 60,
                 "status": 200,
@@ -2465,7 +2499,7 @@ class SortTest(unittest.TestCase):
             {"key": "status", "descending": False},
         )
 
-    def test_check_header_sorts_selected_first_and_resets_third_click(self) -> None:
+    def test_check_header_sorts_selected_first_and_toggles_direction(self) -> None:
         self.controller.selected_ids.add("b")
         self.window._on_header_clicked(COLUMN_CHECK)
 
@@ -2485,16 +2519,16 @@ class SortTest(unittest.TestCase):
         self.window._on_header_clicked(COLUMN_CHECK)
         self._flush_sort()
         self.assertEqual(
-            self.window._sort, {"key": "name", "descending": True}
+            self.window._sort, {"key": "check", "descending": True}
         )
-        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
-        self.assertEqual(header.sortIndicatorSection(), COLUMN_NAME)
+        self.assertEqual(self.window.visible_ids, ["b", "a", "c"])
+        self.assertEqual(header.sortIndicatorSection(), COLUMN_CHECK)
         self.assertEqual(
             header.sortIndicatorOrder(), Qt.SortOrder.DescendingOrder
         )
         self.assertEqual(
             self.controller.ui_settings()["sort"],
-            {"key": "name", "descending": True},
+            {"key": "check", "descending": True},
         )
 
     def test_check_sort_does_not_reorder_live_and_refreshes_on_click(self) -> None:
@@ -2522,45 +2556,37 @@ class SortTest(unittest.TestCase):
             self.window._sort, {"key": "check", "descending": False}
         )
 
-    def test_reset_sort_returns_to_name_default(self) -> None:
+    def test_third_click_only_toggles_direction(self) -> None:
         self.window._on_header_clicked(COLUMN_PATH)
         self.assertEqual(self.window._sort["key"], "path")
 
-        self.window._on_reset_sort()
-
-        self.assertEqual(
-            self.window._sort, {"key": "name", "descending": True}
-        )
-        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
-        header = self.window.table.horizontalHeader()
-        self.assertEqual(header.sortIndicatorSection(), COLUMN_NAME)
-        self.assertEqual(
-            header.sortIndicatorOrder(), Qt.SortOrder.DescendingOrder
-        )
-
-    def test_right_click_header_resets_immediately(self) -> None:
         self.window._on_header_clicked(COLUMN_PATH)
-        self.assertEqual(self.window._sort["key"], "path")
+        self.window._on_header_clicked(COLUMN_PATH)
+
+        self.assertEqual(
+            self.window._sort, {"key": "path", "descending": True}
+        )
+
+    def test_right_click_header_does_not_reset_sort(self) -> None:
+        self.window._on_header_clicked(COLUMN_PATH)
+        expected = dict(self.window._sort)
 
         self.window.table.horizontalHeader().customContextMenuRequested.emit(
             QPoint(5, 5)
         )
 
-        self.assertEqual(
-            self.window._sort, {"key": "name", "descending": True}
-        )
-        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+        self.assertEqual(self.window._sort, expected)
 
-    def test_rapid_double_click_header_toggles_like_two_clicks(self) -> None:
-        header = self.window.table.horizontalHeader()
-        header.sectionClicked.emit(COLUMN_NAME)
-        self.assertEqual(self.window.visible_ids, ["c", "b", "a"])
-        header.sectionDoubleClicked.emit(COLUMN_NAME)
-        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
-        header.sectionClicked.emit(COLUMN_NAME)
-        self.assertEqual(self.window.visible_ids, ["c", "b", "a"])
-        self.assertEqual(
-            self.window._sort, {"key": "name", "descending": False}
+    def test_double_click_header_fits_column_to_contents(self) -> None:
+        table = self.window.table
+        header = table.horizontalHeader()
+        self.window._on_setting_changed("show_path", True)
+        table.setColumnWidth(COLUMN_NAME, 50)
+
+        header.sectionHandleDoubleClicked.emit(COLUMN_NAME)
+
+        self.assertGreaterEqual(
+            table.columnWidth(COLUMN_NAME), table.sizeHintForColumn(COLUMN_NAME)
         )
 
     def test_failed_sort_save_reverts_and_logs(self) -> None:
@@ -2975,7 +3001,7 @@ class SelectionAndHistoryTest(unittest.TestCase):
             self.window.table.viewport(),
             Qt.MouseButton.LeftButton,
             Qt.KeyboardModifier.ShiftModifier,
-            self._point("b"),
+            self._point("a"),
         )
         self.application.processEvents()
 
@@ -4645,7 +4671,7 @@ class RowActionInteractionTest(unittest.TestCase):
 
         self.assertEqual(color.name(), GRID_LINE)
 
-    def test_last_visible_column_has_no_body_separator(self) -> None:
+    def test_last_visible_column_has_body_separator_before_filler(self) -> None:
         self.window.table.app_delegate.set_hover(-1, None)
         self.application.processEvents()
 
@@ -4659,7 +4685,7 @@ class RowActionInteractionTest(unittest.TestCase):
                 color = image.pixelColor(
                     cell.right(), cell.center().y()
                 )
-                self.assertNotEqual(color.name(), GRID_LINE)
+                self.assertEqual(color.name(), GRID_LINE)
 
     def test_checkbox_is_centered_in_its_column(self) -> None:
         """Галочка строки стоит ровно по центру ячейки любой ширины."""
@@ -5230,11 +5256,53 @@ class RunningAppsDialogTest(unittest.TestCase):
             self.assertEqual(
                 dialog.table.verticalHeader().defaultSectionSize(), 28
             )
+            header = dialog.table.horizontalHeader()
+            for column in range(RUNNING_TABLE_FILLER):
+                self.assertEqual(
+                    header.sectionResizeMode(column),
+                    QHeaderView.ResizeMode.Interactive,
+                    column,
+                )
+            self.assertEqual(
+                header.sectionResizeMode(RUNNING_TABLE_FILLER),
+                QHeaderView.ResizeMode.Stretch,
+            )
+            self.assertEqual(
+                dialog.model.headerData(
+                    RUNNING_TABLE_FILLER, Qt.Orientation.Horizontal
+                ),
+                "",
+            )
+            self.assertIsNone(
+                dialog.model.data(dialog.model.index(0, RUNNING_TABLE_FILLER))
+            )
             self.assertFalse(dialog.add_button.isEnabled())
             self.assertFalse(dialog.clear_selection_button.isEnabled())
             self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
             self.assertFalse(hasattr(dialog, "_on_double_click"))
         finally:
+            dialog.deleteLater()
+
+    def test_last_real_column_has_body_separator_before_filler(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            self.show_dialog(dialog)
+            scrollbar = dialog.table.horizontalScrollBar()
+            scrollbar.setValue(scrollbar.maximum())
+            self.application.processEvents()
+            row = self.row_of(dialog, "Chrome")
+            cell = dialog.table.visualRect(
+                dialog.model.index(row, RUNNING_TABLE_WINDOW)
+            )
+            self.assertFalse(cell.isEmpty())
+            self.assertLessEqual(
+                cell.right(), dialog.table.viewport().width()
+            )
+            image = dialog.table.viewport().grab().toImage()
+            color = image.pixelColor(cell.right(), cell.center().y())
+            self.assertEqual(color.name(), GRID_LINE)
+        finally:
+            dialog.close()
             dialog.deleteLater()
 
     def test_reload_marks_listed_rows_and_counts(self) -> None:
@@ -5253,6 +5321,7 @@ class RunningAppsDialogTest(unittest.TestCase):
                     & Qt.ItemFlag.ItemIsUserCheckable
                 )
             )
+            self.assertFalse(hasattr(dialog, "listed_label"))
             self.assertEqual(
                 dialog.model.data(
                     dialog.model.index(listed_row, RUNNING_TABLE_CHECK),
@@ -5260,7 +5329,6 @@ class RunningAppsDialogTest(unittest.TestCase):
                 ),
                 "Уже в списке",
             )
-            self.assertEqual(dialog.listed_label.text(), "Уже в списке: 1")
             self.assertEqual(
                 dialog.model.data(
                     dialog.model.index(chrome_row, RUNNING_TABLE_WINDOW)
@@ -5386,7 +5454,7 @@ class RunningAppsDialogTest(unittest.TestCase):
         finally:
             dialog.deleteLater()
 
-    def test_default_name_sort_and_header_reset(self) -> None:
+    def test_default_name_sort_and_header_click_toggles(self) -> None:
         dialog = self.make_dialog()
         try:
             self.show_dialog(dialog)
@@ -5404,10 +5472,15 @@ class RunningAppsDialogTest(unittest.TestCase):
 
             dialog.table._on_header_clicked(RUNNING_TABLE_PATH)
             self.assertEqual(model.sort_key, "path")
+            self.assertTrue(model.sort_descending)
             self.assertEqual(
                 header.sortIndicatorSection(), RUNNING_TABLE_PATH
             )
-            dialog.table.reset_sort()
+            dialog.table._on_header_clicked(RUNNING_TABLE_PATH)
+            self.assertFalse(model.sort_descending)
+            # Направление меняется, а не сбрасывается к «Приложению».
+            self.assertEqual(model.sort_key, "path")
+            dialog.table._on_header_clicked(RUNNING_TABLE_NAME)
             self.assertEqual(model.sort_key, "name")
             self.assertTrue(model.sort_descending)
             self.assertEqual(
@@ -5470,7 +5543,7 @@ class RunningAppsDialogTest(unittest.TestCase):
             self.assertTrue(dialog.model.is_row_excluded(chrome_row))
             self.assertEqual(dialog.selected_items(), [])
             self.assertFalse(dialog.add_button.isEnabled())
-            self.assertEqual(dialog.listed_label.text(), "Уже в списке: 1")
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
         finally:
             dialog.deleteLater()
 
@@ -5523,7 +5596,8 @@ class RunningAppsDialogTest(unittest.TestCase):
             self.click_row(dialog, "Chrome")
             self.assertEqual(dialog.selected_items(), [])
             self.assertFalse(dialog.add_button.isEnabled())
-            self.assertEqual(dialog.listed_label.text(), "Уже в списке: 2")
+            self.assertEqual(dialog.count_label.text(), "Выбрано: 0")
+            self.assertFalse(hasattr(dialog, "listed_label"))
         finally:
             dialog.deleteLater()
 
@@ -6041,7 +6115,7 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
         finally:
             picker.deleteLater()
 
-    def test_sort_headers_and_reset(self) -> None:
+    def test_sort_headers(self) -> None:
         picker = self.make_picker()
         try:
             table = picker.table
@@ -6070,12 +6144,10 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
             )
             table._on_header_clicked(PROFILE_TABLE_CHECK)
             self.assertEqual(model.sort_key, "check")
+            self.assertTrue(model.sort_descending)
             self.assertEqual(
                 header.sortIndicatorSection(), PROFILE_TABLE_CHECK
             )
-            table._on_header_reset(QPoint())
-            self.assertEqual(model.sort_key, "name")
-            self.assertTrue(model.sort_descending)
         finally:
             picker.deleteLater()
 
@@ -6108,6 +6180,21 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
                     header.sectionResizeMode(column),
                     QHeaderView.ResizeMode.Interactive,
                 )
+            self.assertEqual(
+                header.sectionResizeMode(PROFILE_TABLE_FILLER),
+                QHeaderView.ResizeMode.Stretch,
+            )
+            self.assertEqual(
+                picker.model.headerData(
+                    PROFILE_TABLE_FILLER, Qt.Orientation.Horizontal
+                ),
+                "",
+            )
+            self.assertIsNone(
+                picker.model.data(
+                    picker.model.index(0, PROFILE_TABLE_FILLER)
+                )
+            )
             self.assertGreaterEqual(
                 table.columnWidth(PROFILE_TABLE_NAME),
                 table.fontMetrics().horizontalAdvance(long_name),
@@ -6121,6 +6208,23 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
             )
             table.setColumnWidth(PROFILE_TABLE_NAME, 120)
             self.assertEqual(table.columnWidth(PROFILE_TABLE_NAME), 120)
+        finally:
+            picker.close()
+            picker.deleteLater()
+
+    def test_last_real_column_has_body_separator_before_filler(self) -> None:
+        picker = self.make_picker()
+        try:
+            picker.resize(760, 520)
+            picker.show()
+            self.application.processEvents()
+            table = picker.table
+            cell = table.visualRect(
+                picker.model.index(0, PROFILE_TABLE_PATH)
+            )
+            image = table.viewport().grab().toImage()
+            color = image.pixelColor(cell.right(), cell.center().y())
+            self.assertEqual(color.name(), GRID_LINE)
         finally:
             picker.close()
             picker.deleteLater()

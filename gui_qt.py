@@ -299,7 +299,8 @@ PROFILE_NAME_MAX_LENGTH = 80
 PROFILE_TABLE_CHECK = 0
 PROFILE_TABLE_NAME = 1
 PROFILE_TABLE_PATH = 2
-PROFILE_TABLE_HEADERS = ("Выбор", "Приложение", "Путь")
+PROFILE_TABLE_FILLER = 3
+PROFILE_TABLE_HEADERS = ("Выбор", "Приложение", "Путь", "")
 PROFILE_TABLE_ROW_HEIGHT = 28
 PROFILE_TABLE_CHECK_WIDTH = 84
 PROFILE_TABLE_MIN_CHECK_WIDTH = 64
@@ -322,7 +323,8 @@ RUNNING_TABLE_CHECK = 0
 RUNNING_TABLE_NAME = 1
 RUNNING_TABLE_PATH = 2
 RUNNING_TABLE_WINDOW = 3
-RUNNING_TABLE_HEADERS = ("Выбор", "Приложение", "Путь", "Окно")
+RUNNING_TABLE_FILLER = 4
+RUNNING_TABLE_HEADERS = ("Выбор", "Приложение", "Путь", "Окно", "")
 RUNNING_SORT_COLUMN_KEYS = {
     RUNNING_TABLE_CHECK: "check",
     RUNNING_TABLE_NAME: "name",
@@ -718,7 +720,33 @@ def _lock_tooltip(app: AppInfo) -> str:
     return "Защитить от закрытия"
 
 
-class RunningAppsDialog(QDialog):
+def center_dialog_on_screen(dialog: QDialog) -> None:
+    """Поставить диалог по центру экрана, не выходя за его рабочую область."""
+
+    screen = dialog.screen() or QApplication.primaryScreen()
+    if screen is None:
+        return
+    area = screen.availableGeometry()
+    width = min(max(dialog.width(), dialog.minimumWidth()), area.width())
+    height = min(max(dialog.height(), dialog.minimumHeight()), area.height())
+    dialog.resize(width, height)
+    dialog.move(
+        area.x() + (area.width() - width) // 2,
+        area.y() + (area.height() - height) // 2,
+    )
+
+
+class CenteredDialog(QDialog):
+    """Модальный диалог, который при первом показе центрируется на экране."""
+
+    def showEvent(self, event: Any) -> None:
+        if not getattr(self, "_centered_once", False):
+            self._centered_once = True
+            center_dialog_on_screen(self)
+        super().showEvent(event)
+
+
+class RunningAppsDialog(CenteredDialog):
     """Модальное окно выбора приложений из запущенных процессов и окон.
 
     Ничего не решает: показывает список, отдаёт отмеченные записи callback
@@ -744,8 +772,8 @@ class RunningAppsDialog(QDialog):
 
         self.setWindowTitle("Добавить из запущенных и окон")
         self.setModal(True)
-        self.resize(1000, 560)
-        self.setMinimumSize(760, 420)
+        self.resize(1040, 620)
+        self.setMinimumSize(760, 460)
 
         main = QVBoxLayout(self)
         main.setContentsMargins(16, 16, 16, 12)
@@ -766,10 +794,6 @@ class RunningAppsDialog(QDialog):
         self.search_edit.setPlaceholderText("Поиск запущенных приложений…")
         self.search_edit.setClearButtonEnabled(True)
         toolbar.addWidget(self.search_edit, 1)
-
-        self.listed_label = QLabel("Уже в списке: 0")
-        self.listed_label.setObjectName("profileCount")
-        toolbar.addWidget(self.listed_label)
 
         self.count_label = QLabel("Выбрано: 0")
         self.count_label.setObjectName("profileCount")
@@ -793,12 +817,12 @@ class RunningAppsDialog(QDialog):
 
         footer = QHBoxLayout()
         footer.setSpacing(8)
+        footer.addStretch(1)
         self.refresh_button = QPushButton("Обновить список")
         self.refresh_button.setIcon(icons.icon("refresh", ICON_TEXT, 14))
         self.refresh_button.setIconSize(QSize(14, 14))
         self.refresh_button.clicked.connect(self.reload)
         footer.addWidget(self.refresh_button)
-        footer.addStretch(1)
         self.cancel_button = QPushButton("Отмена")
         self.cancel_button.clicked.connect(self.reject)
         footer.addWidget(self.cancel_button)
@@ -841,7 +865,6 @@ class RunningAppsDialog(QDialog):
         self.model.set_items(
             running, listed_keys=listed_keys, keep_checked=kept
         )
-        self.listed_label.setText(f"Уже в списке: {len(listed_keys)}")
         self._update_count()
         if not getattr(self, "_fit_done", False):
             self._fit_done = True
@@ -890,7 +913,7 @@ class RunningAppsDialog(QDialog):
         return True
 
 
-class SettingsDialog(QDialog):
+class SettingsDialog(CenteredDialog):
     """Настройки интерфейса.
 
     Изменения применяются сразу: диалог только сообщает о переключении,
@@ -905,7 +928,8 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Настройки")
         self.setModal(True)
-        self.resize(480, 320)
+        self.resize(520, 360)
+        self.setMinimumSize(460, 320)
 
         main = QVBoxLayout(self)
         main.setContentsMargins(16, 16, 16, 12)
@@ -940,8 +964,8 @@ class SettingsDialog(QDialog):
             "Действия приложения открываются кнопкой «⋯» в строке и по "
             "правому клику. Клик по заголовку «Выбор», «Состояние», "
             "«Приложение» или «Путь» сортирует список; повторный клик "
-            "меняет направление, третий клик или ПКМ по заголовку "
-            "сбрасывает сортировку к приложению по алфавиту. "
+            "меняет направление, двойной клик по границе колонки "
+            "подгоняет её под длину самой длинной строки. "
             "Ширины колонок и сортировка сохраняются сами."
         )
         hint.setObjectName("settingsHint")
@@ -1288,7 +1312,9 @@ class ProfileAppsDelegate(QStyledItemDelegate):
         self.check_column = check_column
         self.name_column = name_column
         self.column_count = column_count
-        self._icon_path = icon_path or (lambda item: item.target)
+        self._icon_path = icon_path or (
+            lambda item: getattr(item, "icon_path", "") or item.target
+        )
 
     def set_hover(self, row: int) -> None:
         if row == self.hover_row:
@@ -1405,17 +1431,51 @@ class ProfileAppsDelegate(QStyledItemDelegate):
         self._paint_separator(painter, paint_option, index)
 
 
+# Ширины колонок таблиц выбора: по умолчанию колонка шире своей самой
+# длинной строки (плюс запас под отступы), а не растягивается под окно.
+# Двойной клик по границе в заголовке повторяет подгонку для одной колонки.
+TABLE_CELL_PADDING = 12
+
+
+def fit_column_to_contents(view: QTableView, column: int) -> None:
+    """Подогнать одну колонку под максимальную длину строк и заголовка."""
+
+    header = view.horizontalHeader()
+    if (
+        not 0 <= column < header.count()
+        or header.isSectionHidden(column)
+        or header.sectionResizeMode(column) == QHeaderView.ResizeMode.Stretch
+    ):
+        return
+    content = view.sizeHintForColumn(column)
+    if content < 0:
+        content = 0
+    width = max(content, header.sectionSizeHint(column)) + TABLE_CELL_PADDING
+    if column == 0:
+        width = max(width, PROFILE_TABLE_MIN_CHECK_WIDTH)
+    view.setColumnWidth(column, max(width, MIN_COLUMN_WIDTH))
+
+
+def fit_columns_to_contents(view: QTableView) -> None:
+    """Выставить ширины всех видимых колонок по их содержимому."""
+
+    header = view.horizontalHeader()
+    for column in range(header.count()):
+        fit_column_to_contents(view, column)
+
+
 class CheckableTable(QTableView):
     """Общая таблица выбора с галочками для пикеров и «Из запущенных».
 
-    Клик по строке переключает галочку. Сортировка повторяет основную
-    таблицу: клик по заголовку сортирует, повторный клик меняет
-    направление, третий клик или ПКМ по заголовку сбрасывает к умолчанию
-    (приложение по алфавиту). Если отметки менялись после сортировки по
-    «Выбору», повторный клик сначала пересортировывает в первичном
-    порядке. Ширины колонок сначала подбираются под содержимое и остаются
-    регулируемыми перетаскиванием. Протяжка ЛКМ с автопрокруткой у края
-    работает одинаково во всех таблицах выбора.
+    Клик по строке переключает галочку. Сортировка: клик по заголовку
+    сортирует по колонке (первый раз — в первичном порядке), повторный
+    клик меняет направление. Сброса к умолчанию нет: приложение лишь
+    изначально отсортировано по названию. Если отметки менялись после
+    сортировки по «Выбору», повторный клик сначала пересортировывает в
+    первичном порядке. Ширины колонок адаптивны по содержимому; двойной
+    клик по границе заголовка подгоняет одну колонку под максимум строк.
+    Протяжка ЛКМ с автопрокруткой у края работает одинаково во всех
+    таблицах выбора.
     """
 
     rows_dragged = Signal(list, bool)  # id строк, целевое состояние
@@ -1425,6 +1485,7 @@ class CheckableTable(QTableView):
     sort_column_keys: dict[int, str] = {}
     default_sort: dict[str, Any] = {"key": "name", "descending": True}
     delegate_factory: type[ProfileAppsDelegate] = ProfileAppsDelegate
+    check_column_width = PROFILE_TABLE_MIN_CHECK_WIDTH
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1451,19 +1512,22 @@ class CheckableTable(QTableView):
         self._drag_scroll_timer = QTimer(self)
         self._drag_scroll_timer.setInterval(DRAG_SCROLL_INTERVAL_MS)
         self._drag_scroll_timer.timeout.connect(self._auto_scroll_step)
+        self._fitting_columns = False
+        self._columns_user_resized = False
+        self._shown_fit_done = False
         header = self.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(False)
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
         header.sectionClicked.connect(self._on_header_clicked)
-        header.sectionDoubleClicked.connect(self._on_header_clicked)
-        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        header.customContextMenuRequested.connect(self._on_header_reset)
+        header.sectionHandleDoubleClicked.connect(
+            self._on_section_handle_double_clicked
+        )
+        header.sectionResized.connect(self._on_column_resized)
         header.setToolTip(SORT_HINT)
         self.app_delegate = self.delegate_factory(self)
         self.setItemDelegate(self.app_delegate)
-        self._shown_fit_done = False
         self.empty_label = QLabel(self.viewport())
         self.empty_label.setObjectName("emptyState")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1478,38 +1542,73 @@ class CheckableTable(QTableView):
         super().setModel(model)
         if model is not None:
             model.modelReset.connect(self._on_model_reset)
+        header = self.horizontalHeader()
+        if header.count() > 0:
+            # Последняя колонка-заглушка тянется на остаток ширины, как в
+            # основной таблице; реальные колонки остаются Interactive.
+            header.setSectionResizeMode(
+                header.count() - 1, QHeaderView.ResizeMode.Stretch
+            )
         self._update_sort_indicator()
         self._update_empty()
         self.fit_columns_to_contents()
 
     def _on_model_reset(self) -> None:
+        if self._drag_active:
+            self._finish_drag()
         self._update_empty()
         self._update_sort_indicator()
+        if not self._columns_user_resized:
+            self.fit_columns_to_contents()
 
     def fit_columns_to_contents(self) -> None:
-        """Ширины по умолчанию под текст и чекбоксы; дальше — вручную."""
+        """Ширины всех колонок по самой длинной строке (заголовку)."""
 
         header = self.horizontalHeader()
-        if header.count() == 0:
+        if header.count() == 0 or self._fitting_columns:
             return
-        self.resizeColumnsToContents()
-        check_column = 0
-        check_width = max(
-            self.columnWidth(check_column),
-            PROFILE_TABLE_MIN_CHECK_WIDTH,
-            header.sectionSizeHint(check_column) + 12,
-        )
-        self.setColumnWidth(check_column, check_width)
-        for column in range(1, header.count()):
-            self.setColumnWidth(
-                column, max(self.columnWidth(column) + 8, MIN_COLUMN_WIDTH)
-            )
+        self._fitting_columns = True
+        try:
+            fit_columns_to_contents(self)
+        finally:
+            self._fitting_columns = False
+        self._columns_user_resized = False
+
+    def _filler_column(self) -> int | None:
+        model = self.model()
+        if model is None or model.columnCount() == 0:
+            return None
+        return model.columnCount() - 1
+
+    def _on_column_resized(
+        self, column: int, _old_size: int, _new_size: int
+    ) -> None:
+        if self._fitting_columns or column == self._filler_column():
+            return
+        self._columns_user_resized = True
+
+    def _on_section_handle_double_clicked(self, column: int) -> None:
+        """Двойной клик по границе в заголовке — колонка по длине строк."""
+
+        if self._fitting_columns or column == self._filler_column():
+            return
+        self._fitting_columns = True
+        try:
+            fit_column_to_contents(self, column)
+        finally:
+            self._fitting_columns = False
+        self._columns_user_resized = True
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self._place_empty_label()
 
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
         if not self._shown_fit_done:
             self._shown_fit_done = True
-            self.fit_columns_to_contents()
+            if not self._columns_user_resized:
+                self.fit_columns_to_contents()
 
     def _update_sort_indicator(self) -> None:
         model = self.model()
@@ -1539,26 +1638,9 @@ class CheckableTable(QTableView):
             descending = True
         elif model.sort_stale:
             descending = True
-        elif model.sort_descending:
-            descending = False
         else:
-            key = self.default_sort["key"]
-            descending = bool(self.default_sort["descending"])
+            descending = not model.sort_descending
         model.set_sort(key, descending, force=True)
-        self._update_sort_indicator()
-
-    def _on_header_reset(self, _position: QPoint) -> None:
-        self.reset_sort()
-
-    def reset_sort(self) -> None:
-        model = self.model()
-        if model is None or not hasattr(model, "set_sort"):
-            return
-        model.set_sort(
-            self.default_sort["key"],
-            bool(self.default_sort["descending"]),
-            force=True,
-        )
         self._update_sort_indicator()
 
     def set_empty_text(self, text: str) -> None:
@@ -1574,10 +1656,6 @@ class CheckableTable(QTableView):
 
     def _place_empty_label(self) -> None:
         self.empty_label.setGeometry(self.viewport().rect())
-
-    def resizeEvent(self, event: Any) -> None:
-        super().resizeEvent(event)
-        self._place_empty_label()
 
     @property
     def drag_active(self) -> bool:
@@ -2094,7 +2172,7 @@ class RunningAppsTable(CheckableTable):
     delegate_factory = RunningAppsDelegate
 
 
-class ProfileAppPickerDialog(QDialog):
+class ProfileAppPickerDialog(CenteredDialog):
     """Модальный выбор приложений для правила профиля.
 
     Окно намеренно узкое: поиск, счётчик выбранного, кнопка «Снять выбор»,
@@ -2116,8 +2194,8 @@ class ProfileAppPickerDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
-        self.resize(680, 520)
-        self.setMinimumSize(520, 380)
+        self.resize(760, 560)
+        self.setMinimumSize(600, 420)
 
         main = QVBoxLayout(self)
         main.setContentsMargins(16, 16, 16, 12)
@@ -2199,7 +2277,7 @@ class ProfileAppPickerDialog(QDialog):
         self._update_count()
 
 
-class ProfileEditorDialog(QDialog):
+class ProfileEditorDialog(CenteredDialog):
     """Компактный редактор профиля без пошагового мастера.
 
     Сверху — название и цвет в одной строке, ниже — две секции: что
@@ -2266,8 +2344,8 @@ class ProfileEditorDialog(QDialog):
         )
         self.setWindowTitle(heading)
         self.setModal(True)
-        self.setMinimumWidth(560)
-        self.resize(560, 420)
+        self.resize(620, 480)
+        self.setMinimumSize(540, 400)
 
         main = QVBoxLayout(self)
         main.setContentsMargins(16, 16, 16, 12)
@@ -3105,27 +3183,17 @@ class AppItemDelegate(QStyledItemDelegate):
             self.view,
         )
 
-    def _last_visible_column(self) -> int:
-        """Последняя видимая реальная колонка перед заполнителем."""
-
-        for column in range(COLUMN_FILLER - 1, -1, -1):
-            if not self.view.isColumnHidden(column):
-                return column
-        return COLUMN_FILLER
-
     def _paint_separator(
         self, painter: QPainter, option: Any, index: QModelIndex
     ) -> None:
         """Бледная граница справа от ячейки: столбцы визуально разделены.
 
-        У последней видимой колонки линии в строках нет: дальше идёт
-        колонка-заполнитель, и граница выглядела бы обрывом таблицы. В
-        заголовке она остаётся, чтобы ширину всё ещё можно было тянуть.
+        Линия рисуется у каждой реальной колонки, включая последнюю видимую
+        перед колонкой-заглушкой: правая граница таблицы видна и в теле, и
+        в заголовке. У самой заглушки линии нет.
         """
 
         if index.column() >= COLUMN_FILLER:
-            return
-        if index.column() == self._last_visible_column():
             return
         painter.save()
         painter.setPen(QColor(GRID_LINE))
@@ -3194,7 +3262,7 @@ class AppItemDelegate(QStyledItemDelegate):
             )
             painter.drawPixmap(
                 QPoint(icon_x, icon_y),
-                self.app_icons.pixmap(app.target),
+                self.app_icons.pixmap(app.icon_path or app.target),
             )
             text_option.rect = option.rect.adjusted(
                 APP_ICON_SLOT, 0, -MORE_BUTTON_WIDTH, 0
@@ -3648,8 +3716,8 @@ class App(QMainWindow):
         self._last_snapshot: ProcessSnapshot | None = None
 
         self.setWindowTitle("App Opener")
-        self.resize(880, 700)
-        self.setMinimumSize(680, 520)
+        self.resize(1120, 760)
+        self.setMinimumSize(760, 560)
 
         self._build_ui()
         self._sync_profiles()
@@ -3718,14 +3786,30 @@ class App(QMainWindow):
         top.addWidget(IconPlaque([self.history_back, self.history_forward]))
         top.addStretch(1)
 
+        # Поле поиска — капсула: лупа слева, внутри неё прозрачное поле ввода,
+        # крестик очистки справа. Кнопка «+» — отдельная круглая кнопка слева
+        # от капсулы; клик в любом месте капсулы (включая лупу и зазоры)
+        # переводит фокус в поле ввода.
         self.search_field = QFrame()
         self.search_field.setObjectName("searchField")
         self.search_field.setProperty("focused", False)
         self.search_field.setFixedSize(SEARCH_FIELD_WIDTH, PLAQUE_HEIGHT)
         self.search_field.setCursor(Qt.CursorShape.IBeamCursor)
         search_layout = QHBoxLayout(self.search_field)
-        search_layout.setContentsMargins(6, 2, 3, 2)
-        search_layout.setSpacing(0)
+        search_layout.setContentsMargins(10, 0, 4, 0)
+        search_layout.setSpacing(4)
+
+        self.search_icon = QLabel()
+        self.search_icon.setObjectName("searchIcon")
+        self.search_icon.setFixedSize(16, 16)
+        self.search_icon.setPixmap(icons.pixmap("search", ICON_MUTED, 14))
+        self.search_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.search_icon.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        search_layout.addWidget(
+            self.search_icon, 0, Qt.AlignmentFlag.AlignVCenter
+        )
 
         self.search_edit = QLineEdit()
         self.search_edit.setObjectName("searchInput")
@@ -3736,17 +3820,11 @@ class App(QMainWindow):
             "Ctrl+F — перейти к поиску, Esc — очистить."
         )
         self.search_edit.setClearButtonEnabled(True)
-        # Лупа — встроенное leading-действие самого поля: между ней и
-        # текстом нет мёртвой зоны, клик в любом месте начинает ввод.
-        self.search_action = self.search_edit.addAction(
-            icons.icon("search", ICON_MUTED, 14),
-            QLineEdit.ActionPosition.LeadingPosition,
-        )
-        self.search_action.triggered.connect(self._focus_search_field)
         self.search_edit.textChanged.connect(self._on_search)
         self.search_edit.installEventFilter(self)
-        self.search_field.installEventFilter(self)
         search_layout.addWidget(self.search_edit, 1)
+        self.search_field.installEventFilter(self)
+        top.addWidget(self.search_field)
 
         self.add_button = round_icon_button(
             icons.icon(
@@ -3754,14 +3832,15 @@ class App(QMainWindow):
             ),
             "Добавить приложение",
         )
+        self.add_button.setObjectName("searchAddButton")
+        self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_menu = QMenu(self.add_button)
         self.add_manual_action = self.add_menu.addAction("Вручную…")
         self.add_manual_action.triggered.connect(self._on_add_app)
         self.add_running_action = self.add_menu.addAction("Из запущенных…")
         self.add_running_action.triggered.connect(self._on_add_running)
         self.add_button.clicked.connect(self._on_add_menu)
-        search_layout.addWidget(self.add_button)
-        top.addWidget(self.search_field)
+        top.insertWidget(top.indexOf(self.search_field), self.add_button)
         top.addStretch(1)
 
         self.settings_button = QToolButton()
@@ -3923,9 +4002,9 @@ class App(QMainWindow):
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
         header.sectionClicked.connect(self._on_header_clicked)
-        header.sectionDoubleClicked.connect(self._on_header_clicked)
-        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        header.customContextMenuRequested.connect(self._on_header_reset)
+        header.sectionHandleDoubleClicked.connect(
+            self._on_header_handle_double_clicked
+        )
         self._sort_save_timer = QTimer(self)
         self._sort_save_timer.setSingleShot(True)
         self._sort_save_timer.setInterval(SORT_SAVE_DELAY_MS)
@@ -4464,7 +4543,7 @@ class App(QMainWindow):
         header.setSortIndicator(column, order)
 
     def _on_header_clicked(self, section: int) -> None:
-        """Клик по заголовку сортирует; третий клик сбрасывает к умолчанию."""
+        """Клик по заголовку сортирует, повторный меняет направление."""
 
         key = SORT_COLUMN_KEYS.get(section)
         if key is None:
@@ -4473,21 +4552,9 @@ class App(QMainWindow):
             sort = {"key": key, "descending": True}
         elif self._sort_stale:
             sort = {"key": key, "descending": True}
-        elif self._sort["descending"]:
-            sort = {"key": key, "descending": False}
         else:
-            sort = dict(SORT_DEFAULTS)
+            sort = {"key": key, "descending": not self._sort["descending"]}
         self._set_sort(sort)
-
-    def _on_reset_sort(self) -> None:
-        """Сбросить сортировку: состояние, больше статусов сверху."""
-
-        self._set_sort(dict(SORT_DEFAULTS))
-
-    def _on_header_reset(self, _position: QPoint) -> None:
-        """ПКМ по заголовку сразу сбрасывает сортировку без меню."""
-
-        self._on_reset_sort()
 
     def _apply_sort_only(self) -> None:
         """Пересортировать уже отфильтрованные строки без перезагрузки."""
@@ -4572,10 +4639,9 @@ class App(QMainWindow):
         self.search_edit.selectAll()
 
     def _focus_search_field(self) -> None:
-        """Нажатие на капсулу/лупу начинает ввод с конца строки."""
+        """Клик по лупе/капсуле начинает ввод без принудительного скачка курсора."""
 
         self.search_edit.setFocus(Qt.FocusReason.MouseFocusReason)
-        self.search_edit.end(False)
 
     def _forward_filter_hover(self, source: QWidget, local_pos: QPoint) -> None:
         """Передать наведение из пустого места полосы чипов таблице."""
@@ -4591,13 +4657,14 @@ class App(QMainWindow):
             table.app_delegate.set_hover(-1, None)
 
     def _set_search_focus(self, focused: bool) -> None:
-        if getattr(self, "search_field", None) is None:
+        search_field = getattr(self, "search_field", None)
+        if search_field is None:
             return
-        self.search_field.setProperty("focused", focused)
-        style = self.search_field.style()
+        search_field.setProperty("focused", focused)
+        style = search_field.style()
         if style is not None:
-            style.unpolish(self.search_field)
-            style.polish(self.search_field)
+            style.unpolish(search_field)
+            style.polish(search_field)
 
     def eventFilter(self, watched: Any, event: Any) -> bool:
         """Esc в поиске, фокус по лупе, клик мимо поля и ресайз оверлеев."""
@@ -4610,18 +4677,7 @@ class App(QMainWindow):
         ):
             self._on_overlay_resize()
 
-        search_field = getattr(self, "search_field", None)
         search_edit = getattr(self, "search_edit", None)
-        if (
-            watched is search_field
-            and event.type() == QEvent.Type.MouseButtonPress
-            and event.button() == Qt.MouseButton.LeftButton
-        ):
-            # Капсула целиком — кнопка входа в поиск: клик по её краю или
-            # промежутку фокусирует поле, как клик по самому полю.
-            self._focus_search_field()
-            return True
-
         filter_host = getattr(self, "filter_host", None)
         if (
             filter_host is not None
@@ -4643,6 +4699,17 @@ class App(QMainWindow):
             elif event_type == QEvent.Type.Leave:
                 self.table.app_delegate.set_hover(-1, None)
 
+        search_field = getattr(self, "search_field", None)
+        if (
+            search_field is not None
+            and watched is search_field
+            and event.type() == QEvent.Type.MouseButtonPress
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            self._focus_search_field()
+            return True
+
+        search_edit = getattr(self, "search_edit", None)
         if search_edit is not None and watched is search_edit:
             if (
                 event.type() == QEvent.Type.KeyPress
@@ -4664,9 +4731,9 @@ class App(QMainWindow):
             and self.search_edit.hasFocus()
             and (watched is self or self.isAncestorOf(watched))
             and not (
-                watched is self.search_edit
-                or self.search_edit.isAncestorOf(watched)
-                or watched is self.search_field
+                watched is self.search_field
+                or watched is self.search_edit
+                or self.search_field.isAncestorOf(watched)
             )
         ):
             # Клик по фону, заголовку, панелям или таблице: фокус уходит
@@ -5134,40 +5201,59 @@ class App(QMainWindow):
         )
 
     def apply_saved_column_widths(self) -> None:
-        """Применить сохранённые ширины или стартовые значения."""
+        """Применить запомненные пользователем ширины или подогнать колонки."""
 
-        widths = self.controller.ui_settings().get("column_widths")
-        if not isinstance(widths, dict):
-            widths = {}
-        # Старые настройки знали только status/name/path. После перехода на
-        # ручные ширины всех колонок начинаем с умолчаний, а не с прежних
-        # значений, рассчитанных автоматикой. Ширины удалённых колонок
-        # (`actions`, `more`) просто не используются.
-        if "check" not in widths:
-            widths = {}
+        settings = self.controller.ui_settings()
+        widths = settings.get("column_widths")
+        custom = bool(settings.get("column_widths_custom")) and isinstance(
+            widths, dict
+        )
+        if custom and "check" in widths:
+            self._applying_column_widths = True
+            try:
+                for column, key in self._column_keys():
+                    value = widths.get(key, COLUMN_WIDTH_DEFAULTS[key])
+                    if not isinstance(value, int) or isinstance(value, bool):
+                        value = COLUMN_WIDTH_DEFAULTS[key]
+                    self.table.setColumnWidth(
+                        column, max(int(value), MIN_COLUMN_WIDTH)
+                    )
+            finally:
+                self._applying_column_widths = False
+            return
+        # Пока пользователь не двигал границы, колонки подгоняются под самую
+        # длинную строку (заголовок) каждой колонки.
         self._applying_column_widths = True
         try:
-            for column, key in self._column_keys():
-                value = widths.get(key, COLUMN_WIDTH_DEFAULTS[key])
-                if not isinstance(value, int) or isinstance(value, bool):
-                    value = COLUMN_WIDTH_DEFAULTS[key]
-                self.table.setColumnWidth(
-                    column, max(int(value), MIN_COLUMN_WIDTH)
-                )
+            fit_columns_to_contents(self.table)
         finally:
             self._applying_column_widths = False
 
+    def _on_header_handle_double_clicked(self, column: int) -> None:
+        """Двойной клик по границе заголовка — колонка по самой длинной строке."""
+
+        if self._applying_column_widths or column == COLUMN_FILLER:
+            return
+        self._applying_column_widths = True
+        try:
+            fit_column_to_contents(self.table, column)
+        finally:
+            self._applying_column_widths = False
+        self._column_save_timer.start()
+
     def _on_section_resized(
-        self, _section: int, _old_size: int, _new_size: int
+        self, section: int, _old_size: int, _new_size: int
     ) -> None:
         """Запомнить ширину, которую пользователь выставил перетаскиванием."""
 
-        if self._applying_column_widths:
+        if self._applying_column_widths or section == COLUMN_FILLER:
             return
         self._column_save_timer.start()
 
     def _save_column_widths(self) -> None:
-        current = self.controller.ui_settings().get("column_widths")
+        settings = self.controller.ui_settings()
+        current = settings.get("column_widths")
+        custom = bool(settings.get("column_widths_custom"))
         stored = current if isinstance(current, dict) else {}
         widths: dict[str, int] = {}
         for column, key in self._column_keys():
@@ -5178,10 +5264,13 @@ class App(QMainWindow):
             if not isinstance(value, int) or isinstance(value, bool):
                 value = COLUMN_WIDTH_DEFAULTS[key]
             widths[key] = max(int(value), MIN_COLUMN_WIDTH)
-        if widths == current:
+        if widths == current and custom:
             return
         if not self.controller.set_ui_setting("column_widths", widths):
             self._log("Не удалось сохранить ширины колонок")
+            return
+        if not custom:
+            self.controller.set_ui_setting("column_widths_custom", True)
 
     def _update_counts(self) -> None:
         """Счётчик выбранных, выбранные вне фильтра и «Снять выбор»."""
@@ -5268,7 +5357,10 @@ class App(QMainWindow):
 
         def items(apps: Iterable[AppInfo]) -> list[tuple[str, QIcon]]:
             return [
-                (app.name, QIcon(icons_cache.pixmap(app.target)))
+                (
+                    app.name,
+                    QIcon(icons_cache.pixmap(app.icon_path or app.target)),
+                )
                 for app in apps
             ]
 
@@ -5475,6 +5567,13 @@ class App(QMainWindow):
     def _on_model_reset(self) -> None:
         self.table.app_delegate.set_hover(-1, None)
         self._sync_view_selection()
+        if (
+            self.model.rowCount() > 0
+            and not self.controller.ui_settings().get(
+                "column_widths_custom", False
+            )
+        ):
+            self.apply_saved_column_widths()
 
     def _on_search(self, _text: str) -> None:
         # Счётчики чипов от строки поиска не зависят.

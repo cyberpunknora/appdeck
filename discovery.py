@@ -39,7 +39,7 @@ except ImportError:  # pywin32 ещё не установлен
 BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
-CACHE_VERSION = 12
+CACHE_VERSION = 13
 
 LOG = logging.getLogger(__name__)
 
@@ -163,9 +163,16 @@ def _load_json(path: Path, default: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def load_manual_config(path: Path = APPS_CONFIG_PATH) -> dict[str, Any]:
+def load_manual_config(path: Path | None = None) -> dict[str, Any]:
+    """Ручные записи и шаблоны исключений; путь берётся из модуля.
+
+    ``APPS_CONFIG_PATH`` читается при вызове, поэтому запуск ``--fresh``
+    может временно перенаправить его в изолированную папку.
+    """
+
+    config_path = APPS_CONFIG_PATH if path is None else Path(path)
     data = _load_json(
-        path,
+        config_path,
         {
             "manual_apps": [],
             "never_close_processes": [],
@@ -382,6 +389,26 @@ def _collapse_same_names(apps: list[AppInfo]) -> list[AppInfo]:
     return list(by_key.values())
 
 
+def _shortcut_icon_path(location: Any) -> str:
+    """Путь к файлу иконки из IconLocation ярлыка (без индекса ``.ico,0``)."""
+
+    text = os.path.expandvars(str(location or "").strip())
+    if not text:
+        return ""
+    path_text = text
+    comma = text.rfind(",")
+    if comma != -1 and text[comma + 1 :].strip().isdigit():
+        path_text = text[:comma]
+    path_text = path_text.strip().strip('"')
+    if not path_text:
+        return ""
+    try:
+        path = Path(path_text)
+        return str(path) if path.is_file() else ""
+    except (OSError, ValueError):
+        return ""
+
+
 def _discover_shortcuts(
     config: dict[str, Any], never_close: set[str]
 ) -> list[AppInfo]:
@@ -431,6 +458,7 @@ def _discover_shortcuts(
                     source=source,
                     protected=protected,
                     system=system,
+                    icon_path=_shortcut_icon_path(shortcut.IconLocation),
                 )
 
                 key = (normalize_target(target), arguments)
@@ -1311,6 +1339,7 @@ def load_cache() -> list[AppInfo] | None:
                     protected=bool(item.get("protected", False)),
                     system=bool(item.get("system", False)),
                     original_name=str(item.get("original_name", "")),
+                    icon_path=str(item.get("icon_path", "")),
                 )
             )
         except (KeyError, TypeError):
@@ -1324,6 +1353,9 @@ def cache_refreshed_at() -> datetime | None:
     Подпись «обновлено N назад» должна показывать возраст именно кэша:
     при старте приложения скан не выполняется, и `now` был бы ложью.
     """
+
+    if not CACHE_PATH.exists():
+        return None
 
     try:
         data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))

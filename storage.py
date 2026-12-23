@@ -19,7 +19,7 @@ BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = BASE_DIR / "settings.json"
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 
-SETTINGS_SCHEMA_VERSION = 2
+SETTINGS_SCHEMA_VERSION = 3
 
 # Ширины колонок: пользователь может менять каждую перетаскиванием.
 # В умолчаниях оставлен запас под шеврон сортировки в заголовке.
@@ -44,6 +44,9 @@ UI_DEFAULTS: dict[str, Any] = {
     "show_path": False,
     "show_checkboxes": True,
     "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
+    # Ширины менял пользователь: только тогда они применяются при старте,
+    # иначе колонки подгоняются по длине самых длинных строк.
+    "column_widths_custom": False,
     # Нижняя панель «Проверка и журнал» раскрыта; по умолчанию свёрнута.
     "details_open": False,
     # Полоса фильтров-чипов под таблицей; по умолчанию раскрыта, как в макете.
@@ -435,6 +438,11 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         or isinstance(raw_version, bool)
         or raw_version < 2
     )
+    legacy_ui = (
+        not isinstance(raw_version, int)
+        or isinstance(raw_version, bool)
+        or raw_version < 3
+    )
 
     raw_ui = normalized.get("ui")
     ui = dict(raw_ui) if isinstance(raw_ui, dict) else {}
@@ -459,6 +467,13 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         value = ui.get(key, default)
         ui[key] = value if type(value) is type(default) else default
     raw_widths = ui.get("column_widths")
+    if legacy_ui:
+        # Схема 2 хранила ширины старого адаптивного расчёта и геометрию
+        # окна: один раз возвращаем ширины к подгонке по содержимому, а
+        # окно — к новому стартовому размеру.
+        raw_widths = None
+        ui["column_widths_custom"] = False
+        ui["geometry"] = ""
     if isinstance(raw_widths, dict) and "check" not in raw_widths:
         # Старая схема хранила только status/name/path; после перехода на
         # ручные ширины всех колонок начинаем с умолчаний.
@@ -476,7 +491,9 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         # Один раз переводим его на новое умолчание — по приложению.
         raw_sort = dict(SORT_DEFAULTS)
     ui["sort"] = normalize_sort(raw_sort)
-    ui["geometry"] = normalize_geometry(ui.get("geometry"))
+    ui["geometry"] = (
+        "" if legacy_ui else normalize_geometry(ui.get("geometry"))
+    )
     normalized["ui"] = ui
 
     normalized["app_state"] = normalize_app_state(

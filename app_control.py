@@ -105,6 +105,7 @@ class AppInfo:
     run_as_admin: bool = False
     custom_name: str = ""
     original_name: str = ""
+    icon_path: str = ""
 
     def __post_init__(self) -> None:
         if not self.original_name:

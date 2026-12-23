@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from main import parse_ui_argument  # noqa: E402
+import discovery  # noqa: E402
+import main as main_module  # noqa: E402
+from main import (  # noqa: E402
+    fresh_environment,
+    is_fresh_run,
+    parse_ui_argument,
+)
 
 
 class UiArgumentTest(unittest.TestCase):
@@ -34,6 +42,93 @@ class UiArgumentTest(unittest.TestCase):
 
     def test_unrelated_arguments_are_ignored(self) -> None:
         self.assertEqual(parse_ui_argument(["--verbose", "main.py"]), "qt")
+
+    def test_fresh_flag_is_recognized(self) -> None:
+        self.assertTrue(is_fresh_run(["--fresh"]))
+        self.assertTrue(is_fresh_run(["--ui", "qt", "--fresh"]))
+        self.assertFalse(is_fresh_run([]))
+        self.assertFalse(is_fresh_run(["--freshness"]))
+
+
+class FreshEnvironmentTest(unittest.TestCase):
+    def test_fresh_paths_are_isolated_and_restored(self) -> None:
+        old_cache = discovery.CACHE_PATH
+        old_apps = discovery.APPS_CONFIG_PATH
+        with tempfile.TemporaryDirectory() as directory:
+            fresh_dir = Path(directory)
+            with fresh_environment(fresh_dir):
+                self.assertEqual(
+                    discovery.CACHE_PATH, fresh_dir / "apps_cache.json"
+                )
+                self.assertEqual(
+                    discovery.APPS_CONFIG_PATH, fresh_dir / "apps.json"
+                )
+                self.assertFalse((fresh_dir / "settings.json").exists())
+                self.assertFalse((fresh_dir / "apps.json").exists())
+                config = discovery.load_manual_config()
+                self.assertEqual(config["manual_apps"], [])
+                self.assertEqual(config["exclude_name_patterns"], [])
+            self.assertEqual(discovery.CACHE_PATH, old_cache)
+            self.assertEqual(discovery.APPS_CONFIG_PATH, old_apps)
+
+    def test_fresh_environment_restores_paths_after_error(self) -> None:
+        old_cache = discovery.CACHE_PATH
+        old_apps = discovery.APPS_CONFIG_PATH
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(RuntimeError):
+                with fresh_environment(Path(directory)):
+                    raise RuntimeError("boom")
+        self.assertEqual(discovery.CACHE_PATH, old_cache)
+        self.assertEqual(discovery.APPS_CONFIG_PATH, old_apps)
+
+    def test_main_fresh_starts_with_defaults_in_temp_directory(self) -> None:
+        captured: dict[str, object] = {}
+
+        def fake_run_qt(controller) -> None:
+            captured["settings_path"] = controller.settings_path
+            captured["apps_path"] = controller.apps_path
+            captured["cache_path"] = discovery.CACHE_PATH
+            captured["apps_config_path"] = discovery.APPS_CONFIG_PATH
+            captured["ui"] = controller.ui_settings()
+            captured["profiles"] = list(controller.profiles)
+            captured["selected"] = set(controller.selected_ids)
+            controller.set_ui_setting("show_path", True)
+
+        old_cache = discovery.CACHE_PATH
+        old_apps = discovery.APPS_CONFIG_PATH
+        with (
+            patch.object(main_module, "configure_logging"),
+            patch.object(main_module, "run_qt", side_effect=fake_run_qt),
+        ):
+            main_module.main(["--fresh", "--ui", "qt"])
+
+        settings_path = captured["settings_path"]
+        assert isinstance(settings_path, Path)
+        self.assertFalse(settings_path.exists())
+        self.assertNotEqual(settings_path, old_cache.parent / "settings.json")
+        self.assertNotEqual(captured["apps_path"], old_apps)
+        self.assertEqual(
+            captured["cache_path"], settings_path.parent / "apps_cache.json"
+        )
+        self.assertEqual(
+            captured["apps_config_path"],
+            settings_path.parent / "apps.json",
+        )
+        self.assertEqual(captured["profiles"], [])
+        self.assertEqual(captured["selected"], set())
+        default_ui = captured["ui"]
+        assert isinstance(default_ui, dict)
+        self.assertFalse(default_ui["show_path"])
+        self.assertTrue(default_ui["show_checkboxes"])
+        self.assertFalse(default_ui["column_widths_custom"])
+        self.assertFalse(default_ui["details_open"])
+        self.assertTrue(default_ui["filters_open"])
+        self.assertEqual(default_ui["active_filter"], "all")
+        self.assertEqual(default_ui["sort"]["key"], "name")
+        self.assertTrue(default_ui["sort"]["descending"])
+        self.assertEqual(default_ui["geometry"], "")
+        self.assertEqual(discovery.CACHE_PATH, old_cache)
+        self.assertEqual(discovery.APPS_CONFIG_PATH, old_apps)
 
 
 if __name__ == "__main__":

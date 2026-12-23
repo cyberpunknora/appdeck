@@ -138,6 +138,7 @@ class NormalizeSettingsTest(StorageTestBase):
     def test_column_widths_are_validated(self) -> None:
         normalized = normalize_settings(
             {
+                "schema_version": SETTINGS_SCHEMA_VERSION,
                 "ui": {
                     "column_widths": {
                         "check": 60,
@@ -157,6 +158,7 @@ class NormalizeSettingsTest(StorageTestBase):
     def test_column_widths_are_clamped(self) -> None:
         normalized = normalize_settings(
             {
+                "schema_version": SETTINGS_SCHEMA_VERSION,
                 "ui": {
                     "column_widths": {
                         "check": 1,
@@ -180,6 +182,7 @@ class NormalizeSettingsTest(StorageTestBase):
     def test_old_action_widths_are_dropped(self) -> None:
         normalized = normalize_settings(
             {
+                "schema_version": SETTINGS_SCHEMA_VERSION,
                 "ui": {
                     "column_widths": {
                         "check": 60,
@@ -251,15 +254,63 @@ class NormalizeSettingsTest(StorageTestBase):
             True,
         )
 
+    def test_schema2_widths_and_geometry_reset_once(self) -> None:
+        normalized = normalize_settings(
+            {
+                "schema_version": 2,
+                "ui": {
+                    "column_widths": {
+                        "check": 60,
+                        "status": 200,
+                        "name": 400,
+                        "path": 350,
+                    },
+                    "column_widths_custom": True,
+                    "geometry": "QUJD",
+                },
+            }
+        )
+
+        ui = normalized["ui"]
+        self.assertEqual(ui["column_widths"], dict(COLUMN_WIDTH_DEFAULTS))
+        self.assertIs(ui["column_widths_custom"], False)
+        self.assertEqual(ui["geometry"], "")
+        self.assertEqual(normalized["schema_version"], SETTINGS_SCHEMA_VERSION)
+
+    def test_custom_widths_are_kept_in_current_schema(self) -> None:
+        normalized = normalize_settings(
+            {
+                "schema_version": SETTINGS_SCHEMA_VERSION,
+                "ui": {
+                    "column_widths": {
+                        "check": 60,
+                        "status": 200,
+                        "name": 400,
+                        "path": 350,
+                    },
+                    "column_widths_custom": "да",
+                    "geometry": "  QUJD  ",
+                },
+            }
+        )
+
+        ui = normalized["ui"]
+        self.assertEqual(ui["column_widths"]["name"], 400)
+        self.assertIs(ui["column_widths_custom"], False)
+        self.assertEqual(ui["geometry"], "QUJD")
+
     def test_geometry_defaults_to_empty_and_validates_type(self) -> None:
         self.assertEqual(normalize_settings({})["ui"]["geometry"], "")
         self.assertEqual(
             normalize_settings({"ui": {"geometry": 5}})["ui"]["geometry"], ""
         )
         self.assertEqual(
-            normalize_settings({"ui": {"geometry": "  QUJD  "}})["ui"][
-                "geometry"
-            ],
+            normalize_settings(
+                {
+                    "schema_version": SETTINGS_SCHEMA_VERSION,
+                    "ui": {"geometry": "  QUJD  "},
+                }
+            )["ui"]["geometry"],
             "QUJD",
         )
 
