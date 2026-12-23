@@ -1400,7 +1400,7 @@ class SettingsTest(ControllerTestBase):
                 "details_open": False,
                 "filters_open": True,
                 "active_filter": "all",
-                "sort": {"key": "status", "descending": True},
+                "sort": {"key": "name", "descending": True},
                 "geometry": "",
             },
         )

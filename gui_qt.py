@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import sys
 from dataclasses import dataclass, replace
@@ -43,6 +44,7 @@ from PySide6.QtGui import (
     QIcon,
     QKeySequence,
     QPainter,
+    QRegion,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -102,6 +104,7 @@ from ui.app_icons import APP_ICON_SIZE, AppIconCache
 from ui.widgets import (
     FilterChip,
     FilterChipScroll,
+    FilterClearChip,
     IconPlaque,
     PLAQUE_HEIGHT,
     PROFILE_CHIP_HEIGHT,
@@ -160,7 +163,7 @@ CELL_TOOLTIPS = {
 
 SORT_HINT = (
     "клик по заголовку — сортировка; повторный клик меняет направление; "
-    "третий клик или ПКМ — сбросить к состоянию"
+    "третий клик или ПКМ — сбросить к сортировке по приложению"
 )
 
 HEADER_TOOLTIPS = {
@@ -184,7 +187,7 @@ SORT_COLUMN_KEYS = {
     COLUMN_PATH: "path",
 }
 SORT_KEY_COLUMNS = {key: column for column, key in SORT_COLUMN_KEYS.items()}
-SORT_DEFAULTS = {"key": "status", "descending": True}
+SORT_DEFAULTS = {"key": "name", "descending": True}
 
 # «Состояние» — активные статусы по центру ячейки, «•••» — кнопка меню
 # действий в правом краю ячейки названия. Отдельной колонки действий нет.
@@ -256,21 +259,25 @@ PLAN_EMPTY_SELECTION_WARNING = (
     "Ничего не выбрано: запускать нечего."
 )
 BOTTOM_BAR_HEIGHT = 36
-DETAILS_POPUP_HEIGHT = 224
-DETAILS_POPUP_GAP = 8
-DETAILS_SIDE_MARGIN = 12
-DETAILS_HEAD_HEIGHT = 34
+DETAILS_POPUP_HEIGHT = 200
+DETAILS_POPUP_GAP = 10
+DETAILS_HEAD_HEIGHT = 36
+DETAILS_HEAD_MARGINS = (12, 0, 6, 0)
+DETAILS_BODY_MARGINS = (16, 10, 16, 14)
 DETAILS_POPUP_SHADOW_PAD = 12
 POPUP_ANIMATION_MS = 170
 POPUP_ANIMATION_SLIDE = 14
 DETAILS_AGE_UPDATE_MS = 30_000
 
 # Полоса фильтров-чипов — pop-up над нижним баром (или над карточкой
-# «Сводка / Журнал»). Чипы не сжимаются, а прокручиваются колесом мыши.
-FILTER_DOCK_HEIGHT = 44
-FILTER_DOCK_GAP = 8
-FILTER_DOCK_SIDE_MARGIN = 8
+# «Журнал / Сводка»). Чипы не сжимаются, а прокручиваются колесом мыши;
+# крестик-чип слева сбрасывает фильтр и скрывает полосу.
 FILTER_CHIP_HEIGHT = 30
+FILTER_DOCK_PADDING_X = 12
+FILTER_DOCK_PADDING_Y = 6
+FILTER_DOCK_CLEAR_GAP = 6
+FILTER_DOCK_GAP = 4
+FILTER_DOCK_HEIGHT = FILTER_CHIP_HEIGHT + 2 * FILTER_DOCK_PADDING_Y
 FILTER_DEFINITIONS = (
     ("all", "Все"),
     ("running", "Запущенные"),
@@ -308,6 +315,31 @@ PROFILE_SORT_DEFAULTS = {"key": "name", "descending": True}
 PROFILE_APP_ROLE = int(Qt.ItemDataRole.UserRole) + 20
 PROFILE_CHECKED_ROLE = PROFILE_APP_ROLE + 1
 PROFILE_EXCLUDED_ROLE = PROFILE_CHECKED_ROLE + 1
+
+# Таблица «Из запущенных и окон» повторяет таблицы выбора профиля:
+# галочка, приложение с иконкой, путь и заголовок окна.
+RUNNING_TABLE_CHECK = 0
+RUNNING_TABLE_NAME = 1
+RUNNING_TABLE_PATH = 2
+RUNNING_TABLE_WINDOW = 3
+RUNNING_TABLE_HEADERS = ("Выбор", "Приложение", "Путь", "Окно")
+RUNNING_SORT_COLUMN_KEYS = {
+    RUNNING_TABLE_CHECK: "check",
+    RUNNING_TABLE_NAME: "name",
+    RUNNING_TABLE_PATH: "path",
+    RUNNING_TABLE_WINDOW: "window",
+}
+RUNNING_SORT_DEFAULTS = {"key": "name", "descending": True}
+RUNNING_ITEM_ROLE = int(Qt.ItemDataRole.UserRole) + 30
+RUNNING_CHECKED_ROLE = RUNNING_ITEM_ROLE + 1
+RUNNING_EXCLUDED_ROLE = RUNNING_CHECKED_ROLE + 1
+
+
+def running_app_key(application: RunningApplication) -> str:
+    """Стабильный ключ строки запущенного приложения (exe + аргументы)."""
+
+    path = os.path.normcase(os.path.abspath(application.exe))
+    return path + "\x1e" + "\x1f".join(application.args)
 
 
 def status_aggregate(apps: Iterable[AppInfo], key: str) -> str:
@@ -689,8 +721,11 @@ def _lock_tooltip(app: AppInfo) -> str:
 class RunningAppsDialog(QDialog):
     """Модальное окно выбора приложений из запущенных процессов и окон.
 
-    Ничего не решает: показывает список, отдаёт выбранные записи callback
-    и закрывается. Список перечитывается кнопкой «Обновить список» или F5:
+    Ничего не решает: показывает список, отдаёт отмеченные записи callback
+    и закрывается. Таблица — та же, что в пикере профиля и в основной
+    таблице: галочки, протяжка ЛКМ, сортировка по заголовкам, ширины
+    колонок перетаскиванием. Уже добавленные строки приглушены и не
+    отмечаются. Список перечитывается кнопкой «Обновить список» или F5:
     новые окна появляются, не закрывая диалог. Добавлением в apps.json
     занимается контроллер.
     """
@@ -706,79 +741,89 @@ class RunningAppsDialog(QDialog):
         self.load = load
         self.is_listed = is_listed
         self.on_add = on_add
-        self.items: dict[int, RunningApplication] = {}
-        self.listed_rows: set[int] = set()
 
         self.setWindowTitle("Добавить из запущенных и окон")
-        self.resize(1000, 520)
-        self.setMinimumSize(760, 380)
+        self.setModal(True)
+        self.resize(1000, 560)
+        self.setMinimumSize(760, 420)
 
         main = QVBoxLayout(self)
-        main.setContentsMargins(12, 12, 12, 12)
-        main.setSpacing(8)
+        main.setContentsMargins(16, 16, 16, 12)
+        main.setSpacing(10)
 
         hint = QLabel(
-            "Процессы и приложения с открытыми окнами. "
-            "Выберите одно или несколько (Ctrl или Shift). "
-            "Записи, которые уже есть в списке, отмечены."
+            "Процессы и приложения с открытыми окнами. Отметьте нужные "
+            "строки галочками — по одной или протяжкой ЛКМ. Уже добавленные "
+            "приложения приглушены и не выбираются."
         )
         hint.setWordWrap(True)
         main.addWidget(hint)
 
-        self.table = QTableWidget(0, 4, self)
-        self.table.setHorizontalHeaderLabels(("Имя", "Путь", "Окно", "Статус"))
-        self.table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
-        )
-        self.table.setSelectionMode(
-            QAbstractItemView.SelectionMode.ExtendedSelection
-        )
-        self.table.setEditTriggers(
-            QAbstractItemView.EditTrigger.NoEditTriggers
-        )
-        self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(False)
-        self.table.setShowGrid(False)
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        self.search_edit = QLineEdit()
+        self.search_edit.setObjectName("runningSearchEdit")
+        self.search_edit.setPlaceholderText("Поиск запущенных приложений…")
+        self.search_edit.setClearButtonEnabled(True)
+        toolbar.addWidget(self.search_edit, 1)
 
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 220)
-        self.table.setColumnWidth(2, 240)
-        self.table.setColumnWidth(3, 130)
+        self.listed_label = QLabel("Уже в списке: 0")
+        self.listed_label.setObjectName("profileCount")
+        toolbar.addWidget(self.listed_label)
 
-        self.table.cellDoubleClicked.connect(self._on_double_click)
+        self.count_label = QLabel("Выбрано: 0")
+        self.count_label.setObjectName("profileCount")
+        toolbar.addWidget(self.count_label)
+
+        self.clear_selection_button = QPushButton("Снять выбор")
+        self.clear_selection_button.setObjectName("ghostPill")
+        self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.clear_selection_button.setEnabled(False)
+        self.clear_selection_button.clicked.connect(
+            self._on_clear_selection
+        )
+        toolbar.addWidget(self.clear_selection_button)
+        main.addLayout(toolbar)
+
+        self.model = RunningAppsModel(self)
+        self.table = RunningAppsTable()
+        self.table.setModel(self.model)
+        self.table.rows_dragged.connect(self._on_rows_dragged)
         main.addWidget(self.table, 1)
 
         footer = QHBoxLayout()
         footer.setSpacing(8)
-        self.count_label = QLabel()
-        footer.addWidget(self.count_label, 1)
-
         self.refresh_button = QPushButton("Обновить список")
+        self.refresh_button.setIcon(icons.icon("refresh", ICON_TEXT, 14))
+        self.refresh_button.setIconSize(QSize(14, 14))
         self.refresh_button.clicked.connect(self.reload)
         footer.addWidget(self.refresh_button)
-
-        self.add_button = QPushButton("Добавить")
-        self.add_button.setObjectName("primary")
-        self.add_button.clicked.connect(self._add_selected)
-        footer.addWidget(self.add_button)
-
+        footer.addStretch(1)
         self.cancel_button = QPushButton("Отмена")
         self.cancel_button.clicked.connect(self.reject)
         footer.addWidget(self.cancel_button)
-
+        self.add_button = QPushButton("Добавить")
+        self.add_button.setObjectName("primary")
+        self.add_button.setDefault(True)
+        self.add_button.clicked.connect(self._add_selected)
+        footer.addWidget(self.add_button)
         main.addLayout(footer)
 
         self.reload_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
         self.reload_shortcut.activated.connect(self.reload)
 
+        self.search_edit.textChanged.connect(self.model.set_filter)
+        self.model.check_changed.connect(self._on_check_changed)
+
         self.reload()
+        self.search_edit.setFocus()
 
     def reload(self) -> bool:
-        """Перечитать список процессов и окон, не закрывая диалог."""
+        """Перечитать список процессов и окон, не закрывая диалог.
+
+        Отметки ещё запущенных записей сохраняются; записи, которые уже
+        есть в списке приложений, становятся приглушёнными и снимаются.
+        """
 
         try:
             running = self.load()
@@ -787,76 +832,52 @@ class RunningAppsDialog(QDialog):
             QMessageBox.critical(self, "Из запущенных и окон", str(error))
             return False
 
-        self.table.setRowCount(0)
-        self.items.clear()
-        self.listed_rows.clear()
-        self.table.setRowCount(len(running))
-
-        for row, application in enumerate(running):
-            self.items[row] = application
-            listed = self.is_listed(application.exe, application.args)
-            if listed:
-                self.listed_rows.add(row)
-            values = (
-                application.name,
-                application.exe,
-                application.window_title,
-                "уже в списке" if listed else "",
-            )
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if listed:
-                    item.setForeground(QColor(theme.TEXT_MUTED))
-                self.table.setItem(row, column, item)
-
-        self.count_label.setText(
-            f"Запущено и открыто: {len(running)} | "
-            f"Уже в списке: {len(self.listed_rows)}"
+        kept = set(self.model.checked_keys())
+        listed_keys = {
+            running_app_key(application)
+            for application in running
+            if self.is_listed(application.exe, application.args)
+        }
+        self.model.set_items(
+            running, listed_keys=listed_keys, keep_checked=kept
         )
+        self.listed_label.setText(f"Уже в списке: {len(listed_keys)}")
+        self._update_count()
+        if not getattr(self, "_fit_done", False):
+            self._fit_done = True
+            self.table.fit_columns_to_contents()
         return True
 
-    def _selected_rows(self) -> list[int]:
-        selection = self.table.selectionModel()
-        if selection is None:
-            return []
-        return sorted(
-            {index.row() for index in selection.selectedRows()}
+    def selected_items(self) -> list[RunningApplication]:
+        return list(self.model.checked_items())
+
+    def _on_check_changed(self, *_args: Any) -> None:
+        self._update_count()
+
+    def _on_rows_dragged(
+        self, item_ids: list[str], checked: bool
+    ) -> None:
+        self.model.set_many_checked(item_ids, checked)
+        self._update_count()
+
+    def _update_count(self, *_args: Any) -> None:
+        count = len(self.model.checked_keys())
+        self.count_label.setText(f"Выбрано: {count}")
+        self.clear_selection_button.setEnabled(count > 0)
+        self.clear_selection_button.setToolTip(
+            f"Снять выбор с {count}" if count else "Снять выбор"
         )
+        self.add_button.setEnabled(count > 0)
+
+    def _on_clear_selection(self) -> None:
+        self.model.clear_checked()
+        self._update_count()
 
     def _add_selected(self) -> None:
-        rows = self._selected_rows()
-        if not rows:
-            QMessageBox.information(
-                self, "Из запущенных и окон", "Выберите приложение."
-            )
-            return
-
-        chosen = [
-            self.items[row] for row in rows if row not in self.listed_rows
-        ]
+        chosen = list(self.model.checked_items())
         if not chosen:
-            QMessageBox.information(
-                self,
-                "Из запущенных и окон",
-                "Все выбранные приложения уже есть в списке.",
-            )
             return
-
         if self._submit(chosen):
-            self.accept()
-
-    def _on_double_click(self, row: int, _column: int) -> None:
-        application = self.items.get(row)
-        if application is None:
-            return
-        if row in self.listed_rows:
-            QMessageBox.information(
-                self,
-                "Из запущенных и окон",
-                "Это приложение уже есть в списке.",
-            )
-            return
-        if self._submit([application]):
             self.accept()
 
     def _submit(self, applications: list[RunningApplication]) -> bool:
@@ -920,7 +941,7 @@ class SettingsDialog(QDialog):
             "правому клику. Клик по заголовку «Выбор», «Состояние», "
             "«Приложение» или «Путь» сортирует список; повторный клик "
             "меняет направление, третий клик или ПКМ по заголовку "
-            "сбрасывает сортировку к состоянию (больше статусов сверху). "
+            "сбрасывает сортировку к приложению по алфавиту. "
             "Ширины колонок и сортировка сохраняются сами."
         )
         hint.setObjectName("settingsHint")
@@ -1048,6 +1069,18 @@ class ProfileAppsModel(QAbstractTableModel):
         if 0 <= row < len(self._apps):
             return self._apps[row]
         return None
+
+    def row_id(self, row: int) -> str | None:
+        app = self.app_at(row)
+        return None if app is None else app.id
+
+    def is_row_excluded(self, row: int) -> bool:
+        app = self.app_at(row)
+        return app is not None and app.id in self._excluded
+
+    def is_row_checked(self, row: int) -> bool:
+        app = self.app_at(row)
+        return app is not None and app.id in self._checked
 
     def is_checked(self, app_id: str) -> bool:
         return app_id in self._checked
@@ -1231,13 +1264,31 @@ class ProfileAppsModel(QAbstractTableModel):
 
 
 class ProfileAppsDelegate(QStyledItemDelegate):
-    """Отрисовка строк редактора профиля в стиле основной таблицы."""
+    """Отрисовка строк таблиц выбора в стиле основной таблицы."""
 
-    def __init__(self, view: QTableView) -> None:
+    def __init__(
+        self,
+        view: QTableView,
+        *,
+        item_role: int = PROFILE_APP_ROLE,
+        checked_role: int = PROFILE_CHECKED_ROLE,
+        excluded_role: int = PROFILE_EXCLUDED_ROLE,
+        check_column: int = PROFILE_TABLE_CHECK,
+        name_column: int = PROFILE_TABLE_NAME,
+        column_count: int = len(PROFILE_TABLE_HEADERS),
+        icon_path: Callable[[Any], str] | None = None,
+    ) -> None:
         super().__init__(view)
         self.view = view
         self.hover_row = -1
         self.app_icons = AppIconCache()
+        self.item_role = item_role
+        self.checked_role = checked_role
+        self.excluded_role = excluded_role
+        self.check_column = check_column
+        self.name_column = name_column
+        self.column_count = column_count
+        self._icon_path = icon_path or (lambda item: item.target)
 
     def set_hover(self, row: int) -> None:
         if row == self.hover_row:
@@ -1261,9 +1312,9 @@ class ProfileAppsDelegate(QStyledItemDelegate):
     def sizeHint(self, option: Any, index: QModelIndex) -> QSize:
         hint = super().sizeHint(option, index)
         width = hint.width()
-        if index.column() == PROFILE_TABLE_NAME:
+        if index.column() == self.name_column:
             width += APP_ICON_SLOT + NAME_CELL_PADDING
-        elif index.column() == PROFILE_TABLE_CHECK:
+        elif index.column() == self.check_column:
             width = max(width, CHECK_BOX_SIZE + 24)
         return QSize(width, PROFILE_TABLE_ROW_HEIGHT)
 
@@ -1280,7 +1331,7 @@ class ProfileAppsDelegate(QStyledItemDelegate):
         )
         opt = QStyleOptionViewItem(option)
         opt.rect = box
-        if index.data(PROFILE_EXCLUDED_ROLE):
+        if index.data(self.excluded_role):
             opt.state &= ~QStyle.StateFlag.State_Enabled
         else:
             opt.state |= QStyle.StateFlag.State_Enabled
@@ -1301,7 +1352,7 @@ class ProfileAppsDelegate(QStyledItemDelegate):
         )
 
     def _paint_name(
-        self, painter: QPainter, option: Any, index: QModelIndex, app: AppInfo
+        self, painter: QPainter, option: Any, index: QModelIndex, item: Any
     ) -> None:
         text_option = QStyleOptionViewItem(option)
         icon_x = option.rect.left() + NAME_CELL_PADDING
@@ -1309,7 +1360,8 @@ class ProfileAppsDelegate(QStyledItemDelegate):
             option.rect.top() + (option.rect.height() - APP_ICON_SIZE) // 2
         )
         painter.drawPixmap(
-            QPoint(icon_x, icon_y), self.app_icons.pixmap(app.target)
+            QPoint(icon_x, icon_y),
+            self.app_icons.pixmap(self._icon_path(item)),
         )
         text_option.rect = option.rect.adjusted(APP_ICON_SLOT, 0, 0, 0)
         super().paint(painter, text_option, index)
@@ -1317,7 +1369,7 @@ class ProfileAppsDelegate(QStyledItemDelegate):
     def _paint_separator(
         self, painter: QPainter, option: Any, index: QModelIndex
     ) -> None:
-        if index.column() >= len(PROFILE_TABLE_HEADERS) - 1:
+        if index.column() >= self.column_count - 1:
             return
         painter.save()
         painter.setPen(QColor(GRID_LINE))
@@ -1328,12 +1380,12 @@ class ProfileAppsDelegate(QStyledItemDelegate):
     def paint(
         self, painter: QPainter, option: Any, index: QModelIndex
     ) -> None:
-        app = index.data(PROFILE_APP_ROLE)
-        if not isinstance(app, AppInfo):
+        item = index.data(self.item_role)
+        if item is None:
             super().paint(painter, option, index)
             return
-        checked = bool(index.data(PROFILE_CHECKED_ROLE))
-        excluded = bool(index.data(PROFILE_EXCLUDED_ROLE))
+        checked = bool(index.data(self.checked_role))
+        excluded = bool(index.data(self.excluded_role))
         paint_option = option
         if excluded:
             paint_option = QStyleOptionViewItem(option)
@@ -1344,34 +1396,39 @@ class ProfileAppsDelegate(QStyledItemDelegate):
         elif hovered:
             painter.fillRect(option.rect, QColor(HOVER_ROW_BG))
 
-        if index.column() == PROFILE_TABLE_CHECK:
+        if index.column() == self.check_column:
             self._paint_check_indicator(painter, paint_option, index)
-        elif index.column() == PROFILE_TABLE_NAME:
-            self._paint_name(painter, paint_option, index, app)
+        elif index.column() == self.name_column:
+            self._paint_name(painter, paint_option, index, item)
         else:
             super().paint(painter, paint_option, index)
         self._paint_separator(painter, paint_option, index)
 
 
-class ProfileAppsTable(QTableView):
-    """Таблица выбора приложений: клик по строке переключает галочку.
+class CheckableTable(QTableView):
+    """Общая таблица выбора с галочками для пикеров и «Из запущенных».
 
-    Сортировка повторяет основную таблицу: клик по заголовку сортирует,
-    повторный клик меняет направление, третий клик или ПКМ по заголовку
-    сбрасывает к умолчанию (приложение по алфавиту). Если отметки менялись
-    после сортировки по «Выбору», повторный клик сначала пересортировывает
-    в первичном порядке, а не переворачивает направление. Ширины колонок
-    по умолчанию подбираются под содержимое и остаются регулируемыми
-    перетаскиванием. Протяжка зажатой ЛКМ с автопрокруткой у края работает
-    как в основной таблице.
+    Клик по строке переключает галочку. Сортировка повторяет основную
+    таблицу: клик по заголовку сортирует, повторный клик меняет
+    направление, третий клик или ПКМ по заголовку сбрасывает к умолчанию
+    (приложение по алфавиту). Если отметки менялись после сортировки по
+    «Выбору», повторный клик сначала пересортировывает в первичном
+    порядке. Ширины колонок сначала подбираются под содержимое и остаются
+    регулируемыми перетаскиванием. Протяжка ЛКМ с автопрокруткой у края
+    работает одинаково во всех таблицах выбора.
     """
 
-    rows_dragged = Signal(list, bool)  # id приложений, целевое состояние
+    rows_dragged = Signal(list, bool)  # id строк, целевое состояние
     drag_finished = Signal()  # отпущена ЛКМ после протяжки
+
+    object_name = "checkableTable"
+    sort_column_keys: dict[int, str] = {}
+    default_sort: dict[str, Any] = {"key": "name", "descending": True}
+    delegate_factory: type[ProfileAppsDelegate] = ProfileAppsDelegate
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setObjectName("profileAppsTable")
+        self.setObjectName(self.object_name)
         self.setMouseTracking(True)
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -1380,6 +1437,9 @@ class ProfileAppsTable(QTableView):
         self.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
+        )
         self.verticalHeader().setVisible(False)
         self.verticalHeader().setDefaultSectionSize(PROFILE_TABLE_ROW_HEIGHT)
         self._drag_active = False
@@ -1401,7 +1461,7 @@ class ProfileAppsTable(QTableView):
         header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         header.customContextMenuRequested.connect(self._on_header_reset)
         header.setToolTip(SORT_HINT)
-        self.app_delegate = ProfileAppsDelegate(self)
+        self.app_delegate = self.delegate_factory(self)
         self.setItemDelegate(self.app_delegate)
         self._shown_fit_done = False
         self.empty_label = QLabel(self.viewport())
@@ -1433,13 +1493,14 @@ class ProfileAppsTable(QTableView):
         if header.count() == 0:
             return
         self.resizeColumnsToContents()
+        check_column = 0
         check_width = max(
-            self.columnWidth(PROFILE_TABLE_CHECK),
+            self.columnWidth(check_column),
             PROFILE_TABLE_MIN_CHECK_WIDTH,
-            header.sectionSizeHint(PROFILE_TABLE_CHECK) + 12,
+            header.sectionSizeHint(check_column) + 12,
         )
-        self.setColumnWidth(PROFILE_TABLE_CHECK, check_width)
-        for column in (PROFILE_TABLE_NAME, PROFILE_TABLE_PATH):
+        self.setColumnWidth(check_column, check_width)
+        for column in range(1, header.count()):
             self.setColumnWidth(
                 column, max(self.columnWidth(column) + 8, MIN_COLUMN_WIDTH)
             )
@@ -1453,12 +1514,12 @@ class ProfileAppsTable(QTableView):
     def _update_sort_indicator(self) -> None:
         model = self.model()
         header = self.horizontalHeader()
-        if not isinstance(model, ProfileAppsModel):
+        if model is None or not hasattr(model, "sort_key"):
             header.setSortIndicatorShown(False)
             return
         header.setSortIndicatorShown(True)
-        column = PROFILE_SORT_KEY_COLUMNS.get(
-            model.sort_key, PROFILE_TABLE_NAME
+        column = {v: k for k, v in self.sort_column_keys.items()}.get(
+            model.sort_key, 1
         )
         order = (
             Qt.SortOrder.DescendingOrder
@@ -1469,9 +1530,9 @@ class ProfileAppsTable(QTableView):
 
     def _on_header_clicked(self, section: int) -> None:
         model = self.model()
-        if not isinstance(model, ProfileAppsModel):
+        if model is None or not hasattr(model, "set_sort"):
             return
-        key = PROFILE_SORT_COLUMN_KEYS.get(section)
+        key = self.sort_column_keys.get(section)
         if key is None:
             return
         if key != model.sort_key:
@@ -1481,8 +1542,8 @@ class ProfileAppsTable(QTableView):
         elif model.sort_descending:
             descending = False
         else:
-            key = PROFILE_SORT_DEFAULTS["key"]
-            descending = bool(PROFILE_SORT_DEFAULTS["descending"])
+            key = self.default_sort["key"]
+            descending = bool(self.default_sort["descending"])
         model.set_sort(key, descending, force=True)
         self._update_sort_indicator()
 
@@ -1491,11 +1552,11 @@ class ProfileAppsTable(QTableView):
 
     def reset_sort(self) -> None:
         model = self.model()
-        if not isinstance(model, ProfileAppsModel):
+        if model is None or not hasattr(model, "set_sort"):
             return
         model.set_sort(
-            PROFILE_SORT_DEFAULTS["key"],
-            bool(PROFILE_SORT_DEFAULTS["descending"]),
+            self.default_sort["key"],
+            bool(self.default_sort["descending"]),
             force=True,
         )
         self._update_sort_indicator()
@@ -1561,7 +1622,7 @@ class ProfileAppsTable(QTableView):
     def _drag_to_row(self, row: int) -> None:
         model = self.model()
         last = self._drag_last_row
-        if not isinstance(model, ProfileAppsModel) or last is None:
+        if model is None or last is None:
             self._drag_last_row = row
             return
         if last == row:
@@ -1569,13 +1630,15 @@ class ProfileAppsTable(QTableView):
         step = 1 if row > last else -1
         pending: list[str] = []
         for number in range(last + step, row + step, step):
-            app = model.app_at(number)
+            if not (0 <= number < model.rowCount()):
+                continue
+            item_id = model.row_id(number)
             if (
-                app is not None
-                and not model.is_excluded(app.id)
-                and model.is_checked(app.id) != self._drag_target
+                item_id is not None
+                and not model.is_row_excluded(number)
+                and model.is_row_checked(number) != self._drag_target
             ):
-                pending.append(app.id)
+                pending.append(item_id)
         self._drag_last_row = row
         if pending:
             self.rows_dragged.emit(pending, self._drag_target)
@@ -1616,17 +1679,20 @@ class ProfileAppsTable(QTableView):
             position = event.position().toPoint()
             index = self.indexAt(position)
             model = self.model()
-            if index.isValid() and isinstance(model, ProfileAppsModel):
-                app = model.app_at(index.row())
-                if app is not None and not model.is_excluded(app.id):
-                    target = not model.is_checked(app.id)
+            if index.isValid() and model is not None and hasattr(
+                model, "row_id"
+            ):
+                row = index.row()
+                item_id = model.row_id(row)
+                if item_id is not None and not model.is_row_excluded(row):
+                    target = not model.is_row_checked(row)
                     self._drag_active = True
                     self._drag_target = target
-                    self._drag_last_row = index.row()
+                    self._drag_last_row = row
                     self._drag_pos = position
                     self._drag_start_pos = position
                     self._drag_scroll_started = False
-                    self.rows_dragged.emit([app.id], target)
+                    self.rows_dragged.emit([item_id], target)
                     event.accept()
                     return
         super().mousePressEvent(event)
@@ -1648,6 +1714,384 @@ class ProfileAppsTable(QTableView):
         self._drag_scroll_started = False
         self._drag_scroll_timer.stop()
         self.drag_finished.emit()
+
+
+class ProfileAppsTable(CheckableTable):
+    """Таблица пикера профиля (Выбор / Приложение / Путь)."""
+
+    object_name = "profileAppsTable"
+    sort_column_keys = PROFILE_SORT_COLUMN_KEYS
+    default_sort = PROFILE_SORT_DEFAULTS
+
+
+class RunningAppsModel(QAbstractTableModel):
+    """Строки окна «Из запущенных и окон» с галочками и поиском.
+
+    Ключ записи — нормализованный exe и аргументы командной строки: он
+    переживает перечитывание списка. Уже добавленные строки входят в
+    ``listed_keys``, показываются приглушёнными и не отмечаются.
+    """
+
+    check_changed = Signal(str, bool)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._all_apps: list[RunningApplication] = []
+        self._excluded: set[str] = set()
+        self._checked: set[str] = set()
+        self._excluded_hint = "Уже в списке"
+        self._query = ""
+        self._sort_key = RUNNING_SORT_DEFAULTS["key"]
+        self._sort_descending = RUNNING_SORT_DEFAULTS["descending"]
+        self._sort_stale = False
+        self._apps: list[RunningApplication] = []
+
+    @staticmethod
+    def _text(value: str) -> str:
+        return (value or "").casefold().replace("ё", "е")
+
+    @staticmethod
+    def key_for(application: RunningApplication) -> str:
+        return running_app_key(application)
+
+    @property
+    def sort_key(self) -> str:
+        return self._sort_key
+
+    @property
+    def sort_descending(self) -> bool:
+        return self._sort_descending
+
+    @property
+    def sort_stale(self) -> bool:
+        return self._sort_stale
+
+    def set_items(
+        self,
+        applications: Iterable[RunningApplication],
+        *,
+        listed_keys: Iterable[str] = (),
+        keep_checked: Iterable[str] = (),
+    ) -> None:
+        apps = list(applications)
+        valid_keys = {self.key_for(app) for app in apps}
+        excluded = {
+            str(key) for key in listed_keys if str(key) in valid_keys
+        }
+        checked = {
+            str(key)
+            for key in keep_checked
+            if str(key) in valid_keys and str(key) not in excluded
+        }
+        self.beginResetModel()
+        self._all_apps = apps
+        self._excluded = excluded
+        self._checked = checked
+        self._sort_stale = False
+        self._apps = self._build_visible()
+        self.endResetModel()
+
+    def _build_visible(self) -> list[RunningApplication]:
+        if self._query:
+            apps = [
+                app
+                for app in self._all_apps
+                if self._query
+                in " ".join(
+                    (
+                        app.name,
+                        app.app_name,
+                        app.exe,
+                        app.window_title,
+                    )
+                ).casefold()
+            ]
+        else:
+            apps = list(self._all_apps)
+        text = self._text
+        reverse = not self._sort_descending
+        if self._sort_key == "check":
+            ordered = sorted(
+                apps, key=lambda app: text(app.name), reverse=reverse
+            )
+            return sorted(
+                ordered,
+                key=lambda app: self.key_for(app) in self._checked,
+                reverse=self._sort_descending,
+            )
+        if self._sort_key == "path":
+            return sorted(
+                apps,
+                key=lambda app: (text(app.exe), text(app.name)),
+                reverse=reverse,
+            )
+        if self._sort_key == "window":
+            return sorted(
+                apps,
+                key=lambda app: (
+                    text(app.window_title),
+                    text(app.name),
+                ),
+                reverse=reverse,
+            )
+        return sorted(
+            apps, key=lambda app: text(app.name), reverse=reverse
+        )
+
+    def set_filter(self, text: str) -> None:
+        query = (text or "").strip().casefold()
+        if query == self._query:
+            return
+        self.beginResetModel()
+        self._query = query
+        self._apps = self._build_visible()
+        self._sort_stale = False
+        self.endResetModel()
+
+    def set_sort(
+        self, key: str, descending: bool, *, force: bool = False
+    ) -> None:
+        if key not in RUNNING_SORT_COLUMN_KEYS.values():
+            return
+        descending = bool(descending)
+        if (
+            not force
+            and key == self._sort_key
+            and descending == self._sort_descending
+            and not self._sort_stale
+        ):
+            return
+        self.beginResetModel()
+        self._sort_key = key
+        self._sort_descending = descending
+        self._sort_stale = False
+        self._apps = self._build_visible()
+        self.endResetModel()
+
+    def item_at(self, row: int) -> RunningApplication | None:
+        if 0 <= row < len(self._apps):
+            return self._apps[row]
+        return None
+
+    def row_id(self, row: int) -> str | None:
+        app = self.item_at(row)
+        return None if app is None else self.key_for(app)
+
+    def is_row_excluded(self, row: int) -> bool:
+        key = self.row_id(row)
+        return key is not None and key in self._excluded
+
+    def is_row_checked(self, row: int) -> bool:
+        key = self.row_id(row)
+        return key is not None and key in self._checked
+
+    def checked_keys(self) -> tuple[str, ...]:
+        return tuple(
+            self.key_for(app)
+            for app in self._all_apps
+            if self.key_for(app) in self._checked
+        )
+
+    def checked_items(self) -> tuple[RunningApplication, ...]:
+        return tuple(
+            app for app in self._all_apps if self.key_for(app) in self._checked
+        )
+
+    def is_checked(self, key: str) -> bool:
+        return key in self._checked
+
+    def set_checked(self, key: str, checked: bool) -> bool:
+        valid_keys = {self.key_for(app) for app in self._all_apps}
+        if key not in valid_keys or key in self._excluded:
+            return False
+        if checked == (key in self._checked):
+            return True
+        if checked:
+            self._checked.add(key)
+        else:
+            self._checked.discard(key)
+        self._mark_selection_changed()
+        self._emit_rows_changed()
+        self.check_changed.emit(key, checked)
+        return True
+
+    def set_many_checked(
+        self, keys: Iterable[str], checked: bool
+    ) -> tuple[str, ...]:
+        valid_keys = {self.key_for(app) for app in self._all_apps}
+        changed: list[str] = []
+        for key in dict.fromkeys(str(item) for item in keys):
+            if key not in valid_keys or key in self._excluded:
+                continue
+            if checked == (key in self._checked):
+                continue
+            if checked:
+                self._checked.add(key)
+            else:
+                self._checked.discard(key)
+            changed.append(key)
+        if changed:
+            self._mark_selection_changed()
+            self._emit_rows_changed()
+        return tuple(changed)
+
+    def clear_checked(self) -> tuple[str, ...]:
+        if not self._checked:
+            return ()
+        removed = self.checked_keys()
+        self._checked.clear()
+        self._mark_selection_changed()
+        self._emit_rows_changed()
+        for key in removed:
+            self.check_changed.emit(key, False)
+        return removed
+
+    def _mark_selection_changed(self) -> None:
+        if self._sort_key == "check":
+            self._sort_stale = True
+
+    def _emit_rows_changed(self) -> None:
+        if not self._apps:
+            return
+        self.dataChanged.emit(
+            self.index(0, 0),
+            self.index(len(self._apps) - 1, len(RUNNING_TABLE_HEADERS) - 1),
+            [
+                Qt.ItemDataRole.CheckStateRole,
+                RUNNING_CHECKED_ROLE,
+            ],
+        )
+
+    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self._apps)
+
+    def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(RUNNING_TABLE_HEADERS)
+
+    def headerData(
+        self,
+        section: int,
+        orientation: Qt.Orientation,
+        role: int = Qt.ItemDataRole.DisplayRole,
+    ) -> Any:
+        if (
+            orientation == Qt.Orientation.Horizontal
+            and 0 <= section < len(RUNNING_TABLE_HEADERS)
+            and role == Qt.ItemDataRole.DisplayRole
+        ):
+            return RUNNING_TABLE_HEADERS[section]
+        return None
+
+    def data(
+        self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole
+    ) -> Any:
+        if not index.isValid() or not (0 <= index.row() < len(self._apps)):
+            return None
+        app = self._apps[index.row()]
+        key = self.key_for(app)
+        column = index.column()
+        if role == RUNNING_ITEM_ROLE:
+            return app
+        if role == RUNNING_CHECKED_ROLE:
+            return key in self._checked
+        if role == RUNNING_EXCLUDED_ROLE:
+            return key in self._excluded
+        if column == RUNNING_TABLE_CHECK:
+            if role == Qt.ItemDataRole.CheckStateRole:
+                return (
+                    Qt.CheckState.Checked
+                    if key in self._checked
+                    else Qt.CheckState.Unchecked
+                )
+            if role == Qt.ItemDataRole.TextAlignmentRole:
+                return int(Qt.AlignmentFlag.AlignCenter)
+            if (
+                role == Qt.ItemDataRole.ToolTipRole
+                and key in self._excluded
+            ):
+                return self._excluded_hint
+            return None
+        if column == RUNNING_TABLE_NAME:
+            if role in (
+                Qt.ItemDataRole.DisplayRole,
+                Qt.ItemDataRole.EditRole,
+            ):
+                return app.name
+            if role == Qt.ItemDataRole.ToolTipRole:
+                if key in self._excluded:
+                    return self._excluded_hint
+                return app.exe
+        elif column == RUNNING_TABLE_PATH:
+            if role in (
+                Qt.ItemDataRole.DisplayRole,
+                Qt.ItemDataRole.EditRole,
+            ):
+                return app.exe
+            if role == Qt.ItemDataRole.ToolTipRole:
+                return app.exe
+        elif column == RUNNING_TABLE_WINDOW:
+            if role in (
+                Qt.ItemDataRole.DisplayRole,
+                Qt.ItemDataRole.EditRole,
+            ):
+                return app.window_title
+            if role == Qt.ItemDataRole.ToolTipRole:
+                return app.window_title or None
+        return None
+
+    def flags(self, index: QModelIndex) -> Qt.ItemFlag:
+        if not index.isValid() or self.item_at(index.row()) is None:
+            return Qt.ItemFlag.NoItemFlags
+        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        if (
+            index.column() == RUNNING_TABLE_CHECK
+            and not self.is_row_excluded(index.row())
+        ):
+            flags |= Qt.ItemFlag.ItemIsUserCheckable
+        return flags
+
+    def setData(
+        self,
+        index: QModelIndex,
+        value: Any,
+        role: int = Qt.ItemDataRole.EditRole,
+    ) -> bool:
+        if (
+            not index.isValid()
+            or index.column() != RUNNING_TABLE_CHECK
+            or role != Qt.ItemDataRole.CheckStateRole
+        ):
+            return False
+        key = self.row_id(index.row())
+        if key is None:
+            return False
+        state = Qt.CheckState(value)
+        return self.set_checked(key, state == Qt.CheckState.Checked)
+
+
+class RunningAppsDelegate(ProfileAppsDelegate):
+    """Отрисовка строк импорта запущенных приложений."""
+
+    def __init__(self, view: QTableView) -> None:
+        super().__init__(
+            view,
+            item_role=RUNNING_ITEM_ROLE,
+            checked_role=RUNNING_CHECKED_ROLE,
+            excluded_role=RUNNING_EXCLUDED_ROLE,
+            check_column=RUNNING_TABLE_CHECK,
+            name_column=RUNNING_TABLE_NAME,
+            column_count=len(RUNNING_TABLE_HEADERS),
+            icon_path=lambda app: app.exe,
+        )
+
+
+class RunningAppsTable(CheckableTable):
+    """Таблица окна «Из запущенных и окон»."""
+
+    object_name = "runningAppsTable"
+    sort_column_keys = RUNNING_SORT_COLUMN_KEYS
+    default_sort = RUNNING_SORT_DEFAULTS
+    delegate_factory = RunningAppsDelegate
 
 
 class ProfileAppPickerDialog(QDialog):
@@ -2850,6 +3294,7 @@ class AppTableView(QTableView):
     drag_finished = Signal()  # отпущена ЛКМ после протяжки
     rows_range_toggled = Signal(list, bool)  # Shift+клик: id, состояние
     row_menu_requested = Signal(str, QPoint, str)  # id, точка, источник
+    scrolled = Signal()  # viewport прокрутился (оверлеи вернуть на место)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -2918,13 +3363,25 @@ class AppTableView(QTableView):
         super().resizeEvent(event)
         self._place_empty_label()
 
-    def mouseMoveEvent(self, event: Any) -> None:
-        position = event.position().toPoint()
+    def scrollContentsBy(self, dx: int, dy: int) -> None:
+        super().scrollContentsBy(dx, dy)
+        # QTableView двигает дочерние виджеты viewport() вместе с содержимым:
+        # полоса чипов должна остаться на месте, поэтому просим окно заново
+        # разложить оверлеи сразу после прокрутки.
+        self.scrolled.emit()
+
+    def update_hover_at(self, position: QPoint) -> None:
+        """Подсветить строку и действие под точкой в координатах viewport."""
+
         index, action = self._index_action(position)
         self.app_delegate.set_hover(
             index.row() if index.isValid() else -1,
             action.key if action is not None else None,
         )
+
+    def mouseMoveEvent(self, event: Any) -> None:
+        position = event.position().toPoint()
+        self.update_hover_at(position)
         if (
             self._drag_active
             and event.buttons() & Qt.MouseButton.LeftButton
@@ -3177,7 +3634,7 @@ class App(QMainWindow):
         self.controller = controller
         self.visible_ids: list[str] = []
         self._details_open = False
-        self._details_tab = "summary"
+        self._details_tab = "log"
         self._filters_open = True
         self._active_filter = "all"
         self._popup_animation: QParallelAnimationGroup | None = None
@@ -3265,17 +3722,10 @@ class App(QMainWindow):
         self.search_field.setObjectName("searchField")
         self.search_field.setProperty("focused", False)
         self.search_field.setFixedSize(SEARCH_FIELD_WIDTH, PLAQUE_HEIGHT)
+        self.search_field.setCursor(Qt.CursorShape.IBeamCursor)
         search_layout = QHBoxLayout(self.search_field)
-        search_layout.setContentsMargins(12, 2, 3, 2)
-        search_layout.setSpacing(2)
-
-        self.search_icon = QLabel()
-        self.search_icon.setObjectName("searchIcon")
-        self.search_icon.setPixmap(icons.pixmap("search", ICON_MUTED, 14))
-        self.search_icon.setFixedSize(14, 14)
-        self.search_icon.setCursor(Qt.CursorShape.IBeamCursor)
-        search_layout.addWidget(self.search_icon)
-        search_layout.addSpacing(6)
+        search_layout.setContentsMargins(6, 2, 3, 2)
+        search_layout.setSpacing(0)
 
         self.search_edit = QLineEdit()
         self.search_edit.setObjectName("searchInput")
@@ -3286,9 +3736,16 @@ class App(QMainWindow):
             "Ctrl+F — перейти к поиску, Esc — очистить."
         )
         self.search_edit.setClearButtonEnabled(True)
+        # Лупа — встроенное leading-действие самого поля: между ней и
+        # текстом нет мёртвой зоны, клик в любом месте начинает ввод.
+        self.search_action = self.search_edit.addAction(
+            icons.icon("search", ICON_MUTED, 14),
+            QLineEdit.ActionPosition.LeadingPosition,
+        )
+        self.search_action.triggered.connect(self._focus_search_field)
         self.search_edit.textChanged.connect(self._on_search)
         self.search_edit.installEventFilter(self)
-        self.search_icon.installEventFilter(self)
+        self.search_field.installEventFilter(self)
         search_layout.addWidget(self.search_edit, 1)
 
         self.add_button = round_icon_button(
@@ -3426,6 +3883,9 @@ class App(QMainWindow):
         self.table.setVerticalScrollMode(
             QAbstractItemView.ScrollMode.ScrollPerPixel
         )
+        self.table.setHorizontalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
+        )
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.setFrameShape(QFrame.Shape.NoFrame)
         self.table.verticalHeader().setVisible(False)
@@ -3480,18 +3940,21 @@ class App(QMainWindow):
         self.apply_saved_column_widths()
 
         # Таблица занимает всю доступную высоту до постоянного нижнего
-        # бара; чипы фильтров и карточка «Журнал и сводка» — pop-up'ы
-        # поверх таблицы, они не сжимают её.
+        # бара; полоса чипов и карточка «Журнал и сводка» — оверлеи внутри
+        # области строк/поверх таблицы, они не сжимают её и не закрывают
+        # полосы прокрутки.
         layout.addWidget(self.table, 1)
         self.bottom_bar = self._build_bottom_bar()
         layout.addWidget(self.bottom_bar)
-        self.filter_host = self._build_filter_dock(central)
+        self.filter_host = self._build_filter_dock(self.table.viewport())
         self.popup_host = self._build_details_popup(central)
+        self.table.scrolled.connect(self._layout_overlays)
         self.table.installEventFilter(self)
+        self.table.viewport().installEventFilter(self)
         self.bottom_bar.installEventFilter(self)
 
-        self._apply_details_state()
         self.setCentralWidget(central)
+        self._apply_details_state()
 
         self._install_shortcuts()
 
@@ -3510,24 +3973,18 @@ class App(QMainWindow):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
         row = QHBoxLayout(bar)
-        row.setContentsMargins(6, 0, 12, 0)
+        row.setContentsMargins(6, 0, 6, 0)
         row.setSpacing(8)
 
-        self.details_toggle_button = QPushButton("Журнал и сводка")
-        self.details_toggle_button.setObjectName("panelToggle")
-        self.details_toggle_button.setIconSize(QSize(12, 12))
-        self.details_toggle_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
-        self.details_toggle_button.clicked.connect(
-            self._on_details_toggled
-        )
-        row.addWidget(self.details_toggle_button)
-
-        self.refresh_button = round_icon_button(
+        self.refresh_button = QPushButton("Обновить список")
+        self.refresh_button.setObjectName("bottomRefreshButton")
+        self.refresh_button.setIcon(
             icons.icon(
-                "refresh", ICON_TEXT, disabled_color=ICON_DISABLED
-            ),
-            "Обновить список",
+                "refresh", ICON_TEXT, 14, disabled_color=ICON_DISABLED
+            )
         )
+        self.refresh_button.setIconSize(QSize(14, 14))
+        self.refresh_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
         self.refresh_button.clicked.connect(self._on_refresh)
         row.addWidget(self.refresh_button)
 
@@ -3548,23 +4005,53 @@ class App(QMainWindow):
         summary.addWidget(self.running_label)
         row.addWidget(self.summary_widget)
         row.addStretch(1)
+
+        self.details_toggle_button = QPushButton("Дополнительно")
+        self.details_toggle_button.setObjectName("panelToggle")
+        self.details_toggle_button.setIconSize(QSize(12, 12))
+        self.details_toggle_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.details_toggle_button.clicked.connect(
+            self._on_details_toggled
+        )
+        row.addWidget(self.details_toggle_button)
         return bar
 
     def _build_filter_dock(self, parent: QWidget) -> QWidget:
-        """Pop-up с чипами фильтров: без общего фона, чипы с тенью."""
+        """Полоса чипов фильтров: без общего фона, чипы с тенью.
+
+        Родитель — viewport таблицы: клики по промежуткам и пустым местам
+        проходят к строкам, а полосы прокрутки таблицы не перекрываются.
+        """
 
         host = QWidget(parent)
         host.setObjectName("overlayHost")
-        host_layout = QVBoxLayout(host)
-        host_layout.setContentsMargins(0, 0, 0, 0)
-        host_layout.setSpacing(0)
+        # Пустые места и промежутки полосы не должны «съедать» наведение:
+        # движение мыши пересчитывает строку таблицы под курсором.
+        host.setMouseTracking(True)
+        host_layout = QHBoxLayout(host)
+        host_layout.setContentsMargins(FILTER_DOCK_PADDING_X, 0, 0, 0)
+        host_layout.setSpacing(FILTER_DOCK_CLEAR_GAP)
+
+        self.filter_clear_chip = FilterClearChip()
+        self.filter_clear_chip.clicked.connect(self._on_filter_clear_clicked)
+        host_layout.addWidget(
+            self.filter_clear_chip, 0, Qt.AlignmentFlag.AlignVCenter
+        )
 
         scroll = FilterChipScroll()
         scroll.setFixedHeight(FILTER_DOCK_HEIGHT)
+        scroll.setMouseTracking(True)
+        scroll.viewport().setMouseTracking(True)
         chips = QWidget()
         chips.setObjectName("filterChips")
+        chips.setMouseTracking(True)
         chips_layout = QHBoxLayout(chips)
-        chips_layout.setContentsMargins(10, 6, 10, 8)
+        chips_layout.setContentsMargins(
+            FILTER_DOCK_PADDING_X,
+            FILTER_DOCK_PADDING_Y,
+            FILTER_DOCK_PADDING_X,
+            FILTER_DOCK_PADDING_Y,
+        )
         chips_layout.setSpacing(6)
         chips_layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
         self.filter_chips: dict[str, FilterChip] = {}
@@ -3579,12 +4066,13 @@ class App(QMainWindow):
             chips_layout.addWidget(chip)
             self.filter_chips[key] = chip
         scroll.set_content(chips)
-        host_layout.addWidget(scroll)
+        host_layout.addWidget(scroll, 1)
+
         self.filter_scroll = scroll
         return host
 
     def _build_details_popup(self, parent: QWidget) -> QWidget:
-        """Pop-up «Сводка / Журнал» над нижним баром."""
+        """Pop-up «Журнал / Сводка» над нижним баром."""
 
         host = QWidget(parent)
         host.setObjectName("overlayHost")
@@ -3607,35 +4095,34 @@ class App(QMainWindow):
         header.setObjectName("detailsHead")
         header.setFixedHeight(DETAILS_HEAD_HEIGHT)
         head = QHBoxLayout(header)
-        head.setContentsMargins(10, 0, 6, 0)
+        head.setContentsMargins(*DETAILS_HEAD_MARGINS)
         head.setSpacing(2)
 
-        self.summary_tab_button = QPushButton("Сводка")
-        self.summary_tab_button.setObjectName("detailsTab")
-        self.summary_tab_button.setCheckable(True)
-        self.summary_tab_button.setChecked(True)
-        self.summary_tab_button.setAutoExclusive(True)
-        self.summary_tab_button.setFixedHeight(DETAILS_HEAD_HEIGHT - 2)
-        self.summary_tab_button.clicked.connect(
-            lambda: self._select_details_tab("summary")
-        )
         self.log_tab_button = QPushButton("Журнал")
         self.log_tab_button.setObjectName("detailsTab")
         self.log_tab_button.setCheckable(True)
         self.log_tab_button.setAutoExclusive(True)
-        self.log_tab_button.setFixedHeight(DETAILS_HEAD_HEIGHT - 2)
+        self.log_tab_button.setFixedHeight(DETAILS_HEAD_HEIGHT)
         self.log_tab_button.clicked.connect(
             lambda: self._select_details_tab("log")
         )
-        head.addWidget(self.summary_tab_button)
+        self.summary_tab_button = QPushButton("Сводка")
+        self.summary_tab_button.setObjectName("detailsTab")
+        self.summary_tab_button.setCheckable(True)
+        self.summary_tab_button.setAutoExclusive(True)
+        self.summary_tab_button.setFixedHeight(DETAILS_HEAD_HEIGHT)
+        self.summary_tab_button.clicked.connect(
+            lambda: self._select_details_tab("summary")
+        )
         head.addWidget(self.log_tab_button)
+        head.addWidget(self.summary_tab_button)
         head.addStretch(1)
 
         self.details_close_button = QToolButton()
         self.details_close_button.setObjectName("panelClose")
-        self.details_close_button.setIcon(icons.icon("x", ICON_TEXT, 12))
-        self.details_close_button.setIconSize(QSize(12, 12))
-        self.details_close_button.setFixedSize(24, 24)
+        self.details_close_button.setIcon(icons.icon("x", ICON_TEXT, 14))
+        self.details_close_button.setIconSize(QSize(14, 14))
+        self.details_close_button.setFixedSize(30, 30)
         self.details_close_button.setToolTip("Скрыть журнал и сводку")
         self.details_close_button.clicked.connect(self._on_details_toggled)
         head.addWidget(self.details_close_button)
@@ -3644,7 +4131,7 @@ class App(QMainWindow):
         self._details_body = QWidget()
         self._details_body.setObjectName("detailsBody")
         body_layout = QVBoxLayout(self._details_body)
-        body_layout.setContentsMargins(12, 6, 12, 12)
+        body_layout.setContentsMargins(*DETAILS_BODY_MARGINS)
         body_layout.setSpacing(0)
 
         self.summary_box = SummaryPanel(PLAN_EMPTY_SELECTION_WARNING)
@@ -3675,49 +4162,74 @@ class App(QMainWindow):
         return line
 
     def _layout_overlays(self) -> None:
-        """Расположить pop-up'ы поверх таблицы, над нижним баром."""
+        """Расположить оверлеи: карточку над строками, чипы над баром/карточкой."""
 
         if getattr(self, "popup_host", None) is None:
             return
         bottom_bar = getattr(self, "bottom_bar", None)
         if bottom_bar is None:
             return
-        table_rect = self.table.geometry()
+        central = self.centralWidget()
+        viewport = self.table.viewport()
+        viewport_origin = viewport.mapTo(central, QPoint(0, 0))
+        viewport_width = viewport.width()
+        viewport_height = viewport.height()
         bar_top = bottom_bar.geometry().top()
 
-        card_width = max(
-            table_rect.width() - 2 * DETAILS_SIDE_MARGIN, 240
+        card_width = max(viewport_width, 240)
+        card_bottom = min(
+            viewport_origin.y() + viewport_height,
+            bar_top - DETAILS_POPUP_GAP,
         )
-        popup_width = card_width + 2 * DETAILS_POPUP_SHADOW_PAD
-        popup_height = DETAILS_POPUP_HEIGHT + 2 * DETAILS_POPUP_SHADOW_PAD
-        card_top = bar_top - DETAILS_POPUP_GAP - DETAILS_POPUP_HEIGHT
+        card_top = card_bottom - DETAILS_POPUP_HEIGHT
         self._popup_target = QPoint(
-            table_rect.left() + DETAILS_SIDE_MARGIN
-            - DETAILS_POPUP_SHADOW_PAD,
+            viewport_origin.x() - DETAILS_POPUP_SHADOW_PAD,
             card_top - DETAILS_POPUP_SHADOW_PAD,
         )
         if self._popup_animation is None:
             self.popup_host.setGeometry(
                 self._popup_target.x(),
                 self._popup_target.y(),
-                popup_width,
-                popup_height,
+                card_width + 2 * DETAILS_POPUP_SHADOW_PAD,
+                DETAILS_POPUP_HEIGHT + 2 * DETAILS_POPUP_SHADOW_PAD,
             )
+            self._apply_popup_mask()
 
-        filter_width = max(
-            table_rect.width() - 2 * FILTER_DOCK_SIDE_MARGIN, 200
-        )
-        filter_anchor = (
-            card_top if self._details_open else bar_top
-        ) - FILTER_DOCK_GAP - FILTER_DOCK_HEIGHT
+        if self._details_open:
+            filter_y = (
+                viewport_height
+                - DETAILS_POPUP_HEIGHT
+                - FILTER_DOCK_GAP
+                - FILTER_DOCK_HEIGHT
+            )
+        else:
+            filter_y = viewport_height - FILTER_DOCK_HEIGHT
         self.filter_host.setGeometry(
-            table_rect.left() + FILTER_DOCK_SIDE_MARGIN,
-            filter_anchor,
-            filter_width,
+            0,
+            filter_y,
+            max(viewport_width, 200),
             FILTER_DOCK_HEIGHT,
         )
         self.filter_host.raise_()
         self.popup_host.raise_()
+
+    def _apply_popup_mask(self) -> None:
+        """Оставить интерактивной только карточку, без прозрачной тени.
+
+        Иначе поле тени вокруг pop-up перехватывает мышь у полос прокрутки
+        таблицы, которые оказываются под ним.
+        """
+
+        host = getattr(self, "popup_host", None)
+        if host is None:
+            return
+        card = host.rect().adjusted(
+            DETAILS_POPUP_SHADOW_PAD,
+            DETAILS_POPUP_SHADOW_PAD,
+            -DETAILS_POPUP_SHADOW_PAD,
+            -DETAILS_POPUP_SHADOW_PAD,
+        )
+        host.setMask(QRegion(card) if card.isValid() else QRegion())
 
     def _on_overlay_resize(self) -> None:
         """Ресайз таблицы/бара: поправить pop-up'ы (анимацию завершить)."""
@@ -3737,6 +4249,13 @@ class App(QMainWindow):
             return
         self._on_overlay_resize()
         self._ensure_active_chip_visible()
+        if not getattr(self, "_initial_focus_done", False) and hasattr(
+            self, "table"
+        ):
+            # При запуске приложение не должно выглядеть так, будто
+            # пользователь уже кликнул в поиск: фокус сразу на таблице.
+            self._initial_focus_done = True
+            self.table.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _stop_popup_animation(self) -> None:
         animation = self._popup_animation
@@ -3910,6 +4429,26 @@ class App(QMainWindow):
         self._ensure_active_chip_visible()
         self._apply_filter()
 
+    def _on_filter_clear_clicked(self) -> None:
+        """Крестик-чип: вернуть фильтр «Все» и скрыть полосу чипов."""
+
+        previous_filter = self._active_filter
+        if previous_filter != "all":
+            if not self.controller.set_ui_setting("active_filter", "all"):
+                self._log("Не удалось сохранить активный фильтр")
+                return
+        if not self.controller.set_ui_setting("filters_open", False):
+            if previous_filter != "all":
+                self.controller.set_ui_setting("active_filter", previous_filter)
+            self._log("Не удалось сохранить состояние полосы фильтров")
+            return
+        self._active_filter = "all"
+        self._filters_open = False
+        self._sync_filter_chips()
+        self._apply_filters_state()
+        if previous_filter != "all":
+            self._apply_filter()
+
     # ------------------------------------------------------------ сортировка
 
     def _update_sort_indicator(self) -> None:
@@ -4032,6 +4571,25 @@ class App(QMainWindow):
         self.search_edit.setFocus()
         self.search_edit.selectAll()
 
+    def _focus_search_field(self) -> None:
+        """Нажатие на капсулу/лупу начинает ввод с конца строки."""
+
+        self.search_edit.setFocus(Qt.FocusReason.MouseFocusReason)
+        self.search_edit.end(False)
+
+    def _forward_filter_hover(self, source: QWidget, local_pos: QPoint) -> None:
+        """Передать наведение из пустого места полосы чипов таблице."""
+
+        table = getattr(self, "table", None)
+        if table is None:
+            return
+        viewport = table.viewport()
+        pos = source.mapTo(viewport, local_pos)
+        if viewport.rect().contains(pos):
+            table.update_hover_at(pos)
+        else:
+            table.app_delegate.set_hover(-1, None)
+
     def _set_search_focus(self, focused: bool) -> None:
         if getattr(self, "search_field", None) is None:
             return
@@ -4044,20 +4602,47 @@ class App(QMainWindow):
     def eventFilter(self, watched: Any, event: Any) -> bool:
         """Esc в поиске, фокус по лупе, клик мимо поля и ресайз оверлеев."""
 
+        table = getattr(self, "table", None)
         if event.type() == QEvent.Type.Resize and (
-            watched is getattr(self, "table", None)
+            watched is table
+            or (table is not None and watched is table.viewport())
             or watched is getattr(self, "bottom_bar", None)
         ):
             self._on_overlay_resize()
 
+        search_field = getattr(self, "search_field", None)
+        search_edit = getattr(self, "search_edit", None)
         if (
-            watched is getattr(self, "search_icon", None)
+            watched is search_field
             and event.type() == QEvent.Type.MouseButtonPress
+            and event.button() == Qt.MouseButton.LeftButton
         ):
-            self.search_edit.setFocus()
+            # Капсула целиком — кнопка входа в поиск: клик по её краю или
+            # промежутку фокусирует поле, как клик по самому полю.
+            self._focus_search_field()
             return True
 
-        search_edit = getattr(self, "search_edit", None)
+        filter_host = getattr(self, "filter_host", None)
+        if (
+            filter_host is not None
+            and isinstance(watched, QWidget)
+            and (watched is filter_host or filter_host.isAncestorOf(watched))
+        ):
+            event_type = event.type()
+            if event_type == QEvent.Type.MouseMove:
+                if isinstance(watched, QPushButton):
+                    self.table.app_delegate.set_hover(-1, None)
+                else:
+                    self._forward_filter_hover(
+                        watched, event.position().toPoint()
+                    )
+            elif event_type == QEvent.Type.Enter and isinstance(
+                watched, QPushButton
+            ):
+                self.table.app_delegate.set_hover(-1, None)
+            elif event_type == QEvent.Type.Leave:
+                self.table.app_delegate.set_hover(-1, None)
+
         if search_edit is not None and watched is search_edit:
             if (
                 event.type() == QEvent.Type.KeyPress
@@ -4082,7 +4667,6 @@ class App(QMainWindow):
                 watched is self.search_edit
                 or self.search_edit.isAncestorOf(watched)
                 or watched is self.search_field
-                or watched is self.search_icon
             )
         ):
             # Клик по фону, заголовку, панелям или таблице: фокус уходит

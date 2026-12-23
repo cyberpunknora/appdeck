@@ -38,7 +38,9 @@ FILTER_CHIP_SHADOW_BLUR = 10
 FILTER_CHIP_SHADOW_OFFSET_Y = 2
 FILTER_CHIP_SHADOW_ALPHA = 150
 FILTER_SCROLL_WHEEL_STEP = 96
-SUMMARY_ROW_HEIGHT = 28
+SUMMARY_COLUMN_WIDTH = 260
+SUMMARY_COLUMN_GAP = 24
+SUMMARY_ROW_HEIGHT = 26
 SUMMARY_ICON_SIZE = 16
 
 
@@ -130,6 +132,18 @@ class ProfileChip(QPushButton):
         )
 
 
+def _apply_chip_shadow(widget: QWidget) -> None:
+    """Мягкая тень под чипом, чтобы он читался поверх строк таблицы."""
+
+    shadow = QGraphicsDropShadowEffect(widget)
+    shadow.setBlurRadius(FILTER_CHIP_SHADOW_BLUR)
+    shadow.setOffset(0, FILTER_CHIP_SHADOW_OFFSET_Y)
+    color = QColor(theme.SHADOW)
+    color.setAlpha(FILTER_CHIP_SHADOW_ALPHA)
+    shadow.setColor(color)
+    widget.setGraphicsEffect(shadow)
+
+
 class FilterChip(QPushButton):
     """Чип фильтра: подпись и счётчик в скруглённой пилюле.
 
@@ -163,15 +177,7 @@ class FilterChip(QPushButton):
         self.set_active(False)
 
     def _apply_shadow(self) -> None:
-        """Мягкая тень под пилюлей, чтобы чипы читались поверх строк."""
-
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(FILTER_CHIP_SHADOW_BLUR)
-        shadow.setOffset(0, FILTER_CHIP_SHADOW_OFFSET_Y)
-        color = QColor(theme.SHADOW)
-        color.setAlpha(FILTER_CHIP_SHADOW_ALPHA)
-        shadow.setColor(color)
-        self.setGraphicsEffect(shadow)
+        _apply_chip_shadow(self)
 
     def set_count(self, count: int) -> None:
         text = str(count)
@@ -198,6 +204,23 @@ class FilterChip(QPushButton):
             max(hint.width(), layout_hint.width()),
             max(hint.height(), layout_hint.height()),
         )
+
+
+class FilterClearChip(QPushButton):
+    """Круглый чип с крестиком: сбросить фильтр и скрыть полосу чипов."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("filterClearChip")
+        self.setAccessibleName("Сбросить фильтр и скрыть чипы")
+        self.setToolTip("Сбросить фильтр и скрыть полосу чипов")
+        self.setIcon(icons.icon("x", theme.ICON_TEXT, 14))
+        self.setIconSize(QSize(14, 14))
+        self.setFixedSize(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        _apply_chip_shadow(self)
 
 
 class FilterChipScroll(QScrollArea):
@@ -262,7 +285,7 @@ class FilterChipScroll(QScrollArea):
 
 
 class SummaryColumn(QFrame):
-    """Колонка сводки: заголовок со счётчиком, подпись и список."""
+    """Колонка сводки: заголовок со счётчиком, подпись и список текстом."""
 
     def __init__(
         self,
@@ -273,23 +296,24 @@ class SummaryColumn(QFrame):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setObjectName("summaryCard")
+        self.setObjectName("summaryColumn")
+        self.setFixedWidth(SUMMARY_COLUMN_WIDTH)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 10)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
         head.setSpacing(6)
         icon_label = QLabel()
-        icon_label.setObjectName("summaryCardIcon")
+        icon_label.setObjectName("summaryColumnIcon")
         icon_label.setFixedSize(BUTTON_ICON_SIZE, BUTTON_ICON_SIZE)
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         icon_label.setPixmap(icon.pixmap(14, 14))
         self.title_label = QLabel(title)
-        self.title_label.setObjectName("summaryCardTitle")
+        self.title_label.setObjectName("summaryColumnTitle")
         self.count_label = QLabel("0")
-        self.count_label.setObjectName("summaryCardCount")
+        self.count_label.setObjectName("summaryColumnCount")
         self.count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         head.addWidget(icon_label)
         head.addWidget(self.title_label)
@@ -298,7 +322,7 @@ class SummaryColumn(QFrame):
         layout.addLayout(head)
 
         self.subtitle_label = QLabel(subtitle)
-        self.subtitle_label.setObjectName("summaryCardSubtitle")
+        self.subtitle_label.setObjectName("summaryColumnSubtitle")
         layout.addWidget(self.subtitle_label)
 
         self.list = QListWidget()
@@ -322,7 +346,9 @@ class SummaryColumn(QFrame):
 
         self.empty_label = QLabel(empty_text)
         self.empty_label.setObjectName("summaryEmpty")
-        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
         self.empty_label.setWordWrap(True)
         layout.addWidget(self.empty_label, 1)
         self.set_items([])
@@ -364,7 +390,7 @@ class SummaryPanel(QWidget):
         self.columns = QWidget()
         columns_layout = QHBoxLayout(self.columns)
         columns_layout.setContentsMargins(0, 0, 0, 0)
-        columns_layout.setSpacing(10)
+        columns_layout.setSpacing(SUMMARY_COLUMN_GAP)
         self.open_column = SummaryColumn(
             "Откроется",
             icons.icon("play", theme.ICON_RUNNING, 14),
@@ -377,8 +403,9 @@ class SummaryPanel(QWidget):
             "При нажатии на СТОП",
             "Среди выбранных нет запущенных",
         )
-        columns_layout.addWidget(self.open_column, 1)
-        columns_layout.addWidget(self.close_column, 1)
+        columns_layout.addWidget(self.open_column)
+        columns_layout.addWidget(self.close_column)
+        columns_layout.addStretch(1)
         layout.addWidget(self.columns, 1)
         self.set_empty(True)
 

@@ -308,13 +308,13 @@ class NormalizeSettingsTest(StorageTestBase):
     def test_sort_defaults_and_validates(self) -> None:
         self.assertEqual(
             normalize_settings({})["ui"]["sort"],
-            {"key": "status", "descending": True},
+            {"key": "name", "descending": True},
         )
         for bogus in (None, 5, "name", ["status"]):
             with self.subTest(raw=bogus):
                 self.assertEqual(
                     normalize_settings({"ui": {"sort": bogus}})["ui"]["sort"],
-                    {"key": "status", "descending": True},
+                    {"key": "name", "descending": True},
                 )
         for key in ("name", "status", "check", "path"):
             with self.subTest(key=key):
@@ -336,7 +336,38 @@ class NormalizeSettingsTest(StorageTestBase):
             normalize_settings(
                 {"ui": {"sort": {"key": "bogus", "descending": "да"}}}
             )["ui"]["sort"],
-            {"key": "status", "descending": True},
+            {"key": "name", "descending": True},
+        )
+
+    def test_old_schema_status_default_migrates_to_name_once(self) -> None:
+        old = normalize_settings(
+            {
+                "schema_version": 1,
+                "ui": {"sort": {"key": "status", "descending": True}},
+            }
+        )
+        self.assertEqual(
+            old["ui"]["sort"], {"key": "name", "descending": True}
+        )
+        self.assertEqual(old["schema_version"], SETTINGS_SCHEMA_VERSION)
+
+        explicit = normalize_settings(
+            {
+                "schema_version": 2,
+                "ui": {"sort": {"key": "status", "descending": True}},
+            }
+        )
+        self.assertEqual(
+            explicit["ui"]["sort"], {"key": "status", "descending": True}
+        )
+        custom = normalize_settings(
+            {
+                "schema_version": 1,
+                "ui": {"sort": {"key": "status", "descending": False}},
+            }
+        )
+        self.assertEqual(
+            custom["ui"]["sort"], {"key": "status", "descending": False}
         )
 
     def test_sort_pinned_obsolete_setting_is_dropped(self) -> None:

@@ -210,6 +210,10 @@ QSS = """
         border: 1px solid %(border)s;
         border-radius: 18px;
     }
+    QFrame#searchField:hover {
+        background: %(surface_hover)s;
+        border-color: %(border_strong)s;
+    }
     QFrame#searchField[focused="true"] {
         border-color: %(accent)s;
     }
@@ -219,9 +223,6 @@ QSS = """
         border-radius: 0;
         padding: 0;
         min-height: 0;
-    }
-    QLabel#searchIcon {
-        background: transparent;
     }
     QLineEdit#inlineRenameEditor {
         border: 1px solid %(accent)s;
@@ -335,21 +336,28 @@ QSS = """
         background: transparent;
         color: %(text_disabled)s;
     }
-    QPushButton#filtersToggle, QPushButton#panelToggle {
+    QPushButton#filtersToggle, QPushButton#panelToggle,
+    QPushButton#bottomRefreshButton {
         background: transparent;
         border: 1px solid transparent;
         border-radius: 16px;
         color: %(text)s;
         padding: 0 12px;
     }
-    QPushButton#filtersToggle:hover, QPushButton#panelToggle:hover {
+    QPushButton#filtersToggle:hover, QPushButton#panelToggle:hover,
+    QPushButton#bottomRefreshButton:hover {
         background: %(surface_hover)s;
     }
-    QPushButton#filtersToggle:pressed, QPushButton#panelToggle:pressed {
+    QPushButton#filtersToggle:pressed, QPushButton#panelToggle:pressed,
+    QPushButton#bottomRefreshButton:pressed {
         background: %(surface_pressed)s;
     }
     QPushButton#filtersToggle:checked, QPushButton#panelToggle:checked {
         background: %(surface_hover)s;
+    }
+    QPushButton#bottomRefreshButton:disabled {
+        background: transparent;
+        color: %(text_disabled)s;
     }
     QWidget#overlayHost {
         background: transparent;
@@ -411,36 +419,28 @@ QSS = """
         background: transparent;
         border: none;
     }
-    QWidget#summaryPanel {
+    QWidget#summaryPanel, QFrame#summaryColumn {
         background: transparent;
+        border: none;
     }
-    QFrame#summaryCard {
-        background: %(surface_alt)s;
-        border: 1px solid %(border)s;
-        border-radius: 10px;
-    }
-    QLabel#summaryCardTitle {
+    QLabel#summaryColumnTitle {
         color: %(text)s;
         font-size: 10pt;
         font-weight: 600;
     }
-    QLabel#summaryCardSubtitle {
+    QLabel#summaryColumnSubtitle {
         color: %(text_muted)s;
         font-size: 9pt;
     }
-    QLabel#summaryCardCount {
-        background: %(surface_hover)s;
+    QLabel#summaryColumnCount {
         color: %(text_muted)s;
-        border-radius: 9px;
-        padding: 1px 7px;
         font-size: 9pt;
         font-weight: 600;
     }
     QListWidget#summaryList {
-        background: %(surface)s;
-        border: 1px solid %(border)s;
-        border-radius: 8px;
-        padding: 2px;
+        background: transparent;
+        border: none;
+        padding: 0;
         color: %(text)s;
         outline: none;
     }
@@ -454,7 +454,7 @@ QSS = """
     QLabel#summaryEmpty {
         color: %(text_muted)s;
         font-style: italic;
-        padding: 6px;
+        padding: 0;
     }
     QLabel#summaryEmptyState {
         color: %(yellow)s;
@@ -493,6 +493,23 @@ QSS = """
         background: %(selection_bg)s;
         border-color: %(accent)s;
         color: %(accent)s;
+    }
+    QPushButton#filterClearChip {
+        background: %(surface_alt)s;
+        border: 1px solid %(border)s;
+        border-radius: 15px;
+        padding: 0;
+        min-width: 28px;
+        max-width: 28px;
+        min-height: 28px;
+        max-height: 28px;
+    }
+    QPushButton#filterClearChip:hover {
+        background: %(surface_hover)s;
+        border-color: %(border_strong)s;
+    }
+    QPushButton#filterClearChip:pressed {
+        background: %(surface_pressed)s;
     }
     QLabel#filterChipCaption {
         background: transparent;

@@ -19,7 +19,7 @@ BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = BASE_DIR / "settings.json"
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 
-SETTINGS_SCHEMA_VERSION = 1
+SETTINGS_SCHEMA_VERSION = 2
 
 # Ширины колонок: пользователь может менять каждую перетаскиванием.
 # В умолчаниях оставлен запас под шеврон сортировки в заголовке.
@@ -32,9 +32,9 @@ COLUMN_WIDTH_DEFAULTS: dict[str, int] = {
 MIN_COLUMN_WIDTH = 40
 MAX_COLUMN_WIDTH = 4000
 
-# Сортировка списка: ключ колонки и направление. По умолчанию — состояние:
-# больше активных статусов сверху (шеврон вниз).
-SORT_DEFAULTS: dict[str, Any] = {"key": "status", "descending": True}
+# Сортировка списка: ключ колонки и направление. По умолчанию — приложение
+# по алфавиту (шеврон вниз).
+SORT_DEFAULTS: dict[str, Any] = {"key": "name", "descending": True}
 SORT_KEYS: tuple[str, ...] = ("name", "status", "check", "path")
 
 # Настройки интерфейса: ключ → безопасное умолчание. Тип умолчания задаёт
@@ -403,8 +403,8 @@ def normalize_filter_key(value: Any) -> str:
 def normalize_sort(value: Any) -> dict[str, Any]:
     """Сортировка списка: известный ключ и булево направление.
 
-    Мусор в файле настроек заменяется умолчанием: состояние, больше
-    активных статусов сверху (шеврон вниз).
+    Мусор в файле настроек заменяется умолчанием: приложение по алфавиту
+    (шеврон вниз).
     """
 
     sort = dict(SORT_DEFAULTS)
@@ -429,6 +429,12 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     """
 
     normalized = dict(data)
+    raw_version = normalized.get("schema_version")
+    old_schema = (
+        not isinstance(raw_version, int)
+        or isinstance(raw_version, bool)
+        or raw_version < 2
+    )
 
     raw_ui = normalized.get("ui")
     ui = dict(raw_ui) if isinstance(raw_ui, dict) else {}
@@ -459,7 +465,17 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         raw_widths = None
     ui["column_widths"] = normalize_column_widths(raw_widths)
     ui["active_filter"] = normalize_filter_key(ui.get("active_filter"))
-    ui["sort"] = normalize_sort(ui.get("sort"))
+    raw_sort = ui.get("sort")
+    if (
+        old_schema
+        and isinstance(raw_sort, dict)
+        and raw_sort.get("key") == "status"
+        and raw_sort.get("descending") is True
+    ):
+        # Схема 1 хранила прежнее умолчание (сортировка по состоянию).
+        # Один раз переводим его на новое умолчание — по приложению.
+        raw_sort = dict(SORT_DEFAULTS)
+    ui["sort"] = normalize_sort(raw_sort)
     ui["geometry"] = normalize_geometry(ui.get("geometry"))
     normalized["ui"] = ui
 
