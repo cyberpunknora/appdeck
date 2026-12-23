@@ -11,7 +11,7 @@ Python 3.14, PySide6-Essentials 6.12.1, psutil 7.2.2, pywin32 312, Tkinter (`ttk
 - `gui_qt.py` — Qt UI: `AppTableModel`, таблица/delegate, шапка, фильтры, нижний бар, pop-up «Журнал/Сводка», диалоги; без бизнес-логики.
 - `ui/` — визуальный слой: `icons.py`, `app_icons.py` (иконки приложений, LRU), `widgets.py` (`FilterChip`, `FilterClearChip`, `FilterChipScroll`, `SummaryPanel`, капсулы); `theme.py` — тёмная тема (токены, `QPalette`, общий QSS); светлая/переключатель — шаг 18.
 - `gui.py` — запасной Tkinter-UI; не развивается.
-- `controller.py` — состояние и сценарии: СТАРТ/СТОП, dry-run, статусы, сортировка, поиск, профили (`Profile`, CRUD, очистка id, событие `profiles`), фоновый снимок процессов.
+- `controller.py` — состояние и сценарии: СТАРТ/СТОП, dry-run, статусы, сортировка, поиск (`count_visible`), профили (`Profile`, CRUD, очистка id, событие `profiles`), фоновый снимок процессов, `prefill_from_cache()`, `_SettingsWriter` (коалесценция `settings.json` при `deferred_saves=True`, `schedule_settings_save`/`flush_settings`).
 - `app_control.py` — модель приложения (`AppInfo`, включая `icon_path` из ярлыка), запуск/закрытие, защита, планировщики действий.
 - `discovery.py` — источники приложений, фильтрация, дедупликация, кэш (`CACHE_VERSION = 13`, `icon_path` из `IconLocation`).
 - `elevation.py` — запуск с повышением прав (UAC-помощник).
@@ -40,5 +40,6 @@ $env:QT_QPA_PLATFORM = "offscreen"
 - Цвета, отступы, шрифты — только из `ui/theme.py`; литералы цветов в `gui_qt.py` запрещены. Новые иконки — в `assets/icons/` (без `QIcon.fromTheme`).
 - Статусы/профили/UI — в `settings.json` (`app_state` по `AppInfo.id`, `profiles`, `ui`), не в `apps.json` и не в git. `apps_cache.json`, `settings.json`, `app.log` генерируются. При изменении `AppInfo`/правил защиты повышать `CACHE_VERSION`.
 - Tkinter не развивается: новые функции только в Qt. Зависимости без подтверждения не добавлять.
+- Быстродействие (16.5a сделано 2026-12-24; 16.5b и шаг 20 — впереди): главный поток ≤ 8–10 мс/действие; старт до первого кадра с таблицей ~0.6–1.0 с (сейчас ~0.7 с с таблицей из кэша); снимок < 8 мс на 500 приложениях (3.8 мс); 20 быстрых кликов/фильтров без задержки > ~30 мс/действие. `main.py` для Qt — `deferred_saves=True`, запись через `_SettingsWriter` и `flush_settings()` на выходе; синхронный `save_settings()` только для откатов/Tk/тестов. `prefill_from_cache()` до `show()`, события Qt — таймер 16 мс, поиск — debounce 140 мс, `fit_columns` — только смена исходного списка/видимость колонок, `set_running`/`refresh_checks`/`_invalidate_rows` — точечно, счётчики кэшируются/коалесцируются, протяжка обновляет счётчики при отпускании, снимок в фоне — 12 с. Иконки не грузить в `paint()` (16.5b). Подробности — `docs/ARCHITECTURE.md` раздел 13.
 
 Полные правила — `AGENTS.md`; протоколы и детали — `docs/ARCHITECTURE.md`.

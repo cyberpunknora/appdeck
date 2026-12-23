@@ -165,9 +165,13 @@ class FakeController:
         self.plan = PlanPreview()
         self.profiles: list[Profile] = []
         self._profile_counter = 0
+        self.prefill_result = False
 
     def start(self) -> bool:
         return False
+
+    def prefill_from_cache(self) -> bool:
+        return self.prefill_result
 
     def visible_apps(
         self,
@@ -196,6 +200,14 @@ class FakeController:
             for app in apps
             if app_matches_search(app, text, operators, running)
         ]
+
+    def count_visible(
+        self,
+        query: str = "",
+        filter_key: str | None = None,
+        running_ids: Iterable[str] = (),
+    ) -> int:
+        return len(self.visible_apps(query, filter_key, running_ids))
 
     def set_app_status(self, app_id: str, key: str, value: bool) -> bool:
         self.status_changes.append((app_id, key, value))
@@ -682,6 +694,9 @@ class GuiQtTest(unittest.TestCase):
         self.assertFalse(hasattr(self.window.model, "group_at"))
 
         self.window.search_edit.setText("блок")
+        self.assertTrue(self.window._search_timer.isActive())
+        self.assertEqual(self.window.model.rowCount(), 2)
+        self.window._flush_search()
         self.assertEqual(self.window.model.rowCount(), 1)
         row = self.window.model.app_row("one")
         assert row is not None
@@ -691,6 +706,7 @@ class GuiQtTest(unittest.TestCase):
         )
 
         self.window.search_edit.clear()
+        self.window._flush_search()
         self.assertEqual(self.window.model.rowCount(), 2)
         self.assertTrue(self.window.table.empty_label.isHidden())
 
@@ -743,11 +759,75 @@ class GuiQtTest(unittest.TestCase):
             self.window.model.running_ids, {"one", "two"}
         )
 
+    def test_window_prefills_from_cache_before_events(self) -> None:
+        self.controller.prefill_result = True
+        window = App(self.controller)  # type: ignore[arg-type]
+        self.addCleanup(window.deleteLater)
+        try:
+            self.assertEqual(window.model.rowCount(), 2)
+            self.assertEqual(window.visible_ids, ["two", "one"])
+            self.assertTrue(window.table.empty_label.isHidden())
+        finally:
+            window.close()
+
+    def test_unchanged_snapshot_skips_extra_updates(self) -> None:
+        self.window._apply_filter()
+        snapshot = ProcessSnapshot(names={"demo.exe"})
+        self.window._on_snapshot(snapshot)
+        self.assertEqual(self.window.model.running_ids, {"one", "two"})
+        with (
+            patch.object(self.window, "_sync_filter_chips") as chips,
+            patch.object(self.window, "_update_summary") as summary,
+            patch.object(self.window, "_schedule_plan_update") as plan,
+        ):
+            self.window._on_snapshot(ProcessSnapshot(names={"demo.exe"}))
+        chips.assert_not_called()
+        summary.assert_not_called()
+        plan.assert_not_called()
+        self.assertEqual(self.window.model.running_ids, {"one", "two"})
+
+    def test_model_set_running_emits_only_changed_rows(self) -> None:
+        model = self.window.model
+        model.set_apps(APPS)
+        calls: list[tuple[int, int]] = []
+        model.dataChanged.connect(
+            lambda top, bottom, _roles: calls.append(
+                (top.row(), bottom.row())
+            )
+        )
+
+        model.set_running({"one"})
+        self.assertEqual(calls, [(0, 0)])
+
+        calls.clear()
+        model.set_running({"one"})
+        self.assertEqual(calls, [])
+
+    def test_snapshot_timer_slows_when_window_hidden(self) -> None:
+        self.window.show()
+        self.application.processEvents()
+        self.assertEqual(
+            self.window.snapshot_timer.interval(), 3000
+        )
+
+        self.window.hide()
+        self.application.processEvents()
+        self.assertEqual(
+            self.window.snapshot_timer.interval(), 12000
+        )
+
+        self.window.show()
+        self.application.processEvents()
+        self.assertEqual(
+            self.window.snapshot_timer.interval(), 3000
+        )
+
     def test_empty_search_shows_hint(self) -> None:
         self.window._apply_filter()
         self.assertTrue(self.window.table.empty_label.isHidden())
 
         self.window.search_edit.setText("нет такого приложения")
+        self.window._flush_search()
         self.assertEqual(self.window.model.rowCount(), 0)
         self.assertFalse(self.window.table.empty_label.isHidden())
         self.assertIn(
@@ -756,6 +836,7 @@ class GuiQtTest(unittest.TestCase):
         )
 
         self.window.search_edit.clear()
+        self.window._flush_search()
         self.assertEqual(self.window.model.rowCount(), 2)
         self.assertTrue(self.window.table.empty_label.isHidden())
 
@@ -763,10 +844,12 @@ class GuiQtTest(unittest.TestCase):
         self.window._apply_filter()
 
         self.window.search_edit.setText("no-such-folder")
+        self.window._flush_search()
         self.assertEqual(self.window.visible_ids, ["two"])
         self.assertEqual(self.window.found_label.text(), "Найдено: 1")
 
         self.window.search_edit.setText("DEMO.EXE")
+        self.window._flush_search()
         self.assertEqual(self.window.visible_ids, ["two", "one"])
         self.assertEqual(self.window.found_label.text(), "Найдено: 2")
 
@@ -2142,6 +2225,7 @@ class FilterChipsTest(unittest.TestCase):
 
     def test_found_label_follows_filter_and_search(self) -> None:
         self.window.search_edit.setText("Chrome")
+        self.window._flush_search()
         self.assertEqual(self._visible_ids(), ["fav"])
         self.assertEqual(self.window.found_label.text(), "Найдено: 1")
 
@@ -2154,6 +2238,7 @@ class FilterChipsTest(unittest.TestCase):
         self.assertEqual(self.window.found_label.text(), "Найдено: 1")
 
         self.window.search_edit.setText("нет такого")
+        self.window._flush_search()
         self.assertEqual(self._visible_ids(), [])
         self.assertEqual(self.window.found_label.text(), "Найдено: 0")
         self.assertIn(
@@ -2162,17 +2247,21 @@ class FilterChipsTest(unittest.TestCase):
         )
 
         self.window.search_edit.clear()
+        self.window._flush_search()
         self.assertEqual(self.window.found_label.text(), "Найдено: 1")
 
     def test_search_operators_in_qt(self) -> None:
         self.window.search_edit.setText("is:hidden")
+        self.window._flush_search()
         self.assertEqual(self._visible_ids(), ["hid"])
 
         self.window.search_edit.setText("IS:FAVORITE ch")
+        self.window._flush_search()
         self.assertEqual(self._visible_ids(), ["fav"])
 
         self.window._on_filter_clicked("hidden")
         self.window.search_edit.setText("is:favorite")
+        self.window._flush_search()
         self.assertEqual(self._visible_ids(), [])
         self.assertIn(
             "Ничего не найдено",
@@ -2180,10 +2269,12 @@ class FilterChipsTest(unittest.TestCase):
         )
 
         self.window.search_edit.setText("is:hidden")
+        self.window._flush_search()
         self.assertEqual(self._visible_ids(), ["hid"])
 
         self.window._on_filter_clicked("all")
         self.window.search_edit.clear()
+        self.window._flush_search()
         self.assertNotIn("hid", self._visible_ids())
 
     def test_counts_recalculate_after_status_change(self) -> None:
@@ -3266,6 +3357,21 @@ class PlanPanelTest(unittest.TestCase):
         self.assertTrue(self.window.plan_timer.isActive())
         self.assertTrue(self.window.plan_timer.isSingleShot())
         self.assertEqual(self.window.plan_timer.interval(), 275)
+
+    def test_summary_reuses_items_when_plan_unchanged(self) -> None:
+        alpha = self.controller.apps[0]
+        self.controller.plan = self._preview(
+            open_items=[alpha], close_items=[]
+        )
+        self.window._update_plan_panel()
+        column = self.window.summary_box.open_column
+        first_item = column.list.item(0)
+        self.assertIsNotNone(first_item)
+
+        self.window._update_plan_panel()
+
+        self.assertIs(column.list.item(0), first_item)
+        self.assertEqual(column.list.count(), 1)
 
 
 

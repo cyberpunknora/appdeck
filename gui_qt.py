@@ -137,6 +137,10 @@ MIN_COLUMN_WIDTH = 40
 COLUMN_WIDTH_SAVE_DELAY_MS = 500
 SORT_SAVE_DELAY_MS = 200
 SELECTION_SAVE_DELAY_MS = 250
+SEARCH_DEBOUNCE_MS = 140
+EVENT_POLL_INTERVAL_MS = 16
+SNAPSHOT_ACTIVE_INTERVAL_MS = 3000
+SNAPSHOT_BACKGROUND_INTERVAL_MS = 12000
 # Протяжка с зажатой ЛКМ у края таблицы: автопрокрутка идёт по таймеру,
 # не дожидаясь следующего движения мыши, и по пикселям (ScrollPerPixel).
 DRAG_SCROLL_INTERVAL_MS = 16
@@ -2754,16 +2758,32 @@ class AppTableModel(QAbstractTableModel):
         )
 
     def refresh_checks(self, app_ids: Iterable[str]) -> None:
-        """Перерисовать галочки пачки строк одним сигналом (протяжка)."""
+        """Перерисовать галочки только изменившихся строк (группами подряд)."""
 
+        wanted = set(app_ids)
+        if not wanted:
+            return
         rows = [
-            row for app_id in app_ids if (row := self.app_row(app_id)) is not None
+            row
+            for row, app in enumerate(self.apps)
+            if app.id in wanted
         ]
         if not rows:
             return
+        start = previous = rows[0]
+        for row in rows[1:]:
+            if row == previous + 1:
+                previous = row
+                continue
+            self.dataChanged.emit(
+                self.index(start, COLUMN_CHECK),
+                self.index(previous, COLUMN_CHECK),
+                [Qt.ItemDataRole.CheckStateRole],
+            )
+            start = previous = row
         self.dataChanged.emit(
-            self.index(min(rows), COLUMN_CHECK),
-            self.index(max(rows), COLUMN_CHECK),
+            self.index(start, COLUMN_CHECK),
+            self.index(previous, COLUMN_CHECK),
             [Qt.ItemDataRole.CheckStateRole],
         )
 
@@ -2790,20 +2810,41 @@ class AppTableModel(QAbstractTableModel):
     def set_running(self, running_ids: set[str]) -> bool:
         """Запомнить запущенные. True — набор изменился."""
 
-        if running_ids == self.running_ids:
+        new_ids = set(running_ids)
+        if new_ids == self.running_ids:
             return False
-        self.running_ids = set(running_ids)
+        old_ids = self.running_ids
+        self.running_ids = new_ids
         if not self.apps:
             return True
+        roles = [
+            Qt.ItemDataRole.DisplayRole,
+            Qt.ItemDataRole.ForegroundRole,
+            Qt.ItemDataRole.ToolTipRole,
+            RUNNING_ROLE,
+        ]
+        changed_rows = [
+            row
+            for row, app in enumerate(self.apps)
+            if (app.id in old_ids) != (app.id in new_ids)
+        ]
+        if not changed_rows:
+            return True
+        start = previous = changed_rows[0]
+        for row in changed_rows[1:]:
+            if row == previous + 1:
+                previous = row
+                continue
+            self.dataChanged.emit(
+                self.index(start, 0),
+                self.index(previous, len(HEADERS) - 1),
+                roles,
+            )
+            start = previous = row
         self.dataChanged.emit(
-            self.index(0, 0),
-            self.index(len(self.apps) - 1, len(HEADERS) - 1),
-            [
-                Qt.ItemDataRole.DisplayRole,
-                Qt.ItemDataRole.ForegroundRole,
-                Qt.ItemDataRole.ToolTipRole,
-                RUNNING_ROLE,
-            ],
+            self.index(start, 0),
+            self.index(previous, len(HEADERS) - 1),
+            roles,
         )
         return True
 
@@ -3714,12 +3755,35 @@ class App(QMainWindow):
         self._undo_stack: list[StatusSnapshot] = []
         self._redo_stack: list[StatusSnapshot] = []
         self._last_snapshot: ProcessSnapshot | None = None
+        self._applied_search_text = ""
+        self._column_widths_custom = False
+        self._columns_fit_pending = False
+        self._fit_source_signature: tuple[str, ...] | None = None
+        self._chip_counts: dict[str, int] = {}
+        self._counts_signature: tuple[Any, ...] | None = None
+        self._selection_summary_signature: tuple[Any, ...] | None = None
+        self._clear_button_state: tuple[Any, ...] | None = None
+        self._start_button_state: tuple[Any, ...] | None = None
+        self._stop_button_state: tuple[Any, ...] | None = None
+        self._history_buttons_state: tuple[Any, ...] | None = None
+        self._summary_labels_state: tuple[Any, ...] | None = None
+        self._refresh_tooltip_state: tuple[Any, ...] | None = None
+        self._plan_signature: Any = None
+        self._empty_text_current: str | None = None
 
         self.setWindowTitle("App Opener")
         self.resize(1120, 760)
         self.setMinimumSize(760, 560)
 
         self._build_ui()
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(SEARCH_DEBOUNCE_MS)
+        self._search_timer.timeout.connect(self._apply_search)
+        self._counts_timer = QTimer(self)
+        self._counts_timer.setSingleShot(True)
+        self._counts_timer.setInterval(0)
+        self._counts_timer.timeout.connect(self._update_counts)
         self._sync_profiles()
         application = QApplication.instance()
         if application is not None:
@@ -3729,6 +3793,7 @@ class App(QMainWindow):
         self._restore_geometry()
         self._apply_theme()
         self._apply_ui_settings()
+        self._prefill_from_cache()
         self._update_counts()
         self._update_summary()
         self._update_history_buttons()
@@ -3739,12 +3804,12 @@ class App(QMainWindow):
         self._update_refresh_tooltip()
 
         self.event_timer = QTimer(self)
-        self.event_timer.setInterval(100)
+        self.event_timer.setInterval(EVENT_POLL_INTERVAL_MS)
         self.event_timer.timeout.connect(self._poll_events)
         self.event_timer.start()
 
         self.snapshot_timer = QTimer(self)
-        self.snapshot_timer.setInterval(3000)
+        self.snapshot_timer.setInterval(SNAPSHOT_ACTIVE_INTERVAL_MS)
         self.snapshot_timer.timeout.connect(self._refresh_statuses)
         self.snapshot_timer.start()
 
@@ -4322,8 +4387,22 @@ class App(QMainWindow):
             self._set_popup_opacity(1.0)
         self._layout_overlays()
 
+    def _update_snapshot_interval(self) -> None:
+        timer = getattr(self, "snapshot_timer", None)
+        if timer is None:
+            return
+        active = self.isVisible() and not self.isMinimized()
+        interval = (
+            SNAPSHOT_ACTIVE_INTERVAL_MS
+            if active
+            else SNAPSHOT_BACKGROUND_INTERVAL_MS
+        )
+        if timer.interval() != interval:
+            timer.setInterval(interval)
+
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
+        self._update_snapshot_interval()
         if getattr(self, "popup_host", None) is None:
             return
         self._on_overlay_resize()
@@ -4335,6 +4414,15 @@ class App(QMainWindow):
             # пользователь уже кликнул в поиск: фокус сразу на таблице.
             self._initial_focus_done = True
             self.table.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def hideEvent(self, event: Any) -> None:
+        super().hideEvent(event)
+        self._update_snapshot_interval()
+
+    def changeEvent(self, event: Any) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._update_snapshot_interval()
 
     def _stop_popup_animation(self) -> None:
         animation = self._popup_animation
@@ -4466,11 +4554,26 @@ class App(QMainWindow):
         """Обновить счётчики и активность чипов по данным контроллера."""
 
         running = self.model.running_ids
+        counter = getattr(self.controller, "count_visible", None)
+        counts_changed = False
         for key, chip in self.filter_chips.items():
-            count = len(self.controller.visible_apps("", key, running))
+            if callable(counter):
+                count = counter("", key, running)
+            else:
+                count = len(
+                    self.controller.visible_apps("", key, running)
+                )
+            if self._chip_counts.get(key) != count:
+                self._chip_counts[key] = count
+                counts_changed = True
             chip.set_count(count)
             chip.set_active(key == self._active_filter)
-        self.filter_scroll.refresh_content()
+        if counts_changed:
+            self.filter_scroll.refresh_content()
+
+    def _sync_chip_active(self) -> None:
+        for key, chip in self.filter_chips.items():
+            chip.set_active(key == self._active_filter)
 
     def _ensure_active_chip_visible(self) -> None:
         if not self._filters_open or not self.filter_host.isVisible():
@@ -4496,17 +4599,17 @@ class App(QMainWindow):
         if key not in self.filter_chips:
             return
         if key == self._active_filter:
-            self._sync_filter_chips()
+            self._sync_chip_active()
             self._ensure_active_chip_visible()
             return
         if not self.controller.set_ui_setting("active_filter", key):
-            self._sync_filter_chips()
+            self._sync_chip_active()
             self._log("Не удалось сохранить активный фильтр")
             return
         self._active_filter = key
-        self._sync_filter_chips()
+        self._sync_chip_active()
         self._ensure_active_chip_visible()
-        self._apply_filter()
+        self._apply_filter(sync_chips=False)
 
     def _on_filter_clear_clicked(self) -> None:
         """Крестик-чип: вернуть фильтр «Все» и скрыть полосу чипов."""
@@ -4523,10 +4626,10 @@ class App(QMainWindow):
             return
         self._active_filter = "all"
         self._filters_open = False
-        self._sync_filter_chips()
+        self._sync_chip_active()
         self._apply_filters_state()
         if previous_filter != "all":
-            self._apply_filter()
+            self._apply_filter(sync_chips=False)
 
     # ------------------------------------------------------------ сортировка
 
@@ -4571,7 +4674,6 @@ class App(QMainWindow):
         self.model.set_apps(apps)
         self._sort_stale = False
         self._restore_current_and_scroll(current, scroll)
-        self._sync_view_selection()
 
     def _mark_state_changed(
         self, keys: tuple[str, ...] = ("check", "status")
@@ -4804,7 +4906,14 @@ class App(QMainWindow):
 
     def _handle_event(self, event: ControllerEvent) -> None:
         if event.kind == "apps":
-            self._apply_filter(take_snapshot=True)
+            payload = event.payload
+            source = payload if isinstance(payload, list) else self.controller.apps
+            signature = tuple(str(app.id) for app in source)
+            source_changed = signature != self._fit_source_signature
+            self._fit_source_signature = signature
+            self._apply_filter(
+                take_snapshot=True, fit_columns=source_changed
+            )
         elif event.kind == "result":
             self._on_result(event.payload)
         elif event.kind == "error":
@@ -4834,20 +4943,23 @@ class App(QMainWindow):
             return
         self._last_snapshot = snapshot
         apps = self.controller.apps
-        changed = self.model.set_running(
-            {
-                app.id
-                for app in apps
-                if snapshot.matches(app, apps)
-            }
-        )
+        running_ids = {
+            app.id
+            for app in apps
+            if snapshot.matches(app, apps)
+        }
+        if running_ids == self.model.running_ids:
+            return
+        changed = self.model.set_running(running_ids)
+        if not changed:
+            return
         self._sync_filter_chips()
         self._update_summary()
+        self._update_counts()
         self._schedule_plan_update()
-        if changed:
-            self._mark_state_changed(("status",))
-            if self._active_filter == "running":
-                self._apply_filter(sort=False)
+        self._mark_state_changed(("status",))
+        if self._active_filter == "running":
+            self._apply_filter(sort=False)
 
     def _on_app_action(self, payload: dict[str, Any]) -> None:
         """Занятость и результат быстрого действия над одной строкой."""
@@ -5098,12 +5210,31 @@ class App(QMainWindow):
         self._log(f"Профиль удалён: {profile.name}")
         return True
 
+    def _prefill_from_cache(self) -> bool:
+        """Показать приложения из кэша до первого кадра (если доступно)."""
+
+        prefill = getattr(self.controller, "prefill_from_cache", None)
+        if not callable(prefill):
+            return False
+        try:
+            loaded = bool(prefill())
+        except Exception:
+            LOG.exception("Ошибка предзаполнения списка из кэша")
+            return False
+        if loaded:
+            self._fit_source_signature = tuple(
+                app.id for app in self.controller.apps
+            )
+            self._apply_filter(fit_columns=True)
+        return loaded
+
     def _apply_filter(
         self,
         *,
         take_snapshot: bool = False,
         sync_chips: bool = True,
         sort: bool = True,
+        fit_columns: bool = False,
     ) -> None:
         """Перестроить плоский список по фильтру и поиску, обновить сводку.
 
@@ -5116,9 +5247,13 @@ class App(QMainWindow):
             self._refresh_running()
         current = self._current_app()
         scroll = self.table.verticalScrollBar().value()
+        query = self.search_edit.text()
+        if hasattr(self, "_search_timer"):
+            self._search_timer.stop()
+        self._applied_search_text = query
 
         apps = self.controller.visible_apps(
-            self.search_edit.text(),
+            query,
             self._active_filter,
             self.model.running_ids,
         )
@@ -5138,14 +5273,21 @@ class App(QMainWindow):
             apps = sorted(
                 apps, key=lambda app: order.get(app.id, float("inf"))
             )
+        previous = self.model.apps
+        was_empty = not previous
+        same_rows = apps == previous
         self.visible_ids = [app.id for app in apps]
-        self.model.set_apps(apps)
+        if not same_rows:
+            self.model.set_apps(apps)
+            self._restore_current_and_scroll(current, scroll)
+            if fit_columns or (
+                was_empty and apps and self._columns_fit_pending
+            ):
+                self._columns_fit_pending = False
+                self._fit_columns_if_needed()
         self._update_empty_state()
         if sync_chips:
             self._sync_filter_chips()
-
-        self._restore_current_and_scroll(current, scroll)
-        self._sync_view_selection()
         self._update_counts()
         self._update_summary()
 
@@ -5168,7 +5310,9 @@ class App(QMainWindow):
         """Заглушка, когда таблица пуста, поиск или фильтр ничего не нашли."""
 
         if self.model.rowCount() > 0:
-            self.table.set_empty_text("")
+            if self._empty_text_current != "":
+                self._empty_text_current = ""
+                self.table.set_empty_text("")
             return
         query = self.search_edit.text().strip()
         if query:
@@ -5179,7 +5323,9 @@ class App(QMainWindow):
             text = "Обновление списка приложений…"
         else:
             text = "Список приложений пуст.\nНажмите «Обновить список»."
-        self.table.set_empty_text(text)
+        if text != self._empty_text_current:
+            self._empty_text_current = text
+            self.table.set_empty_text(text)
 
     def _sync_view_selection(self) -> None:
         """Перерисовать строки после изменения выбора.
@@ -5208,6 +5354,7 @@ class App(QMainWindow):
         custom = bool(settings.get("column_widths_custom")) and isinstance(
             widths, dict
         )
+        self._column_widths_custom = custom
         if custom and "check" in widths:
             self._applying_column_widths = True
             try:
@@ -5223,6 +5370,13 @@ class App(QMainWindow):
             return
         # Пока пользователь не двигал границы, колонки подгоняются под самую
         # длинную строку (заголовок) каждой колонки.
+        self._fit_columns_if_needed()
+
+    def _fit_columns_if_needed(self) -> None:
+        """Подогнать колонки по содержимому, если пользователь их не двигал."""
+
+        if self._column_widths_custom:
+            return
         self._applying_column_widths = True
         try:
             fit_columns_to_contents(self.table)
@@ -5269,33 +5423,62 @@ class App(QMainWindow):
         if not self.controller.set_ui_setting("column_widths", widths):
             self._log("Не удалось сохранить ширины колонок")
             return
+        self._column_widths_custom = True
         if not custom:
             self.controller.set_ui_setting("column_widths_custom", True)
+
+    def _schedule_counts_update(self) -> None:
+        """Пересчитать счётчики/кнопки один раз на серию быстрых изменений."""
+
+        timer = getattr(self, "_counts_timer", None)
+        if timer is None:
+            self._update_counts()
+            return
+        timer.start()
+
+    def _flush_counts_update(self) -> None:
+        timer = getattr(self, "_counts_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
+        self._update_counts()
 
     def _update_counts(self) -> None:
         """Счётчик выбранных, выбранные вне фильтра и «Снять выбор»."""
 
+        busy = self.controller.busy
         selected = self.controller.selected_count()
         inside = self.controller.selected_count(self.visible_ids)
         outside = max(selected - inside, 0)
+        stop_count = self._stop_target_count()
+        signature = (selected, outside, busy, stop_count)
         self._set_selection_summary("Выбрано", selected, outside=outside)
-        self.clear_selection_button.setEnabled(
-            not self.controller.busy and selected > 0
-        )
-        self.clear_selection_button.setToolTip(
-            f"Снять выбор с {selected}" if selected else "Снять выбор"
-        )
-        self._update_start_button()
-        self._update_stop_button()
+        self._update_start_button(busy)
+        self._update_stop_button(busy)
+        if signature != self._counts_signature:
+            self._counts_signature = signature
+            clear_state = (busy, selected)
+            if clear_state != self._clear_button_state:
+                self._clear_button_state = clear_state
+                self.clear_selection_button.setEnabled(
+                    not busy and selected > 0
+                )
+                self.clear_selection_button.setToolTip(
+                    f"Снять выбор с {selected}" if selected else "Снять выбор"
+                )
         self._schedule_plan_update()
 
     def _update_summary(self) -> None:
         """Сводка нижней панели: найдено, запущено и возраст обновления."""
 
-        self.found_label.setText(f"Найдено: {self.model.rowCount()}")
-        self.running_label.setText(
-            f"Запущено: {len(self.model.running_ids)}"
-        )
+        found_text = f"Найдено: {self.model.rowCount()}"
+        running_text = f"Запущено: {len(self.model.running_ids)}"
+        state = (found_text, running_text)
+        if state != self._summary_labels_state:
+            self._summary_labels_state = state
+            if self.found_label.text() != found_text:
+                self.found_label.setText(found_text)
+            if self.running_label.text() != running_text:
+                self.running_label.setText(running_text)
         self._update_refresh_tooltip()
 
     def _set_selection_summary(
@@ -5306,9 +5489,11 @@ class App(QMainWindow):
         Во время операции числа нет, как и раньше.
         """
 
-        self.selected_caption.setText(
-            f"{caption}:" if count is not None else caption
-        )
+        state = (caption, count, outside)
+        if state == self._selection_summary_signature:
+            return
+        self._selection_summary_signature = state
+        caption_text = f"{caption}:" if count is not None else caption
         if count is None:
             text = ""
             tooltip = ""
@@ -5321,8 +5506,12 @@ class App(QMainWindow):
         else:
             text = str(count)
             tooltip = f"Выбрано: {count}"
-        self.selected_count.setText(text)
-        self.selected_count.setToolTip(tooltip)
+        if self.selected_caption.text() != caption_text:
+            self.selected_caption.setText(caption_text)
+        if self.selected_count.text() != text:
+            self.selected_count.setText(text)
+        if self.selected_count.toolTip() != tooltip:
+            self.selected_count.setToolTip(tooltip)
         self.selected_count.setVisible(count is not None)
 
     # ------------------------------------------------------------ живой план
@@ -5353,6 +5542,18 @@ class App(QMainWindow):
         if preview is None:
             return
 
+        empty_selection = preview.start.empty_selection
+        open_apps = [] if empty_selection else preview.start.to_launch
+        close_apps = [] if empty_selection else preview.stop.to_close
+        signature = (
+            empty_selection,
+            tuple((app.id, app.name) for app in open_apps),
+            tuple((app.id, app.name) for app in close_apps),
+        )
+        if signature == self._plan_signature:
+            return
+        self._plan_signature = signature
+
         icons_cache = self.table.app_delegate.app_icons
 
         def items(apps: Iterable[AppInfo]) -> list[tuple[str, QIcon]]:
@@ -5364,10 +5565,9 @@ class App(QMainWindow):
                 for app in apps
             ]
 
-        empty_selection = preview.start.empty_selection
         self.summary_box.set_plan(
-            [] if empty_selection else items(preview.start.to_launch),
-            [] if empty_selection else items(preview.stop.to_close),
+            items(open_apps),
+            items(close_apps),
             empty_selection=empty_selection,
         )
 
@@ -5379,6 +5579,10 @@ class App(QMainWindow):
         if busy is None:
             busy = self.controller.busy
         count = self.controller.selected_count()
+        state = (busy, count)
+        if state == self._start_button_state:
+            return
+        self._start_button_state = state
         self.start_button.setEnabled(not busy and count > 0)
         if not count:
             self.start_button.setToolTip(
@@ -5388,6 +5592,20 @@ class App(QMainWindow):
         self.start_button.setToolTip(
             "Запустить выбранные: "
             f"{count} {_plural(count, 'приложение', 'приложения', 'приложений')}"
+        )
+
+    def _stop_target_count(self) -> int:
+        selected = self.controller.selected_ids
+        running = self.model.running_ids
+        if not selected or not running:
+            return 0
+        candidates = running.intersection(selected)
+        if not candidates:
+            return 0
+        return sum(
+            1
+            for app in self.controller.apps
+            if app.id in candidates and not app.is_protected
         )
 
     def _stop_targets(self) -> list[AppInfo]:
@@ -5408,14 +5626,17 @@ class App(QMainWindow):
 
         if busy is None:
             busy = self.controller.busy
-        targets = self._stop_targets()
-        self.stop_button.setEnabled(not busy and bool(targets))
-        if not targets:
+        count = self._stop_target_count()
+        state = (busy, count)
+        if state == self._stop_button_state:
+            return
+        self._stop_button_state = state
+        self.stop_button.setEnabled(not busy and count > 0)
+        if not count:
             self.stop_button.setToolTip(
                 "Отметьте запущенные приложения для закрытия"
             )
             return
-        count = len(targets)
         self.stop_button.setToolTip(
             "Закрыть выбранные запущенные: "
             f"{count} {_plural(count, 'приложение', 'приложения', 'приложений')}"
@@ -5443,7 +5664,7 @@ class App(QMainWindow):
             if not self.controller.clear_all(app_ids):
                 self._log("Не удалось снять выбор приложений.")
                 return
-            self._refresh_selection_views()
+            self._refresh_selection_views(app_ids)
             return
 
         targets = apps
@@ -5494,7 +5715,7 @@ class App(QMainWindow):
         if not self.controller.clear_all(ids):
             self._log("Не удалось снять выбор приложений.")
             return
-        self._refresh_selection_views()
+        self._refresh_selection_views(ids)
 
     def _push_history(self, snapshot: StatusSnapshot) -> None:
         """Запомнить изменение для кнопок «Назад»/«Вперёд»."""
@@ -5508,6 +5729,10 @@ class App(QMainWindow):
 
     def _update_history_buttons(self) -> None:
         busy = self.controller.busy
+        state = (busy, bool(self._undo_stack), bool(self._redo_stack))
+        if state == self._history_buttons_state:
+            return
+        self._history_buttons_state = state
         self.history_back.setEnabled(not busy and bool(self._undo_stack))
         self.history_forward.setEnabled(
             not busy and bool(self._redo_stack)
@@ -5550,34 +5775,89 @@ class App(QMainWindow):
 
         moment = getattr(self.controller, "last_refresh_at", None)
         age = refresh_age_value(moment)
-        self.updated_label.setText(f"Обновлено: {age}")
-        self.updated_label.setToolTip(refresh_tooltip(moment))
-        self.refresh_button.setToolTip(
-            f"Обновить список\nОбновлено {age}\n{refresh_tooltip(moment)}"
+        tooltip = refresh_tooltip(moment)
+        state = (age, tooltip)
+        if state == self._refresh_tooltip_state:
+            return
+        self._refresh_tooltip_state = state
+        updated_text = f"Обновлено: {age}"
+        if self.updated_label.text() != updated_text:
+            self.updated_label.setText(updated_text)
+        if self.updated_label.toolTip() != tooltip:
+            self.updated_label.setToolTip(tooltip)
+        button_tooltip = (
+            f"Обновить список\nОбновлено {age}\n{tooltip}"
         )
+        if self.refresh_button.toolTip() != button_tooltip:
+            self.refresh_button.setToolTip(button_tooltip)
+
+    def _invalidate_rows(self, rows: Iterable[int]) -> None:
+        """Перерисовать только прямоугольники указанных строк."""
+
+        viewport = self.table.viewport()
+        count = self.model.rowCount()
+        ordered = sorted({row for row in rows if 0 <= row < count})
+        if not ordered:
+            return
+        ranges: list[tuple[int, int]] = []
+        start = previous = ordered[0]
+        for row in ordered[1:]:
+            if row == previous + 1:
+                previous = row
+                continue
+            ranges.append((start, previous))
+            start = previous = row
+        ranges.append((start, previous))
+        width = viewport.width()
+        view_rect = viewport.rect()
+        for start, end in ranges:
+            top = self.table.rowViewportPosition(start)
+            bottom = self.table.rowViewportPosition(end) + self.table.rowHeight(end)
+            rect = QRect(0, top, width, bottom - top).intersected(view_rect)
+            if not rect.isEmpty():
+                viewport.update(rect)
 
     def _on_model_data_changed(
-        self, _top: object = None, _bottom: object = None, roles: object = None
+        self, top: object = None, bottom: object = None, roles: object = None
     ) -> None:
-        self._update_counts()
-        if not roles or Qt.ItemDataRole.CheckStateRole in roles:
-            self._mark_state_changed(("check",))
-            self._sync_view_selection()
+        role_list = list(roles) if roles else []
+        if role_list and Qt.ItemDataRole.CheckStateRole not in role_list:
+            return
+        if (
+            top is not None
+            and bottom is not None
+            and hasattr(top, "row")
+            and hasattr(bottom, "row")
+        ):
+            self._invalidate_rows(
+                range(top.row(), bottom.row() + 1)
+            )
+        self._mark_state_changed(("check",))
+        if not self.table.drag_active:
+            self._schedule_counts_update()
 
     def _on_model_reset(self) -> None:
         self.table.app_delegate.set_hover(-1, None)
-        self._sync_view_selection()
-        if (
-            self.model.rowCount() > 0
-            and not self.controller.ui_settings().get(
-                "column_widths_custom", False
-            )
-        ):
-            self.apply_saved_column_widths()
 
-    def _on_search(self, _text: str) -> None:
-        # Счётчики чипов от строки поиска не зависят.
+    def _on_search(self, text: str) -> None:
+        # Счётчики чипов от строки поиска не зависят; фильтруем после
+        # короткой паузы, чтобы не перестраивать таблицу на каждую букву.
+        if text == self._applied_search_text:
+            if self._search_timer.isActive():
+                self._search_timer.stop()
+            return
+        self._search_timer.start()
+
+    def _apply_search(self) -> None:
+        if self.search_edit.text() == self._applied_search_text:
+            return
         self._apply_filter(sync_chips=False)
+
+    def _flush_search(self) -> None:
+        if self._search_timer.isActive():
+            self._search_timer.stop()
+        if self.search_edit.text() != self._applied_search_text:
+            self._apply_filter(sync_chips=False)
 
     # ------------------------------------------------------- выбор строки
 
@@ -5589,23 +5869,22 @@ class App(QMainWindow):
         if not self.controller.toggle(app_id):
             self._log("Не удалось изменить выбор приложения.")
             return
-        self._refresh_selection_views()
+        self._refresh_selection_views([app_id])
 
-    def _refresh_selection_views(self) -> None:
-        """Перерисовать галочки строк после смены выбора.
+    def _refresh_selection_views(
+        self, app_ids: Iterable[str] | None = None
+    ) -> None:
+        """Перерисовать галочки изменившихся строк после смены выбора.
 
         Строки не пересортировываются: сортировка по «Выбору» применится
         при следующем клике по заголовку (сначала в первичном порядке).
         """
 
+        ids = list(app_ids) if app_ids is not None else self.visible_ids
         self._mark_state_changed(("check",))
-        if self.table.drag_active:
-            self._sync_view_selection()
-            self._update_counts()
-            return
-        self.model.refresh_checks(self.visible_ids)
-        self._sync_view_selection()
-        self._update_counts()
+        self.model.refresh_checks(ids)
+        if not self.table.drag_active:
+            self._flush_counts_update()
 
     def _on_rows_dragged(self, app_ids: list[str], target: bool) -> None:
         """Протяжка: выставить одинаковое состояние пачке строк за раз."""
@@ -5620,14 +5899,14 @@ class App(QMainWindow):
             return
         self._selection_dirty = True
         self._selection_save_timer.start()
-        self._refresh_selection_views()
+        self._refresh_selection_views(app_ids)
 
     def _on_drag_finished(self) -> None:
-        """Отпустили ЛКМ: сохранить выбор и применить отложенную сортировку."""
+        """Отпустили ЛКМ: сохранить выбор и обновить счётчики один раз."""
 
         self._selection_save_timer.stop()
         self._save_selection()
-        self._refresh_selection_views()
+        self._flush_counts_update()
 
     def _save_selection(self) -> None:
         """Записать накопленный протяжкой выбор одним сохранением."""
@@ -5635,7 +5914,12 @@ class App(QMainWindow):
         if not self._selection_dirty:
             return
         self._selection_dirty = False
-        if not self.controller.save_settings():
+        schedule = getattr(self.controller, "schedule_settings_save", None)
+        if callable(schedule):
+            saved = schedule()
+        else:
+            saved = self.controller.save_settings()
+        if not saved:
             self._log("Не удалось сохранить выбор приложений.")
 
     def _on_rows_range_toggled(self, app_ids: list[str], target: bool) -> None:
@@ -5650,7 +5934,7 @@ class App(QMainWindow):
         if not changed:
             self._log("Не удалось изменить выбор приложений.")
             return
-        self._refresh_selection_views()
+        self._refresh_selection_views(app_ids)
 
     def _set_app_status(self, app_id: str, key: str, value: bool) -> None:
         snapshot = self.controller.set_apps_status([app_id], key, value)
@@ -6063,6 +6347,14 @@ class App(QMainWindow):
             COLUMN_CHECK,
             not bool(settings.get("show_checkboxes", True)),
         )
+        self._column_widths_custom = bool(
+            settings.get("column_widths_custom", False)
+        )
+        if self.model.rowCount() > 0:
+            self._columns_fit_pending = False
+            self._fit_columns_if_needed()
+        elif not self._column_widths_custom:
+            self._columns_fit_pending = True
         # Заголовки названы и видны всегда: по ним же двойной щелчок
         # подгоняет ширину колонки под содержимое.
         self.table.horizontalHeader().setVisible(True)
@@ -6124,7 +6416,11 @@ class App(QMainWindow):
             self._sort_save_timer.stop()
             self._save_sort()
         self._save_geometry()
-        self.controller.save_settings()
+        flush = getattr(self.controller, "flush_settings", None)
+        if callable(flush):
+            flush()
+        else:
+            self.controller.save_settings()
         super().closeEvent(event)
 
 

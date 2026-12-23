@@ -92,6 +92,8 @@ class ControllerTestBase(unittest.TestCase):
         list_running=None,
         list_windows=None,
         cache_time=None,
+        load_cached=None,
+        deferred_saves: bool = False,
     ) -> AppController:
         found = list(apps or [])
 
@@ -109,6 +111,8 @@ class ControllerTestBase(unittest.TestCase):
             list_running=list_running or (lambda: []),
             list_windows=list_windows or (lambda: []),
             cache_time=cache_time or (lambda: None),
+            load_cached=load_cached,
+            deferred_saves=deferred_saves,
         )
 
 
@@ -1521,6 +1525,95 @@ class SettingsTest(ControllerTestBase):
 
         self.assertFalse(controller.set_ui_setting("column_widths", 300))
         self.assertFalse(self.settings_path.exists())
+
+
+class PerformanceControllerTest(ControllerTestBase):
+    def test_count_visible_matches_visible_apps(self) -> None:
+        hidden = AppInfo(
+            id="hid",
+            name="Скрытая",
+            target=r"C:\Tools\hid.exe",
+            hidden=True,
+        )
+        favorite = AppInfo(
+            id="fav",
+            name="Любимая",
+            target=r"C:\Tools\fav.exe",
+            favorite=True,
+        )
+        controller = self.make_controller([NOTEPAD, CALC, hidden, favorite])
+
+        cases = [
+            ("", "all", ()),
+            ("блок", "all", ()),
+            ("no-such", "all", ()),
+            ("is:hidden", "all", ()),
+            ("is:running", "all", {NOTEPAD.id}),
+            ("", "favorite", ()),
+            ("", "running", {NOTEPAD.id, CALC.id}),
+            ("", "hidden", ()),
+        ]
+        for query, filter_key, running in cases:
+            with self.subTest(query=query, filter_key=filter_key):
+                self.assertEqual(
+                    controller.count_visible(query, filter_key, running),
+                    len(
+                        controller.visible_apps(query, filter_key, running)
+                    ),
+                )
+
+    def test_prefill_from_cache_uses_loader_without_discovery(self) -> None:
+        loads: list[int] = []
+
+        def load_cached() -> list[AppInfo]:
+            loads.append(1)
+            return [NOTEPAD, CALC]
+
+        controller = self.make_controller(
+            load_cached=load_cached,
+            discover=lambda _force: self.fail("discover не должен вызываться"),
+        )
+        self.assertEqual(controller.apps, [])
+        self.assertTrue(controller.prefill_from_cache())
+        self.assertEqual(
+            [app.id for app in controller.apps], [NOTEPAD.id, CALC.id]
+        )
+        self.assertTrue(controller.prefill_from_cache())
+        self.assertEqual(len(loads), 1)
+
+    def test_prefill_from_cache_returns_false_without_loader(self) -> None:
+        controller = self.make_controller([NOTEPAD])
+        self.assertFalse(controller.prefill_from_cache())
+        self.assertEqual(controller.apps, [])
+
+    def test_deferred_saves_flush_latest_settings(self) -> None:
+        controller = self.make_controller(
+            [NOTEPAD, CALC], deferred_saves=True
+        )
+        self.addCleanup(controller.stop_settings_writer)
+        controller.start()
+        controller.select_all([NOTEPAD.id])
+        controller.clear_all([NOTEPAD.id])
+        controller.select_all([CALC.id])
+        controller.set_ui_setting("details_open", True)
+        self.assertTrue(controller.flush_settings())
+
+        raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(raw["selected_ids"], [CALC.id])
+        self.assertIs(raw["ui"]["details_open"], True)
+
+    def test_deferred_profile_save_keeps_rollback_on_failure(self) -> None:
+        controller = self.make_controller(
+            [NOTEPAD], deferred_saves=True
+        )
+        self.addCleanup(controller.stop_settings_writer)
+        controller.start()
+        drain(controller)
+        with mock.patch.object(
+            controller_module.storage, "save_settings", return_value=False
+        ):
+            self.assertIsNone(controller.save_profile("Работа", [NOTEPAD.id]))
+        self.assertEqual(controller.get_profiles(), [])
 
 
 class AppStateTest(ControllerTestBase):

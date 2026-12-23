@@ -165,19 +165,27 @@ def main(argv: list[str] | None = None) -> None:
                 controller = AppController(
                     settings_path=fresh_dir / "settings.json",
                     apps_path=fresh_dir / "apps.json",
+                    deferred_saves=ui == "qt",
                 )
-                if ui == "qt":
-                    run_qt(controller)
-                else:
-                    run_tk(controller)
+                try:
+                    if ui == "qt":
+                        run_qt(controller)
+                    else:
+                        run_tk(controller)
+                finally:
+                    controller.flush_settings()
+                    controller.stop_settings_writer()
         return
 
-    controller = AppController()
-
-    if ui == "qt":
-        run_qt(controller)
-    else:
-        run_tk(controller)
+    controller = AppController(deferred_saves=ui == "qt")
+    try:
+        if ui == "qt":
+            run_qt(controller)
+        else:
+            run_tk(controller)
+    finally:
+        controller.flush_settings()
+        controller.stop_settings_writer()
 
 
 if __name__ == "__main__":

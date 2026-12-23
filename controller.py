@@ -51,6 +51,7 @@ from app_control import (
 from discovery import (
     cache_refreshed_at,
     is_system_protected,
+    load_cache,
     load_or_discover,
     make_id,
     normalize_target,
@@ -66,6 +67,7 @@ SpawnFunc = Callable[[Callable[[], None]], None]
 ListRunningFunc = Callable[[], list[RunningApplication]]
 ListWindowsFunc = Callable[[], list[RunningApplication]]
 CacheTimeFunc = Callable[[], datetime | None]
+CacheAppsFunc = Callable[[], list[AppInfo] | None]
 
 
 class ManualAppError(ValueError):
@@ -180,6 +182,75 @@ def _close_message(app: AppInfo, outcome: CloseOutcome) -> tuple[bool, str]:
 
 def _spawn_thread(worker: Callable[[], None]) -> None:
     threading.Thread(target=worker, daemon=True).start()
+
+
+class _SettingsWriter:
+    """Фоновый писатель settings.json с коалесценцией запросов.
+
+    Один поток: новые снимки заменяют ещё не записанный — на диске
+    оказывается последнее состояние, лишние fsync не выполняются.
+    ``flush`` ждёт завершения всех поставленных снимков; синхронная
+    запись (для откатов и закрытия) ждёт очередь и пишет под тем же lock.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self._cond = threading.Condition()
+        self._write_lock = threading.Lock()
+        self._pending: dict[str, Any] | None = None
+        self._generation = 0
+        self._written = 0
+        self._closed = False
+        self._thread = threading.Thread(
+            target=self._run, name="app-opener-settings", daemon=True
+        )
+        self._thread.start()
+
+    def submit(self, settings: dict[str, Any]) -> None:
+        with self._cond:
+            if self._closed:
+                return
+            self._generation += 1
+            self._pending = settings
+            self._cond.notify()
+
+    def _run(self) -> None:
+        while True:
+            with self._cond:
+                while self._pending is None and not self._closed:
+                    self._cond.wait()
+                if self._pending is None:
+                    self._cond.notify_all()
+                    return
+                payload = self._pending
+                self._pending = None
+                generation = self._generation
+            try:
+                with self._write_lock:
+                    storage.save_settings(self.path, payload)
+            except Exception:
+                LOG.exception("Ошибка фоновой записи настроек")
+            finally:
+                with self._cond:
+                    self._written = max(self._written, generation)
+                    self._cond.notify_all()
+
+    def flush(self) -> None:
+        with self._cond:
+            target = self._generation
+            while self._written < target:
+                self._cond.wait()
+
+    def write_now(self, settings: dict[str, Any]) -> bool:
+        with self._write_lock:
+            return storage.save_settings(self.path, settings)
+
+    def stop(self) -> None:
+        self.flush()
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
+        self._thread.join(timeout=2.0)
 
 
 def _sort_text(value: str) -> str:
@@ -371,6 +442,8 @@ class AppController:
         list_running: ListRunningFunc = list_running_applications,
         list_windows: ListWindowsFunc = list_window_applications,
         cache_time: CacheTimeFunc = cache_refreshed_at,
+        load_cached: CacheAppsFunc | None = None,
+        deferred_saves: bool = False,
     ) -> None:
         self.settings_path = Path(settings_path)
         self.apps_path = Path(apps_path)
@@ -397,6 +470,15 @@ class AppController:
         self._list_running = list_running
         self._list_windows = list_windows
         self._cache_time = cache_time
+        if load_cached is not None:
+            self._load_cached: CacheAppsFunc | None = load_cached
+        elif discover is load_or_discover:
+            self._load_cached = load_cache
+        else:
+            self._load_cached = None
+        self._settings_writer: _SettingsWriter | None = (
+            _SettingsWriter(self.settings_path) if deferred_saves else None
+        )
         self._lock = threading.RLock()
 
     # ---------------------------------------------------------------- загрузка
@@ -405,6 +487,33 @@ class AppController:
         """Первичная загрузка списка приложений (обычно из кэша)."""
 
         return self.load_apps(force=False)
+
+    def prefill_from_cache(self) -> bool:
+        """Заполнить список из кэша синхронно до первого кадра.
+
+        Ручные записи и фоновый скан не выполняются: их доделает
+        ``load_apps``. False — кэша нет или список уже загружен.
+        """
+
+        loader = self._load_cached
+        if loader is None:
+            return False
+        with self._lock:
+            if self._apps_loaded or self.apps:
+                return bool(self.apps)
+        try:
+            cached = loader()
+        except Exception:
+            LOG.exception("Ошибка чтения кэша при старте")
+            return False
+        if not cached:
+            return False
+        with self._lock:
+            if self._apps_loaded or self.apps:
+                return bool(self.apps)
+            self._base_apps = list(cached)
+            self.apps = [self._apply_app_state(app) for app in self._base_apps]
+        return True
 
     def load_apps(self, force: bool = False) -> bool:
         """Загрузить приложения в фоне. False — уже идёт другая операция."""
@@ -462,7 +571,7 @@ class AppController:
                 self._apps_loaded = True
                 self.last_refresh_at = refreshed_at
 
-            self.save_settings()
+            self._persist_settings()
             self._emit("log", f"Загружено приложений: {len(self.apps)}")
             self._emit("apps", list(self.apps))
             if profiles_changed:
@@ -507,7 +616,7 @@ class AppController:
     # ------------------------------------------------------------------ выбор
 
     def toggle(self, app_id: str) -> bool:
-        """Переключить галочку и сразу сохранить выбор."""
+        """Переключить галочку и сохранить выбор."""
 
         with self._lock:
             if self.busy:
@@ -516,7 +625,7 @@ class AppController:
                 self.selected_ids.remove(app_id)
             else:
                 self.selected_ids.add(app_id)
-        self.save_settings()
+        self._persist_settings()
         return True
 
     def select_all(
@@ -533,7 +642,7 @@ class AppController:
                 return False
             self.selected_ids.update(app_ids)
         if save:
-            self.save_settings()
+            self._persist_settings()
         return True
 
     def clear_all(
@@ -546,7 +655,7 @@ class AppController:
                 return False
             self.selected_ids.difference_update(app_ids)
         if save:
-            self.save_settings()
+            self._persist_settings()
         return True
 
     def is_selected(self, app_id: str) -> bool:
@@ -599,6 +708,33 @@ class AppController:
             for app in apps
             if app_matches_search(app, text, operators, running)
         ]
+
+    def count_visible(
+        self,
+        query: str = "",
+        filter_key: str | None = None,
+        running_ids: Iterable[str] = (),
+    ) -> int:
+        """Сколько приложений видно по поиску и фильтру, без сборки списка."""
+
+        running = frozenset(running_ids)
+        operators, text = parse_search_query(query)
+        allow_hidden = "hidden" in operators
+        has_search = bool(operators or text)
+        count = 0
+        with self._lock:
+            apps = self.apps
+            for app in apps:
+                if filter_key is not None and not matches_filter(
+                    app, filter_key, running, allow_hidden=allow_hidden
+                ):
+                    continue
+                if has_search and not app_matches_search(
+                    app, text, operators, running
+                ):
+                    continue
+                count += 1
+        return count
 
     def sort_apps(
         self,
@@ -661,7 +797,7 @@ class AppController:
                 self.selected_ids.discard(app_id)
             self._remerge_apps()
 
-        saved = self.save_settings()
+        saved = self._persist_settings()
         self._emit("apps", list(self.apps))
         return saved
 
@@ -733,7 +869,7 @@ class AppController:
             self._remerge_apps()
             snapshot = replace(snapshot, changed=True)
 
-        saved = self.save_settings()
+        saved = self._persist_settings()
         self._emit("apps", list(self.apps))
         if not saved:
             LOG.warning("Не удалось сохранить массовое изменение статусов")
@@ -773,7 +909,7 @@ class AppController:
             self.selected_ids = set(snapshot.selected_ids)
             self._remerge_apps()
 
-        saved = self.save_settings()
+        saved = self._persist_settings()
         self._emit("apps", list(self.apps))
         if not saved:
             LOG.warning("Не удалось сохранить отмену статусов")
@@ -1606,7 +1742,21 @@ class AppController:
     def ui_settings(self) -> dict[str, Any]:
         """Настройки интерфейса с безопасными умолчаниями."""
 
-        return dict(storage.normalize_settings(self.settings)["ui"])
+        with self._lock:
+            raw = self.settings.get("ui")
+            if isinstance(raw, dict) and all(
+                key in raw for key in storage.UI_DEFAULTS
+            ):
+                result = dict(raw)
+                widths = result.get("column_widths")
+                if isinstance(widths, dict):
+                    result["column_widths"] = dict(widths)
+                sort = result.get("sort")
+                if isinstance(sort, dict):
+                    result["sort"] = dict(sort)
+                return result
+            normalized = storage.normalize_settings(self.settings)
+            return dict(normalized["ui"])
 
     def set_ui_setting(self, key: str, value: Any) -> bool:
         """Изменить настройку интерфейса и сразу сохранить файл.
@@ -1646,7 +1796,7 @@ class AppController:
             ui = dict(raw_ui) if isinstance(raw_ui, dict) else {}
             ui[key] = value
             self.settings["ui"] = ui
-        return self.save_settings()
+        return self._persist_settings()
 
     def needs_warning(self) -> bool:
         """Показывать ли предупреждение о закрытии невыбранных приложений."""
@@ -1657,8 +1807,8 @@ class AppController:
         self.settings["warning_shown"] = True
         self.save_settings()
 
-    def save_settings(self) -> bool:
-        """Сохранить выбор и настройки. Ошибка записи не роняет приложение."""
+    def _settings_snapshot(self) -> dict[str, Any]:
+        """Нормализованный снимок настроек под блокировкой."""
 
         with self._lock:
             self.settings["selected_ids"] = sorted(self.selected_ids)
@@ -1666,8 +1816,50 @@ class AppController:
                 _profile_to_dict(profile) for profile in self.profiles
             ]
             self.settings = storage.normalize_settings(self.settings)
-            settings = dict(self.settings)
-        return storage.save_settings(self.settings_path, settings)
+            return dict(self.settings)
+
+    def _persist_settings(self) -> bool:
+        """Сохранить настройки: синхронно или через фоновый писатель."""
+
+        writer = self._settings_writer
+        if writer is None:
+            return self.save_settings()
+        with self._lock:
+            snapshot = self._settings_snapshot()
+            writer.submit(snapshot)
+        return True
+
+    def schedule_settings_save(self) -> bool:
+        """Поставить сохранение настроек в очередь (для обработчиков GUI)."""
+
+        return self._persist_settings()
+
+    def flush_settings(self) -> bool:
+        """Дождаться записи всех отложенных снимков настроек."""
+
+        writer = self._settings_writer
+        if writer is not None:
+            writer.flush()
+        return True
+
+    def stop_settings_writer(self) -> None:
+        """Дождаться записи и остановить фоновый поток (для тестов/выхода)."""
+
+        writer = self._settings_writer
+        if writer is not None:
+            writer.stop()
+
+    def save_settings(self) -> bool:
+        """Сохранить выбор и настройки. Ошибка записи не роняет приложение."""
+
+        writer = self._settings_writer
+        if writer is None:
+            snapshot = self._settings_snapshot()
+            return storage.save_settings(self.settings_path, snapshot)
+        with self._lock:
+            snapshot = self._settings_snapshot()
+            writer.flush()
+            return writer.write_now(snapshot)
 
     # ------------------------------------------------------------- внутреннее
 

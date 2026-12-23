@@ -173,6 +173,7 @@ class FilterChip(QPushButton):
                 Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
             )
             layout.addWidget(label)
+        self._active: bool | None = None
         self._apply_shadow()
         self.set_active(False)
 
@@ -181,12 +182,17 @@ class FilterChip(QPushButton):
 
     def set_count(self, count: int) -> None:
         text = str(count)
-        if self.count_label.text() != text:
-            self.count_label.setText(text)
+        if self.count_label.text() == text:
+            return
+        self.count_label.setText(text)
         self.updateGeometry()
 
     def set_active(self, active: bool) -> None:
-        self.setChecked(active)
+        if self.isChecked() != active:
+            self.setChecked(active)
+        if self._active == active:
+            return
+        self._active = active
         for label in (self.caption_label, self.count_label):
             label.setProperty("active", active)
             style = label.style()
@@ -351,20 +357,46 @@ class SummaryColumn(QFrame):
         )
         self.empty_label.setWordWrap(True)
         layout.addWidget(self.empty_label, 1)
+        self._item_names: list[str] = []
+        self._item_keys: list[int] = []
+        self._has_items: bool | None = None
         self.set_items([])
 
     def set_items(self, items: list[tuple[str, QIcon]]) -> None:
-        scroll = self.list.verticalScrollBar().value()
-        self.list.clear()
-        for name, icon in items:
-            item = QListWidgetItem(icon, name)
-            item.setToolTip(name)
-            item.setSizeHint(QSize(0, SUMMARY_ROW_HEIGHT))
-            self.list.addItem(item)
-        self.count_label.setText(str(len(items)))
+        names = [name for name, _icon in items]
+        keys = [
+            icon.cacheKey() if not icon.isNull() else 0
+            for _name, icon in items
+        ]
         has_items = bool(items)
-        self.list.setVisible(has_items)
-        self.empty_label.setVisible(not has_items)
+        if self._has_items is not None:
+            if names == self._item_names and keys == self._item_keys:
+                return
+        scroll = self.list.verticalScrollBar().value()
+        count = len(items)
+        while self.list.count() > count:
+            self.list.takeItem(self.list.count() - 1)
+        for index, (name, icon) in enumerate(items):
+            if index < self.list.count():
+                item = self.list.item(index)
+                if item.text() != name:
+                    item.setText(name)
+                    item.setToolTip(name)
+                item.setIcon(icon)
+            else:
+                item = QListWidgetItem(icon, name)
+                item.setToolTip(name)
+                item.setSizeHint(QSize(0, SUMMARY_ROW_HEIGHT))
+                self.list.addItem(item)
+        self._item_names = names
+        self._item_keys = keys
+        count_text = str(count)
+        if self.count_label.text() != count_text:
+            self.count_label.setText(count_text)
+        if self._has_items != has_items:
+            self._has_items = has_items
+            self.list.setVisible(has_items)
+            self.empty_label.setVisible(not has_items)
         if has_items:
             self.list.verticalScrollBar().setValue(scroll)
 
@@ -407,9 +439,13 @@ class SummaryPanel(QWidget):
         columns_layout.addWidget(self.close_column)
         columns_layout.addStretch(1)
         layout.addWidget(self.columns, 1)
+        self._empty: bool | None = None
         self.set_empty(True)
 
     def set_empty(self, empty: bool) -> None:
+        if self._empty == empty:
+            return
+        self._empty = empty
         self.empty_label.setVisible(empty)
         self.columns.setVisible(not empty)
 
