@@ -1248,6 +1248,25 @@ def _process_alive(process: psutil.Process) -> bool:
         return False
 
 
+def _wait_until_dead(process: psutil.Process, timeout: float = 1.5) -> bool:
+    """Дождаться реального завершения процесса после kill.
+
+    На Windows процесс может ещё числиться живым в psutil, хотя
+    TerminateProcess уже выполнен (гонка выхода). Ждём ``wait`` и только
+    если он не подтвердил выход — считаем процесс оставшимся.
+    """
+
+    if not _process_alive(process):
+        return True
+    try:
+        process.wait(timeout=timeout)
+        return True
+    except psutil.TimeoutExpired:
+        return not _process_alive(process)
+    except psutil.Error:
+        return not _process_alive(process)
+
+
 def _window_handles(
     pids: set[int],
     *,
@@ -1497,7 +1516,7 @@ def _force_terminate(
                 process for process in killed if _process_alive(process)
             ]
         for process in still_alive:
-            if not _process_alive(process):
+            if _wait_until_dead(process):
                 continue
             errors.append(f"{app.name}: процесс {process.pid} не завершился")
             unresolved.append(process)
