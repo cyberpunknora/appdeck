@@ -675,8 +675,8 @@ class AppController:
 
     # ------------------------------------------------------------------ выбор
 
-    def toggle(self, app_id: str) -> bool:
-        """Переключить галочку и сохранить выбор."""
+    def toggle(self, app_id: str, *, save: bool = True) -> bool:
+        """Переключить галочку; ``save=False`` откладывает запись выбора."""
 
         with self._lock:
             if self.busy:
@@ -685,7 +685,8 @@ class AppController:
                 self.selected_ids.remove(app_id)
             else:
                 self.selected_ids.add(app_id)
-        self._persist_settings()
+        if save:
+            self._persist_settings()
         return True
 
     def select_all(

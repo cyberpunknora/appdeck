@@ -138,6 +138,7 @@ COLUMN_WIDTH_DEFAULTS = {
 MIN_COLUMN_WIDTH = 40
 COLUMN_WIDTH_SAVE_DELAY_MS = 500
 SORT_SAVE_DELAY_MS = 200
+SORT_APPLY_DEBOUNCE_MS = 60
 SELECTION_SAVE_DELAY_MS = 250
 SEARCH_DEBOUNCE_MS = 140
 EVENT_POLL_INTERVAL_MS = 16
@@ -276,7 +277,6 @@ DETAILS_HEAD_MARGINS = (12, 0, 6, 0)
 DETAILS_BODY_MARGINS = (16, 10, 16, 14)
 DETAILS_POPUP_SHADOW_PAD = 12
 POPUP_ANIMATION_MS = 170
-POPUP_ANIMATION_SLIDE = 14
 DETAILS_AGE_UPDATE_MS = 30_000
 
 # Полоса фильтров-чипов — pop-up над нижним баром (или над карточкой
@@ -3584,7 +3584,7 @@ class AppTableView(QTableView):
     action_triggered = Signal(str, str)  # ключ действия, id приложения
     row_toggled = Signal(str)  # id приложения: клик по строке = галочка
     rows_dragged = Signal(list, bool)  # id приложений, целевое состояние
-    drag_finished = Signal()  # отпущена ЛКМ после протяжки
+    drag_finished = Signal(bool)  # отпущена ЛКМ; True, если была протяжка
     rows_range_toggled = Signal(list, bool)  # Shift+клик: id, состояние
     row_menu_requested = Signal(str, QPoint, str)  # id, точка, источник
     scrolled = Signal()  # viewport прокрутился (оверлеи вернуть на место)
@@ -3618,6 +3618,7 @@ class AppTableView(QTableView):
         # и все пройденные строки выставляются в него же. _drag_last_row —
         # строка под курсором на прошлом движении/тике.
         self._drag_active = False
+        self._drag_moved = False
         self._drag_target = False
         self._drag_last_row: int | None = None
         self._drag_pos: QPoint | None = None
@@ -3759,6 +3760,7 @@ class AppTableView(QTableView):
             return
         if last == row:
             return
+        self._drag_moved = True
         step = 1 if row > last else -1
         pending: list[str] = []
         for number in range(last + step, row + step, step):
@@ -3838,6 +3840,7 @@ class AppTableView(QTableView):
             self.verticalScrollBar().setValue(scroll)
         self._anchor_id = app.id
         self._drag_active = True
+        self._drag_moved = False
         self._drag_target = target
         self._drag_last_row = index.row()
         self._drag_pos = position
@@ -3942,13 +3945,15 @@ class AppTableView(QTableView):
     def _finish_drag(self) -> None:
         """Завершить протяжку: остановить автопрокрутку и сообщить окну."""
 
+        moved = self._drag_moved
         self._drag_active = False
+        self._drag_moved = False
         self._drag_last_row = None
         self._drag_pos = None
         self._drag_start_pos = None
         self._drag_scroll_started = False
         self._drag_scroll_timer.stop()
-        self.drag_finished.emit()
+        self.drag_finished.emit(moved)
 
 
 class App(QMainWindow):
@@ -3967,6 +3972,7 @@ class App(QMainWindow):
         self._popup_target = QPoint()
         self._sort = dict(SORT_DEFAULTS)
         self._saved_sort = dict(SORT_DEFAULTS)
+        self._applied_sort = dict(SORT_DEFAULTS)
         self._sort_stale = False
         self._undo_stack: list[StatusSnapshot] = []
         self._redo_stack: list[StatusSnapshot] = []
@@ -3974,6 +3980,13 @@ class App(QMainWindow):
         self._snapshot_app_ids: set[str] | None = None
         self._first_frame_marked = False
         self._icon_cache = AppIconCache()
+        self._plan_fallback_icon = QIcon(
+            self._icon_cache.fallback_pixmap()
+        )
+        self._plan_icon_cache: dict[str, QIcon] = {}
+        self._plan_icon_jobs: list[tuple[Any, int, str]] = []
+        self._plan_icon_index = 0
+        self._plan_dirty = True
         self._applied_search_text = ""
         self._column_widths_custom = False
         self._columns_fit_pending = False
@@ -4294,6 +4307,10 @@ class App(QMainWindow):
         self._sort_save_timer.setSingleShot(True)
         self._sort_save_timer.setInterval(SORT_SAVE_DELAY_MS)
         self._sort_save_timer.timeout.connect(self._save_sort)
+        self._sort_apply_timer = QTimer(self)
+        self._sort_apply_timer.setSingleShot(True)
+        self._sort_apply_timer.setInterval(SORT_APPLY_DEBOUNCE_MS)
+        self._sort_apply_timer.timeout.connect(self._apply_pending_sort)
         # Выбор, накопленный протяжкой мышью, пишется в settings.json не на
         # каждое движение, а через короткую паузу (и сразу при отпускании).
         self._selection_save_timer = QTimer(self)
@@ -4326,6 +4343,9 @@ class App(QMainWindow):
         self.plan_timer.setSingleShot(True)
         self.plan_timer.setInterval(PLAN_UPDATE_DELAY_MS)
         self.plan_timer.timeout.connect(self._update_plan_panel)
+        self._plan_icon_timer = QTimer(self)
+        self._plan_icon_timer.setInterval(ICON_PREWARM_INTERVAL_MS)
+        self._plan_icon_timer.timeout.connect(self._prewarm_plan_icons_step)
 
     def _build_bottom_bar(self) -> QFrame:
         """Постоянный нижний бар: тумблер журнала, обновление и сводка."""
@@ -4440,6 +4460,9 @@ class App(QMainWindow):
 
         host = QWidget(parent)
         host.setObjectName("overlayHost")
+        host.setFixedHeight(
+            DETAILS_POPUP_HEIGHT + 2 * DETAILS_POPUP_SHADOW_PAD
+        )
         host_layout = QVBoxLayout(host)
         host_layout.setContentsMargins(
             DETAILS_POPUP_SHADOW_PAD,
@@ -4451,6 +4474,7 @@ class App(QMainWindow):
 
         panel = QFrame()
         panel.setObjectName("detailsPopup")
+        panel.setFixedHeight(DETAILS_POPUP_HEIGHT)
         panel_layout = QVBoxLayout(panel)
         panel_layout.setContentsMargins(0, 0, 0, 0)
         panel_layout.setSpacing(0)
@@ -4498,8 +4522,10 @@ class App(QMainWindow):
         body_layout.setContentsMargins(*DETAILS_BODY_MARGINS)
         body_layout.setSpacing(0)
 
+        self._details_stack = QStackedWidget()
+        self._details_stack.setContentsMargins(0, 0, 0, 0)
         self.summary_box = SummaryPanel(PLAN_EMPTY_SELECTION_WARNING)
-        body_layout.addWidget(self.summary_box, 1)
+        self._details_stack.addWidget(self.summary_box)
 
         self.log_box = QWidget()
         self.log_box.setObjectName("logPane")
@@ -4511,11 +4537,16 @@ class App(QMainWindow):
         self.log_text.setReadOnly(True)
         self.log_text.setMaximumBlockCount(2000)
         log_layout.addWidget(self.log_text)
-        body_layout.addWidget(self.log_box, 1)
+        self._details_stack.addWidget(self.log_box)
+        self._details_stack.setCurrentWidget(self.log_box)
+        body_layout.addWidget(self._details_stack, 1)
 
         panel_layout.addWidget(self._details_body, 1)
         host_layout.addWidget(panel)
         self.details_popup = panel
+        self._popup_opacity = QGraphicsOpacityEffect(host)
+        self._popup_opacity.setOpacity(1.0)
+        host.setGraphicsEffect(self._popup_opacity)
         return host
 
     @staticmethod
@@ -4550,14 +4581,13 @@ class App(QMainWindow):
             viewport_origin.x() - DETAILS_POPUP_SHADOW_PAD,
             card_top - DETAILS_POPUP_SHADOW_PAD,
         )
-        if self._popup_animation is None:
-            self.popup_host.setGeometry(
-                self._popup_target.x(),
-                self._popup_target.y(),
-                card_width + 2 * DETAILS_POPUP_SHADOW_PAD,
-                DETAILS_POPUP_HEIGHT + 2 * DETAILS_POPUP_SHADOW_PAD,
-            )
-            self._apply_popup_mask()
+        self.popup_host.setGeometry(
+            self._popup_target.x(),
+            self._popup_target.y(),
+            card_width + 2 * DETAILS_POPUP_SHADOW_PAD,
+            DETAILS_POPUP_HEIGHT + 2 * DETAILS_POPUP_SHADOW_PAD,
+        )
+        self._apply_popup_mask()
 
         if self._details_open:
             filter_y = (
@@ -4626,6 +4656,13 @@ class App(QMainWindow):
         if getattr(self, "popup_host", None) is None:
             return
         self._on_overlay_resize()
+        if self._details_open and self._details_tab == "summary":
+            if self._plan_dirty or self._plan_signature is None:
+                self._update_plan_panel()
+            else:
+                self._start_plan_icons()
+        else:
+            self._stop_plan_icons()
         self._ensure_active_chip_visible()
         if not getattr(self, "_initial_focus_done", False) and hasattr(
             self, "table"
@@ -4638,6 +4675,7 @@ class App(QMainWindow):
     def hideEvent(self, event: Any) -> None:
         super().hideEvent(event)
         self._update_snapshot_interval()
+        self._stop_plan_icons()
 
     def changeEvent(self, event: Any) -> None:
         super().changeEvent(event)
@@ -4662,34 +4700,21 @@ class App(QMainWindow):
         return self._popup_opacity
 
     def _set_popup_visible(self, visible: bool) -> None:
+        self._layout_overlays()
         self.popup_host.setVisible(visible)
         self._set_popup_opacity(1.0)
-        self._layout_overlays()
 
     def _animate_popup(self, expanded: bool) -> None:
-        """Плавно выехать снизу с растворением (или уехать обратно)."""
+        """Плавно показать/скрыть pop-up в финальной геометрии (только fade)."""
 
         self._stop_popup_animation()
-        target = QPoint(self._popup_target)
-        slide = QPoint(target.x(), target.y() + POPUP_ANIMATION_SLIDE)
-        if expanded:
-            start, end = slide, target
-        else:
-            start, end = QPoint(target), slide
-        self.popup_host.move(start)
+        self._layout_overlays()
         self.popup_host.setVisible(True)
+        self.popup_host.raise_()
         opacity = self._ensure_popup_opacity()
         opacity.setOpacity(0.0 if expanded else 1.0)
 
         group = QParallelAnimationGroup(self)
-        pos_animation = QPropertyAnimation(
-            self.popup_host, b"pos", group
-        )
-        pos_animation.setDuration(POPUP_ANIMATION_MS)
-        pos_animation.setStartValue(start)
-        pos_animation.setEndValue(end)
-        pos_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        group.addAnimation(pos_animation)
         fade_animation = QPropertyAnimation(opacity, b"opacity", group)
         fade_animation.setDuration(POPUP_ANIMATION_MS)
         fade_animation.setStartValue(0.0 if expanded else 1.0)
@@ -4713,10 +4738,8 @@ class App(QMainWindow):
         """Свёрнута — только бар; раскрыта — pop-up со сводкой/журналом."""
 
         expanded = self._details_open
-        self.summary_box.setVisible(
-            expanded and self._details_tab == "summary"
-        )
-        self.log_box.setVisible(expanded and self._details_tab == "log")
+        current = self.summary_box if self._details_tab == "summary" else self.log_box
+        self._details_stack.setCurrentWidget(current)
         self.summary_tab_button.setChecked(self._details_tab == "summary")
         self.log_tab_button.setChecked(self._details_tab == "log")
         self.details_toggle_button.setIcon(
@@ -4732,11 +4755,17 @@ class App(QMainWindow):
             else "Показать журнал и сводку"
         )
         if animate and self.isVisible():
-            self._layout_overlays()
             self._animate_popup(expanded)
         else:
             self._stop_popup_animation()
             self._set_popup_visible(expanded)
+        if expanded and self._details_tab == "summary":
+            if self._plan_dirty or self._plan_signature is None:
+                self._update_plan_panel()
+            else:
+                self._start_plan_icons()
+        else:
+            self._stop_plan_icons()
 
     def _on_details_toggled(self) -> None:
         """Развернуть или свернуть pop-up «Журнал и сводка»."""
@@ -4877,7 +4906,7 @@ class App(QMainWindow):
             sort = {"key": key, "descending": True}
         else:
             sort = {"key": key, "descending": not self._sort["descending"]}
-        self._set_sort(sort)
+        self._set_sort(sort, defer=True)
 
     def _apply_sort_only(self) -> None:
         """Пересортировать уже отфильтрованные строки без перезагрузки."""
@@ -4893,8 +4922,25 @@ class App(QMainWindow):
         self.visible_ids = [app.id for app in apps]
         self.model.set_apps(apps)
         self._sort_stale = False
+        self._applied_sort = dict(self._sort)
         self._restore_current_and_scroll(current, scroll)
         self.table.schedule_icon_prewarm()
+
+    def _apply_pending_sort(self) -> None:
+        """Применить отложенную сортировку; вернуться к ней же — без reorder."""
+
+        if self._sort_apply_timer.isActive():
+            self._sort_apply_timer.stop()
+        if self._sort == self._applied_sort and not self._sort_stale:
+            return
+        self._apply_sort_only()
+
+    def _flush_pending_sort(self) -> None:
+        if self._sort_apply_timer.isActive():
+            self._sort_apply_timer.stop()
+        if self._sort == self._applied_sort and not self._sort_stale:
+            return
+        self._apply_sort_only()
 
     def _mark_state_changed(
         self, keys: tuple[str, ...] = ("check", "status")
@@ -4904,18 +4950,22 @@ class App(QMainWindow):
         if self._sort["key"] in keys:
             self._sort_stale = True
 
-    def _set_sort(self, sort: dict[str, Any]) -> None:
-        """Применить сортировку сразу, а записать её в файл — с задержкой."""
+    def _set_sort(self, sort: dict[str, Any], *, defer: bool = False) -> None:
+        """Сменить сортировку: стрелка сразу, reorder — по debounce или сразу."""
 
         self._sort = dict(sort)
-        self._sort_stale = False
         self._update_sort_indicator()
-        self._apply_sort_only()
         self._sort_save_timer.start()
+        if defer:
+            self._sort_apply_timer.start()
+            return
+        self._sort_apply_timer.stop()
+        self._apply_sort_only()
 
     def _save_sort(self) -> None:
         """Сохранить активную сортировку; при ошибке откатить индикатор."""
 
+        self._flush_pending_sort()
         if self._sort == self._saved_sort:
             return
         sort = dict(self._sort)
@@ -4923,6 +4973,8 @@ class App(QMainWindow):
             self._saved_sort = sort
             return
         self._sort = dict(self._saved_sort)
+        self._sort_stale = False
+        self._sort_apply_timer.stop()
         self._update_sort_indicator()
         self._apply_sort_only()
         self._log("Не удалось сохранить сортировку")
@@ -5098,9 +5150,10 @@ class App(QMainWindow):
 
         if self.controller.busy or not self.visible_ids:
             return
-        if not self.controller.select_all(list(self.visible_ids)):
+        if not self.controller.select_all(list(self.visible_ids), save=False):
             self._log("Не удалось изменить выбор приложений.")
             return
+        self._mark_selection_changed()
         self._refresh_selection_views()
 
     def _shortcut_clear_selection(self) -> None:
@@ -5306,6 +5359,8 @@ class App(QMainWindow):
 
         if self.controller.busy:
             return
+        self._flush_selection_save()
+        self._flush_pending_sort()
         profile = self._find_profile(profile_id)
         if profile is None:
             self._sync_profiles()
@@ -5337,7 +5392,9 @@ class App(QMainWindow):
         self._set_selection_summary(f"Профиль «{profile.name}»", None)
         if preview is not None:
             self._plan_signature = None
-            self._show_summary_plan(preview.to_launch, preview.to_close)
+            self._plan_dirty = True
+            if self._is_summary_visible():
+                self._show_summary_plan(preview.to_launch, preview.to_close)
 
     def _open_profile_editor(self, profile: Profile | None) -> None:
         profiles = self.controller.get_profiles()
@@ -5504,6 +5561,10 @@ class App(QMainWindow):
                 running_ids=self.model.running_ids,
             )
             self._sort_stale = False
+            self._applied_sort = dict(self._sort)
+            timer = getattr(self, "_sort_apply_timer", None)
+            if timer is not None and timer.isActive():
+                timer.stop()
         else:
             order = {
                 app.id: position
@@ -5757,11 +5818,31 @@ class App(QMainWindow):
 
     # ------------------------------------------------------------ живой план
 
+    def _is_summary_visible(self) -> bool:
+        """Открыта ли вкладка «Сводка» в видимом pop-up."""
+
+        host = getattr(self, "popup_host", None)
+        return (
+            self._details_open
+            and self._details_tab == "summary"
+            and host is not None
+            and host.isVisible()
+        )
+
     def _schedule_plan_update(self) -> None:
-        """Пересчитать план после серии кликов, но не чаще раза в ~275 мс."""
+        """Пересчитать план после серии кликов, но не чаще раза в ~275 мс.
+
+        При скрытой сводке только помечаем план устаревшим: ``plan_preview``,
+        элементы и иконки не строятся, пока вкладку не откроют.
+        """
 
         timer = getattr(self, "plan_timer", None)
         if timer is None or self.controller.busy:
+            return
+        if not self._is_summary_visible():
+            self._plan_dirty = True
+            if timer.isActive():
+                timer.stop()
             return
         timer.start()
 
@@ -5769,6 +5850,10 @@ class App(QMainWindow):
         """Показать сводку СТАРТ/СТОП; при busy состояние заморожено."""
 
         if self.controller.busy:
+            return
+        if not self._is_summary_visible():
+            self._plan_dirty = True
+            self._stop_plan_icons()
             return
         running = (
             self._last_snapshot
@@ -5792,11 +5877,31 @@ class App(QMainWindow):
             tuple((app.id, app.name) for app in close_apps),
         )
         if signature == self._plan_signature:
+            self._plan_dirty = False
+            self._start_plan_icons()
             return
+        self._plan_dirty = False
         self._plan_signature = signature
         self._show_summary_plan(
             open_apps, close_apps, empty_selection=empty_selection
         )
+
+    def _plan_icon_for(self, target: str) -> QIcon:
+        """Горячий путь иконки сводки: LRU или fallback, без обращения к диску."""
+
+        key = (target or "").strip()
+        if key:
+            cached = self._plan_icon_cache.get(key)
+            if cached is not None:
+                return cached
+            pixmap = self._icon_cache.lookup(key)
+            if pixmap is not None:
+                if len(self._plan_icon_cache) >= 1024:
+                    self._plan_icon_cache.clear()
+                icon = QIcon(pixmap)
+                self._plan_icon_cache[key] = icon
+                return icon
+        return self._plan_fallback_icon
 
     def _show_summary_plan(
         self,
@@ -5807,22 +5912,79 @@ class App(QMainWindow):
     ) -> None:
         """Нарисовать план в «Сводке» (живой выбор или сценарий профиля)."""
 
-        icons_cache = self.table.app_delegate.app_icons
+        open_list = [] if empty_selection else list(open_apps)
+        close_list = [] if empty_selection else list(close_apps)
 
-        def items(apps: Iterable[AppInfo]) -> list[tuple[str, QIcon]]:
+        def entries(apps: list[AppInfo]) -> list[tuple[str, str]]:
             return [
-                (
-                    app.name,
-                    QIcon(icons_cache.pixmap(app.icon_path or app.target)),
-                )
+                (app.name, (app.icon_path or app.target).strip())
                 for app in apps
             ]
 
+        open_entries = entries(open_list)
+        close_entries = entries(close_list)
         self.summary_box.set_plan(
-            items(open_apps),
-            items(close_apps),
+            open_entries,
+            close_entries,
             empty_selection=empty_selection,
+            icon_for=self._plan_icon_for,
         )
+        jobs: list[tuple[Any, int, str]] = []
+        if not empty_selection:
+            for column, items in (
+                (self.summary_box.open_column, open_entries),
+                (self.summary_box.close_column, close_entries),
+            ):
+                for row, (_name, target) in enumerate(items):
+                    jobs.append((column, row, target))
+        self._plan_icon_jobs = jobs
+        self._plan_icon_index = 0
+        if self._is_summary_visible():
+            self._start_plan_icons()
+        else:
+            self._stop_plan_icons()
+
+    def _start_plan_icons(self) -> None:
+        timer = getattr(self, "_plan_icon_timer", None)
+        if timer is None or not self._is_summary_visible():
+            return
+        if self._plan_icon_index >= len(self._plan_icon_jobs):
+            return
+        if not timer.isActive():
+            timer.start()
+
+    def _stop_plan_icons(self) -> None:
+        timer = getattr(self, "_plan_icon_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
+
+    def _prewarm_plan_icons_step(self) -> None:
+        """Догрузить 1–3 иконки строк сводки за тик, не блокируя кадр."""
+
+        if not self._is_summary_visible():
+            self._stop_plan_icons()
+            return
+        started = time.perf_counter()
+        loaded = 0
+        jobs = self._plan_icon_jobs
+        while self._plan_icon_index < len(jobs):
+            column, row, target = jobs[self._plan_icon_index]
+            self._plan_icon_index += 1
+            if column.target_at(row) != target:
+                continue
+            pixmap = self._icon_cache.lookup(target)
+            if pixmap is None:
+                pixmap = self._icon_cache.pixmap(target)
+                loaded += 1
+            column.set_item_icon(row, QIcon(pixmap))
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            if (
+                loaded >= ICON_PREWARM_MAX_BATCH
+                or elapsed_ms >= ICON_PREWARM_BUDGET_MS
+            ):
+                break
+        if self._plan_icon_index >= len(jobs):
+            self._stop_plan_icons()
 
     # ------------------------------------------------- кнопки СТАРТ и СТОП
 
@@ -5914,9 +6076,10 @@ class App(QMainWindow):
             self._on_stop()
             return
         if key == "clear_selection":
-            if not self.controller.clear_all(app_ids):
+            if not self.controller.clear_all(app_ids, save=False):
                 self._log("Не удалось снять выбор приложений.")
                 return
+            self._mark_selection_changed()
             self._refresh_selection_views(app_ids)
             return
 
@@ -5965,9 +6128,10 @@ class App(QMainWindow):
         ids = sorted(self.controller.selected_ids)
         if not ids:
             return
-        if not self.controller.clear_all(ids):
+        if not self.controller.clear_all(ids, save=False):
             self._log("Не удалось снять выбор приложений.")
             return
+        self._mark_selection_changed()
         self._refresh_selection_views(ids)
 
     def _push_history(self, snapshot: StatusSnapshot) -> None:
@@ -6119,10 +6283,22 @@ class App(QMainWindow):
 
         if self.controller.busy:
             return
-        if not self.controller.toggle(app_id):
+        if not self.controller.toggle(app_id, save=False):
             self._log("Не удалось изменить выбор приложения.")
             return
+        self._mark_selection_changed()
         self._refresh_selection_views([app_id])
+
+    def _mark_selection_changed(self) -> None:
+        """Запомнить выбор в памяти и отложить запись settings.json."""
+
+        self._selection_dirty = True
+        self._selection_save_timer.start()
+
+    def _flush_selection_save(self) -> None:
+        if self._selection_save_timer.isActive():
+            self._selection_save_timer.stop()
+        self._save_selection()
 
     def _refresh_selection_views(
         self, app_ids: Iterable[str] | None = None
@@ -6131,13 +6307,14 @@ class App(QMainWindow):
 
         Строки не пересортировываются: сортировка по «Выбору» применится
         при следующем клике по заголовку (сначала в первичном порядке).
+        Счётчики коалесцируются на следующий тик.
         """
 
         ids = list(app_ids) if app_ids is not None else self.visible_ids
         self._mark_state_changed(("check",))
         self.model.refresh_checks(ids)
         if not self.table.drag_active:
-            self._flush_counts_update()
+            self._schedule_counts_update()
 
     def _on_rows_dragged(self, app_ids: list[str], target: bool) -> None:
         """Протяжка: выставить одинаковое состояние пачке строк за раз."""
@@ -6150,19 +6327,20 @@ class App(QMainWindow):
             changed = self.controller.clear_all(app_ids, save=False)
         if not changed:
             return
-        self._selection_dirty = True
-        self._selection_save_timer.start()
+        self._mark_selection_changed()
         self._refresh_selection_views(app_ids)
 
-    def _on_drag_finished(self) -> None:
-        """Отпустили ЛКМ: сохранить выбор и обновить счётчики один раз."""
+    def _on_drag_finished(self, moved: bool) -> None:
+        """Отпустили ЛКМ: протяжка сохраняется сразу, клик — по debounce."""
 
-        self._selection_save_timer.stop()
-        self._save_selection()
-        self._flush_counts_update()
+        if moved:
+            self._flush_selection_save()
+            self._flush_counts_update()
+        else:
+            self._schedule_counts_update()
 
     def _save_selection(self) -> None:
-        """Записать накопленный протяжкой выбор одним сохранением."""
+        """Записать накопленный выбор одним сохранением."""
 
         if not self._selection_dirty:
             return
@@ -6181,12 +6359,13 @@ class App(QMainWindow):
         if self.controller.busy or not app_ids:
             return
         if target:
-            changed = self.controller.select_all(app_ids)
+            changed = self.controller.select_all(app_ids, save=False)
         else:
-            changed = self.controller.clear_all(app_ids)
+            changed = self.controller.clear_all(app_ids, save=False)
         if not changed:
             self._log("Не удалось изменить выбор приложений.")
             return
+        self._mark_selection_changed()
         self._refresh_selection_views(app_ids)
 
     def _set_app_status(self, app_id: str, key: str, value: bool) -> None:
@@ -6471,6 +6650,8 @@ class App(QMainWindow):
     def _on_start(self) -> None:
         if self.controller.busy:
             return
+        self._flush_selection_save()
+        self._flush_pending_sort()
         if not self.controller.apps:
             QMessageBox.information(
                 self, "СТАРТ", "Список приложений пока пуст."
@@ -6493,6 +6674,8 @@ class App(QMainWindow):
 
         if self.controller.busy:
             return
+        self._flush_selection_save()
+        self._flush_pending_sort()
         if not self._stop_targets():
             return
         if self.controller.stop():
@@ -6591,8 +6774,13 @@ class App(QMainWindow):
             if type(descending) is bool:
                 sort["descending"] = descending
         self._saved_sort = dict(sort)
-        if not self._sort_save_timer.isActive():
+        if (
+            not self._sort_save_timer.isActive()
+            and not self._sort_apply_timer.isActive()
+        ):
             self._sort = sort
+            if self.model.rowCount() == 0:
+                self._applied_sort = dict(sort)
         self._update_sort_indicator()
 
         show_path = bool(settings.get("show_path", False))
@@ -6666,9 +6854,16 @@ class App(QMainWindow):
         if self._column_save_timer.isActive():
             self._column_save_timer.stop()
             self._save_column_widths()
+        if self._selection_save_timer.isActive():
+            self._selection_save_timer.stop()
+            self._save_selection()
+        if self._plan_icon_timer.isActive():
+            self._plan_icon_timer.stop()
         if self._sort_save_timer.isActive():
             self._sort_save_timer.stop()
             self._save_sort()
+        elif self._sort_apply_timer.isActive():
+            self._flush_pending_sort()
         self._save_geometry()
         flush = getattr(self.controller, "flush_settings", None)
         if callable(flush):

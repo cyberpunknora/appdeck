@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QIcon
@@ -358,37 +358,53 @@ class SummaryColumn(QFrame):
         self.empty_label.setWordWrap(True)
         layout.addWidget(self.empty_label, 1)
         self._item_names: list[str] = []
+        self._item_targets: list[str] = []
         self._item_keys: list[int] = []
         self._has_items: bool | None = None
         self.set_items([])
 
-    def set_items(self, items: list[tuple[str, QIcon]]) -> None:
-        names = [name for name, _icon in items]
+    def _apply_rows(
+        self,
+        names: list[str],
+        targets: list[str],
+        icons: list[QIcon],
+    ) -> None:
         keys = [
-            icon.cacheKey() if not icon.isNull() else 0
-            for _name, icon in items
+            icon.cacheKey() if not icon.isNull() else 0 for icon in icons
         ]
-        has_items = bool(items)
+        has_items = bool(names)
         if self._has_items is not None:
-            if names == self._item_names and keys == self._item_keys:
+            if (
+                names == self._item_names
+                and targets == self._item_targets
+                and keys == self._item_keys
+            ):
                 return
         scroll = self.list.verticalScrollBar().value()
-        count = len(items)
+        count = len(names)
         while self.list.count() > count:
             self.list.takeItem(self.list.count() - 1)
-        for index, (name, icon) in enumerate(items):
+        for index in range(count):
+            name = names[index]
             if index < self.list.count():
                 item = self.list.item(index)
                 if item.text() != name:
                     item.setText(name)
                     item.setToolTip(name)
-                item.setIcon(icon)
+                old_key = (
+                    self._item_keys[index]
+                    if index < len(self._item_keys)
+                    else None
+                )
+                if old_key != keys[index]:
+                    item.setIcon(icons[index])
             else:
-                item = QListWidgetItem(icon, name)
+                item = QListWidgetItem(icons[index], name)
                 item.setToolTip(name)
                 item.setSizeHint(QSize(0, SUMMARY_ROW_HEIGHT))
                 self.list.addItem(item)
         self._item_names = names
+        self._item_targets = targets
         self._item_keys = keys
         count_text = str(count)
         if self.count_label.text() != count_text:
@@ -399,6 +415,49 @@ class SummaryColumn(QFrame):
             self.empty_label.setVisible(not has_items)
         if has_items:
             self.list.verticalScrollBar().setValue(scroll)
+
+    def set_items(self, items: list[tuple[str, QIcon]]) -> None:
+        names = [name for name, _icon in items]
+        icons = [icon for _name, icon in items]
+        self._apply_rows(names, ["" for _ in items], icons)
+
+    def set_entries(
+        self,
+        entries: list[tuple[str, str]],
+        icon_for: Callable[[str], QIcon],
+    ) -> None:
+        """Заполнить список по парам «имя, цель» с иконками из горячего пути.
+
+        ``icon_for`` не должен обращаться к диску: он берёт готовую иконку из
+        LRU или fallback. Настоящие иконки догружает окно idle-таймером.
+        """
+
+        names = [name for name, _target in entries]
+        targets = [target for _name, target in entries]
+        icons = [icon_for(target) for target in targets]
+        self._apply_rows(names, targets, icons)
+
+    def set_item_icon(self, row: int, icon: QIcon) -> bool:
+        """Обновить иконку одной строки, не перестраивая список."""
+
+        if not (0 <= row < self.list.count()) or row >= len(self._item_keys):
+            return False
+        key = icon.cacheKey() if not icon.isNull() else 0
+        if self._item_keys[row] == key:
+            return False
+        item = self.list.item(row)
+        if item is None:
+            return False
+        self._item_keys[row] = key
+        item.setIcon(icon)
+        return True
+
+    def target_at(self, row: int) -> str | None:
+        """Цель приложения строки (для фоновой догрузки иконки)."""
+
+        if 0 <= row < len(self._item_targets):
+            return self._item_targets[row]
+        return None
 
 
 class SummaryPanel(QWidget):
@@ -451,10 +510,11 @@ class SummaryPanel(QWidget):
 
     def set_plan(
         self,
-        open_items: list[tuple[str, QIcon]],
-        close_items: list[tuple[str, QIcon]],
+        open_entries: list[tuple[str, str]],
+        close_entries: list[tuple[str, str]],
         *,
         empty_selection: bool,
+        icon_for: Callable[[str], QIcon],
     ) -> None:
         if empty_selection:
             self.open_column.set_items([])
@@ -462,5 +522,5 @@ class SummaryPanel(QWidget):
             self.set_empty(True)
             return
         self.set_empty(False)
-        self.open_column.set_items(open_items)
-        self.close_column.set_items(close_items)
+        self.open_column.set_entries(open_entries, icon_for)
+        self.close_column.set_entries(close_entries, icon_for)

@@ -171,6 +171,43 @@ class PerformanceBudgetTest(unittest.TestCase):
         self.assertLess(click_max, 30.0)
         self.assertLess(snapshot_ms, 80.0)
 
+    def test_fast_sort_and_hidden_summary_budgets(self) -> None:
+        window = self.window
+        controller = self.controller
+        window._details_open = False
+        window._apply_details_state()
+        controller.select_all(list(controller.selected_ids) or [
+            app.id for app in controller.apps[:400]
+        ])
+        window._plan_dirty = False
+
+        def update_hidden_summary() -> None:
+            window._update_counts()
+
+        summary_avg, summary_max = self._measure(update_hidden_summary)
+        self.assertTrue(window._plan_dirty)
+
+        def click_headers() -> None:
+            window._on_header_clicked(0)
+
+        click_avg, click_max = self._measure(click_headers)
+        window._sort_apply_timer.stop()
+        window._sort_save_timer.stop()
+        window._flush_pending_sort()
+
+        for name, value in (
+            ("hidden_summary_avg", summary_avg),
+            ("hidden_summary_max", summary_max),
+            ("header_click_avg", click_avg),
+            ("header_click_max", click_max),
+        ):
+            self._report(name, value)
+
+        self.assertLess(summary_avg, 10.0)
+        self.assertLess(summary_max, 30.0)
+        self.assertLess(click_avg, 5.0)
+        self.assertLess(click_max, 25.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -309,14 +309,15 @@ class FakeController:
     def is_selected(self, app_id: str) -> bool:
         return app_id in self.selected_ids
 
-    def toggle(self, app_id: str) -> bool:
+    def toggle(self, app_id: str, *, save: bool = True) -> bool:
         if self.busy:
             return False
         if app_id in self.selected_ids:
             self.selected_ids.remove(app_id)
         else:
             self.selected_ids.add(app_id)
-        self.saved += 1
+        if save:
+            self.saved += 1
         return True
 
     def selected_count(self, app_ids: Iterable[str] | None = None) -> int:
@@ -2576,6 +2577,9 @@ class SortTest(unittest.TestCase):
         self.window.deleteLater()
 
     def _flush_sort(self) -> None:
+        if self.window._sort_apply_timer.isActive():
+            self.window._sort_apply_timer.stop()
+        self.window._flush_pending_sort()
         if self.window._sort_save_timer.isActive():
             self.window._sort_save_timer.stop()
         self.window._save_sort()
@@ -2594,20 +2598,21 @@ class SortTest(unittest.TestCase):
 
     def test_click_header_toggles_direction_and_saves(self) -> None:
         self.window._on_header_clicked(COLUMN_NAME)
+        self.assertTrue(self.window._sort_apply_timer.isActive())
+        header = self.window.table.horizontalHeader()
+        self.assertEqual(
+            header.sortIndicatorOrder(), Qt.SortOrder.AscendingOrder
+        )
+        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+        self._flush_sort()
 
         self.assertEqual(self.window.visible_ids, ["c", "b", "a"])
         self.assertEqual(
             self.window._sort, {"key": "name", "descending": False}
         )
-        self.assertTrue(self.window._sort_save_timer.isActive())
-        self._flush_sort()
         self.assertEqual(
             self.controller.ui_settings()["sort"],
             {"key": "name", "descending": False},
-        )
-        header = self.window.table.horizontalHeader()
-        self.assertEqual(
-            header.sortIndicatorOrder(), Qt.SortOrder.AscendingOrder
         )
 
         self.window._on_header_clicked(COLUMN_NAME)
@@ -2624,6 +2629,7 @@ class SortTest(unittest.TestCase):
 
     def test_click_status_and_path_headers_sorts(self) -> None:
         self.window._on_header_clicked(COLUMN_PATH)
+        self._flush_sort()
         self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
         self.assertEqual(self.window._sort["key"], "path")
         header = self.window.table.horizontalHeader()
@@ -2633,6 +2639,7 @@ class SortTest(unittest.TestCase):
         )
 
         self.window._on_header_clicked(COLUMN_STATUS)
+        self._flush_sort()
         self.assertEqual(
             self.window._sort, {"key": "status", "descending": True}
         )
@@ -2650,6 +2657,7 @@ class SortTest(unittest.TestCase):
     def test_check_header_sorts_selected_first_and_toggles_direction(self) -> None:
         self.controller.selected_ids.add("b")
         self.window._on_header_clicked(COLUMN_CHECK)
+        self._flush_sort()
 
         self.assertEqual(
             self.window._sort, {"key": "check", "descending": True}
@@ -2662,6 +2670,7 @@ class SortTest(unittest.TestCase):
         )
 
         self.window._on_header_clicked(COLUMN_CHECK)
+        self._flush_sort()
         self.assertEqual(self.window.visible_ids, ["c", "a", "b"])
 
         self.window._on_header_clicked(COLUMN_CHECK)
@@ -2682,6 +2691,7 @@ class SortTest(unittest.TestCase):
     def test_check_sort_does_not_reorder_live_and_refreshes_on_click(self) -> None:
         self.controller.selected_ids.add("b")
         self.window._on_header_clicked(COLUMN_CHECK)
+        self._flush_sort()
         self.assertEqual(self.window.visible_ids, ["b", "a", "c"])
 
         self.window._on_row_toggled("a")
@@ -2691,6 +2701,7 @@ class SortTest(unittest.TestCase):
         self.assertTrue(self.window._sort_stale)
 
         self.window._on_header_clicked(COLUMN_CHECK)
+        self._flush_sort()
 
         self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
         self.assertEqual(
@@ -2699,6 +2710,7 @@ class SortTest(unittest.TestCase):
         self.assertFalse(self.window._sort_stale)
 
         self.window._on_header_clicked(COLUMN_CHECK)
+        self._flush_sort()
 
         self.assertEqual(
             self.window._sort, {"key": "check", "descending": False}
@@ -2784,6 +2796,7 @@ class SortTest(unittest.TestCase):
 
     def test_status_sort_does_not_reorder_live_and_refreshes_on_click(self) -> None:
         self.window._on_header_clicked(COLUMN_STATUS)
+        self._flush_sort()
         self.assertEqual(self.window.visible_ids, ["c", "a", "b"])
 
         with patch.object(
@@ -2798,6 +2811,7 @@ class SortTest(unittest.TestCase):
         self.assertTrue(self.window._sort_stale)
 
         self.window._on_header_clicked(COLUMN_STATUS)
+        self._flush_sort()
         self.assertEqual(self.window.visible_ids, ["a", "c", "b"])
         self.assertEqual(
             self.window._sort, {"key": "status", "descending": True}
@@ -2813,6 +2827,43 @@ class SortTest(unittest.TestCase):
         self.assertEqual(
             self.controller.ui_settings()["sort"],
             {"key": "path", "descending": True},
+        )
+
+    def test_header_click_debounces_reorder_but_updates_arrow(self) -> None:
+        self.window._on_header_clicked(COLUMN_NAME)
+
+        self.assertTrue(self.window._sort_apply_timer.isActive())
+        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+        self.assertEqual(
+            self.window._sort, {"key": "name", "descending": False}
+        )
+        header = self.window.table.horizontalHeader()
+        self.assertEqual(
+            header.sortIndicatorOrder(), Qt.SortOrder.AscendingOrder
+        )
+
+        self._flush_sort()
+        self.assertFalse(self.window._sort_apply_timer.isActive())
+        self.assertEqual(self.window.visible_ids, ["c", "b", "a"])
+
+    def test_return_to_applied_sort_skips_reorder(self) -> None:
+        calls: list[int] = []
+        original = self.window.model.set_apps
+
+        def counting(apps):
+            calls.append(len(apps))
+            return original(apps)
+
+        with patch.object(self.window.model, "set_apps", side_effect=counting):
+            self.window._on_header_clicked(COLUMN_NAME)
+            self.assertTrue(self.window._sort_apply_timer.isActive())
+            self.window._on_header_clicked(COLUMN_NAME)
+            self.window._flush_pending_sort()
+
+        self.assertEqual(calls, [])
+        self.assertEqual(self.window.visible_ids, ["a", "b", "c"])
+        self.assertEqual(
+            self.window._sort, {"key": "name", "descending": True}
         )
 
 
@@ -3107,6 +3158,54 @@ class SelectionAndHistoryTest(unittest.TestCase):
                 None,
             )
         )
+
+    def test_single_row_click_defers_settings_save(self) -> None:
+        saved_before = self.controller.saved
+        QTest.mouseClick(
+            self.window.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            self._point("a"),
+        )
+        self.application.processEvents()
+
+        self.assertEqual(self.controller.selected_ids, {"a"})
+        self.assertEqual(self.controller.saved, saved_before)
+        self.assertTrue(self.window._selection_save_timer.isActive())
+        self.window._flush_selection_save()
+        self.assertFalse(self.window._selection_save_timer.isActive())
+        self.assertEqual(self.controller.saved, saved_before + 1)
+
+    def test_mass_clear_selection_defers_save(self) -> None:
+        self._select("a", "b")
+        saved_before = self.controller.saved
+        self.window._on_mass_action("clear_selection", ["a", "b"])
+
+        self.assertEqual(self.controller.selected_ids, set())
+        self.assertEqual(self.controller.saved, saved_before)
+        self.assertTrue(self.window._selection_save_timer.isActive())
+        self.window._flush_selection_save()
+        self.assertEqual(self.controller.saved, saved_before + 1)
+
+    def test_start_flushes_pending_selection_save(self) -> None:
+        self.window._on_row_toggled("a")
+        saved_before = self.controller.saved
+        self.assertTrue(self.window._selection_save_timer.isActive())
+
+        self.window._on_start()
+
+        self.assertFalse(self.window._selection_save_timer.isActive())
+        self.assertEqual(self.controller.saved, saved_before + 1)
+
+    def test_close_flushes_pending_selection_save(self) -> None:
+        self.window._on_row_toggled("a")
+        saved_before = self.controller.saved
+        self.assertTrue(self.window._selection_save_timer.isActive())
+
+        self.window.close()
+
+        self.assertFalse(self.window._selection_save_timer.isActive())
+        self.assertGreater(self.controller.saved, saved_before)
 
     def test_clear_selection_button_and_escape(self) -> None:
         self._select("a", "b")
@@ -3429,6 +3528,62 @@ class PlanPanelTest(unittest.TestCase):
 
         self.assertIs(column.list.item(0), first_item)
         self.assertEqual(column.list.count(), 1)
+
+    def test_hidden_summary_does_not_build_plan_or_load_icons(self) -> None:
+        self.window._select_details_tab("log")
+        self.window._apply_details_state()
+        self.window._plan_dirty = False
+        self.window.plan_timer.stop()
+        alpha = self.controller.apps[0]
+        self.controller.plan = self._preview(
+            open_items=[alpha], close_items=[]
+        )
+        with patch.object(
+            self.controller, "plan_preview", side_effect=AssertionError
+        ), patch.object(
+            self.window._icon_cache, "pixmap", side_effect=AssertionError
+        ):
+            self.window._update_counts()
+
+        self.assertTrue(self.window._plan_dirty)
+        self.assertFalse(self.window.plan_timer.isActive())
+        self.assertFalse(self.window.summary_box.open_column.list.count())
+
+    def test_opening_summary_builds_plan_once_and_defers_icons(self) -> None:
+        self.window._select_details_tab("log")
+        self.window._apply_details_state()
+        self.window._plan_dirty = False
+        alpha, beta = self.controller.apps[0], self.controller.apps[1]
+        self.controller.plan = self._preview(
+            open_items=[alpha, beta], close_items=[]
+        )
+        self.window._update_counts()
+        self.assertTrue(self.window._plan_dirty)
+
+        calls: list[object] = []
+        original_preview = self.controller.plan_preview
+
+        def preview(running):
+            calls.append(running)
+            return original_preview(running)
+
+        with patch.object(
+            self.controller, "plan_preview", side_effect=preview
+        ), patch.object(
+            self.window._icon_cache,
+            "pixmap",
+            side_effect=AssertionError,
+        ):
+            self.window._select_details_tab("summary")
+
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(self.window._plan_dirty)
+        column = self.window.summary_box.open_column
+        self.assertEqual(column.list.count(), 2)
+        self.assertEqual(column.list.item(0).text(), "Альфа")
+        self.assertTrue(self.window._plan_icon_timer.isActive())
+        self.assertIsNotNone(column.list.item(0).icon())
+        self.assertFalse(column.list.item(0).icon().isNull())
 
 
 
@@ -3784,22 +3939,33 @@ class BottomOverlayTest(unittest.TestCase):
         )
         self.assertEqual(self.window.bottom_bar.geometry().width(), table.width())
 
-    def test_popup_animation_slides_and_fades(self) -> None:
+    def _popup_card_geometry(self) -> tuple[int, int, int, int]:
+        host = self.window.popup_host.geometry()
+        return (
+            host.left() + DETAILS_POPUP_SHADOW_PAD,
+            host.top() + DETAILS_POPUP_SHADOW_PAD,
+            host.width() - 2 * DETAILS_POPUP_SHADOW_PAD,
+            DETAILS_POPUP_HEIGHT,
+        )
+
+    def test_popup_animation_fades_in_place(self) -> None:
+        self.window._details_open = False
+        self.window._apply_details_state()
+        self.application.processEvents()
+        self.assertIsNotNone(self.window._popup_opacity)
+
         self.window.details_toggle_button.click()
         self.application.processEvents()
         animation = self.window._popup_animation
         self.assertIsNotNone(animation)
         self.assertTrue(self.window.popup_host.isVisible())
-        host = self.window.popup_host.geometry()
-        self.assertGreater(host.top(), 0)
+        opened = self._popup_card_geometry()
         self.assertLessEqual(self.window._popup_opacity.opacity(), 1.0)
         QTest.qWait(POPUP_ANIMATION_MS + 40)
         self.application.processEvents()
         self.assertIsNone(self.window._popup_animation)
         self.assertAlmostEqual(self.window._popup_opacity.opacity(), 1.0)
-        target = self.window.popup_host.geometry()
-        self.assertEqual(target.left(), host.left())
-        self.assertLessEqual(target.top(), host.top())
+        self.assertEqual(self._popup_card_geometry(), opened)
 
         self.window.details_toggle_button.click()
         self.assertIsNotNone(self.window._popup_animation)
@@ -5210,6 +5376,7 @@ class DragSelectionTest(unittest.TestCase):
         self.assertTrue(self.window._sort_stale)
 
         self.window._on_header_clicked(COLUMN_CHECK)
+        self.window._flush_pending_sort()
         after = [app.id for app in self.model.apps]
         self.assertEqual(set(after[:2]), self.controller.selected_ids)
         self.assertEqual(
