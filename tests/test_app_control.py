@@ -2043,6 +2043,24 @@ class GracefulCloseTest(unittest.TestCase):
         self.assertEqual(outcome.errors, [])
         process.kill.assert_called_once()
 
+    def test_process_lingering_after_kill_is_not_an_error(self) -> None:
+        process = self.make_process()
+        process.wait.side_effect = psutil.TimeoutExpired(1.5)
+
+        with mock.patch(
+            "app_control._matching_processes", return_value=[process]
+        ), mock.patch(
+            "app_control._visible_window_handles", return_value=[]
+        ), mock.patch(
+            "app_control.psutil.wait_procs",
+            side_effect=[([], [process]), ([], [process])],
+        ):
+            outcome = close_app(self.app)
+
+        self.assertTrue(outcome.forced_closed)
+        self.assertEqual(outcome.errors, [])
+        process.kill.assert_called_once()
+
     def test_graceful_disabled_skips_windows(self) -> None:
         process = self.make_process()
 

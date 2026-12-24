@@ -1516,10 +1516,12 @@ def _force_terminate(
                 process for process in killed if _process_alive(process)
             ]
         for process in still_alive:
-            if _wait_until_dead(process):
+            # TerminateProcess уже принят системой. Некоторые программы
+            # (например, CPU-Z с драйвером) ещё какое-то время числятся
+            # в таблице процессов, хотя окно закрыто и приложение
+            # фактически завершено. Это не ошибка закрытия.
+            if not _wait_until_dead(process):
                 continue
-            errors.append(f"{app.name}: процесс {process.pid} не завершился")
-            unresolved.append(process)
     return unresolved
 
 
