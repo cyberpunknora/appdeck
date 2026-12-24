@@ -210,6 +210,43 @@ class IconsTest(unittest.TestCase):
         self.assertEqual(names, (expected, expected))
         self.assertEqual(ratio, 1.5)
 
+    def test_lookup_does_not_load_or_check_file(self) -> None:
+        provider = _FakeProvider()
+        cache = app_icons.AppIconCache(provider)
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "tool.exe"
+            target.write_bytes(b"")
+
+            self.assertIsNone(cache.lookup(str(target)))
+            self.assertEqual(provider.calls, [])
+
+            fallback = cache.fallback_pixmap()
+            self.assertFalse(fallback.isNull())
+            self.assertEqual(len(cache), 0)
+
+            first = cache.pixmap(str(target))
+            self.assertIs(cache.lookup(str(target)), first)
+            self.assertEqual([Path(path) for path in provider.calls], [target])
+
+    def test_file_check_result_is_cached_including_negative(self) -> None:
+        provider = _FakeProvider()
+        cache = app_icons.AppIconCache(provider)
+        with patch.object(Path, "is_file", return_value=True) as check:
+            self.assertTrue(cache.is_file_target(r"C:\Tools\a.exe"))
+            self.assertTrue(cache.is_file_target(r"C:\Tools\a.exe"))
+        self.assertEqual(check.call_count, 1)
+
+        with patch.object(Path, "is_file", return_value=False) as check:
+            self.assertFalse(cache.is_file_target(r"C:\Tools\missing.exe"))
+            self.assertFalse(cache.is_file_target(r"C:\Tools\missing.exe"))
+            pixmap = cache.pixmap(r"C:\Tools\missing.exe")
+        self.assertEqual(check.call_count, 1)
+        self.assertFalse(pixmap.isNull())
+
+    def test_app_icon_cache_has_reserve_for_tables_and_dialogs(self) -> None:
+        self.assertGreaterEqual(app_icons.APP_ICON_CACHE_SIZE, 512)
+        self.assertLessEqual(app_icons.APP_ICON_CACHE_SIZE, 1024)
+
     def test_app_icon_honors_custom_size(self) -> None:
         cache = app_icons.AppIconCache()
 

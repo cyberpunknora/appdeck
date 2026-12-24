@@ -803,6 +803,41 @@ class GuiQtTest(unittest.TestCase):
         model.set_running({"one"})
         self.assertEqual(calls, [])
 
+    def test_status_update_does_not_reset_model(self) -> None:
+        model = self.window.model
+        model.set_apps(APPS)
+        resets: list[int] = []
+        changes: list[tuple[int, int]] = []
+        model.modelAboutToBeReset.connect(lambda: resets.append(1))
+        model.dataChanged.connect(
+            lambda top, bottom, *_args: changes.append(
+                (top.row(), bottom.row())
+            )
+        )
+        updated = [replace(APPS[0], favorite=True), APPS[1]]
+
+        model.set_apps(updated)
+
+        self.assertEqual(resets, [])
+        self.assertTrue(changes)
+        self.assertTrue(
+            model.data(model.index(0, COLUMN_NAME), APP_ROLE).favorite
+        )
+
+    def test_reorder_uses_layout_changed_without_reset(self) -> None:
+        model = self.window.model
+        model.set_apps(APPS)
+        resets: list[int] = []
+        layouts: list[int] = []
+        model.modelAboutToBeReset.connect(lambda: resets.append(1))
+        model.layoutChanged.connect(lambda: layouts.append(1))
+
+        model.set_apps([APPS[1], APPS[0]])
+
+        self.assertEqual(resets, [])
+        self.assertEqual(layouts, [1])
+        self.assertEqual([app.id for app in model.apps], ["two", "one"])
+
     def test_snapshot_timer_slows_when_window_hidden(self) -> None:
         self.window.show()
         self.application.processEvents()
@@ -4694,6 +4729,8 @@ class RowActionInteractionTest(unittest.TestCase):
             self._open([app])
             delegate = self.window.table.app_delegate
             delegate.app_icons = AppIconCache(provider=SolidIconProvider())
+            self.window.table.schedule_icon_prewarm()
+            self.application.processEvents()
             self.window.table.viewport().update()
             self.application.processEvents()
 
@@ -4712,6 +4749,48 @@ class RowActionInteractionTest(unittest.TestCase):
                 delegate.app_icons.pixmap(str(target)),
                 delegate.app_icons.pixmap(str(target)),
             )
+
+    def test_icon_prewarm_loads_visible_rows_in_small_portions(self) -> None:
+        class CountingProvider:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def icon(self, _info: object) -> QIcon:
+                self.calls += 1
+                pixmap = QPixmap(32, 32)
+                pixmap.fill(QColor("#0969da"))
+                return QIcon(pixmap)
+
+        with tempfile.TemporaryDirectory() as folder:
+            apps = []
+            for index in range(5):
+                target = Path(folder) / f"tool{index}.exe"
+                target.write_bytes(b"")
+                apps.append(
+                    AppInfo(
+                        id=f"prewarm-{index}",
+                        name=f"Prewarm {index}",
+                        target=str(target),
+                    )
+                )
+            self._open(apps)
+            table = self.window.table
+            provider = CountingProvider()
+            delegate = table.app_delegate
+            delegate.app_icons = AppIconCache(provider=provider)
+            table._icon_prewarm_timer.stop()
+
+            table._prewarm_icons_step()
+            self.assertGreaterEqual(provider.calls, 1)
+            self.assertLessEqual(provider.calls, 3)
+            self.assertLess(len(delegate.app_icons), 5)
+
+            for _ in range(10):
+                if len(delegate.app_icons) >= 5:
+                    break
+                table._prewarm_icons_step()
+            self.assertEqual(len(delegate.app_icons), 5)
+            self.assertEqual(provider.calls, 5)
 
     def test_uwp_target_draws_fallback_icon(self) -> None:
         app = AppInfo(
@@ -6325,6 +6404,11 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
             picker.show()
             self.application.processEvents()
             table = picker.table
+            # Суженные колонки гарантируют, что граница последней реальной
+            # колонки видна в viewport независимо от темы/шрифта процесса.
+            table.setColumnWidth(PROFILE_TABLE_NAME, 140)
+            table.setColumnWidth(PROFILE_TABLE_PATH, 180)
+            self.application.processEvents()
             cell = table.visualRect(
                 picker.model.index(0, PROFILE_TABLE_PATH)
             )
@@ -6518,8 +6602,10 @@ class FakeProfilePicker:
         excluded_ids: Iterable[str] = (),
         excluded_hint: str = "",
         parent: Any = None,
+        icon_cache: Any = None,
     ) -> None:
         self.apps = list(apps)
+        self.icon_cache = icon_cache
         self.title = title
         self.checked_ids = list(checked_ids)
         self.excluded_ids = list(excluded_ids)

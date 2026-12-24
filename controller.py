@@ -20,9 +20,11 @@ import unicodedata
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Mapping
 
+import perf
 import storage
 from app_control import (
     ALREADY_RUNNING,
@@ -47,6 +49,7 @@ from app_control import (
     running_process_snapshot,
     same_app_family,
     same_installation,
+    snapshot_query,
 )
 from discovery import (
     cache_refreshed_at,
@@ -226,8 +229,10 @@ class _SettingsWriter:
                 self._pending = None
                 generation = self._generation
             try:
+                started = perf.now()
                 with self._write_lock:
                     storage.save_settings(self.path, payload)
+                perf.measure("settings_save_async", started)
             except Exception:
                 LOG.exception("Ошибка фоновой записи настроек")
             finally:
@@ -253,6 +258,7 @@ class _SettingsWriter:
         self._thread.join(timeout=2.0)
 
 
+@lru_cache(maxsize=8192)
 def _sort_text(value: str) -> str:
     """Нормализованный текст для сортировки: без учёта регистра и формы."""
 
@@ -263,6 +269,18 @@ def _sort_text(value: str) -> str:
     )
 
 
+def app_search_haystack(app: AppInfo) -> str:
+    """Одна строка для поиска по имени, исходному имени, пути и процессам."""
+
+    parts = [
+        app.name.casefold(),
+        (app.original_name or "").casefold(),
+        app.target.casefold(),
+        *(name.casefold() for name in app.process_names),
+    ]
+    return "\0".join(parts)
+
+
 def sort_apps(
     apps: Iterable[AppInfo],
     *,
@@ -270,6 +288,8 @@ def sort_apps(
     descending: bool = True,
     running_ids: Iterable[str] = (),
     selected_ids: Iterable[str] = (),
+    name_keys: Mapping[str, str] | None = None,
+    target_keys: Mapping[str, str] | None = None,
 ) -> list[AppInfo]:
     """Отсортировать приложения без изменения исходного списка.
 
@@ -290,6 +310,13 @@ def sort_apps(
     running = frozenset(running_ids)
     selected = frozenset(selected_ids)
     name_reverse = not descending
+    names = name_keys or {}
+    targets = target_keys or {}
+
+    def name_key(app: AppInfo) -> str:
+        value = names.get(app.id)
+        return _sort_text(app.name) if value is None else value
+
     if key == "status":
 
         def count(app: AppInfo) -> int:
@@ -303,15 +330,11 @@ def sort_apps(
                 )
             )
 
-        ordered = sorted(
-            items, key=lambda app: _sort_text(app.name), reverse=name_reverse
-        )
+        ordered = sorted(items, key=name_key, reverse=name_reverse)
         return sorted(ordered, key=count, reverse=descending)
 
     if key == "check":
-        ordered = sorted(
-            items, key=lambda app: _sort_text(app.name), reverse=name_reverse
-        )
+        ordered = sorted(items, key=name_key, reverse=name_reverse)
         return sorted(
             ordered,
             key=lambda app: app.id in selected,
@@ -319,15 +342,21 @@ def sort_apps(
         )
 
     if key == "path":
+
+        def path_key(app: AppInfo) -> tuple[str, str]:
+            value = targets.get(app.id)
+            return (
+                _sort_text(app.target) if value is None else value,
+                name_key(app),
+            )
+
         return sorted(
             items,
-            key=lambda app: (_sort_text(app.target), _sort_text(app.name)),
+            key=path_key,
             reverse=name_reverse,
         )
 
-    return sorted(
-        items, key=lambda app: _sort_text(app.name), reverse=name_reverse
-    )
+    return sorted(items, key=name_key, reverse=name_reverse)
 
 
 SEARCH_OPERATORS: tuple[str, ...] = (
@@ -363,11 +392,14 @@ def app_matches_search(
     text: str,
     operators: Iterable[str],
     running_ids: set[str] | frozenset[str],
+    *,
+    haystack: str | None = None,
 ) -> bool:
     """Подходит ли приложение строке поиска и её операторам.
 
     Текст ищется без учёта регистра в имени, исходном имени, пути и именах
-    процессов приложения. Операторы действуют как условия И.
+    процессов приложения. Операторы действуют как условия И. Готовая
+    строка ``haystack`` позволяет не пересчитывать casefold на каждый поиск.
     """
 
     for operator in operators:
@@ -385,6 +417,8 @@ def app_matches_search(
                 return False
     if not text:
         return True
+    if haystack is not None:
+        return text in haystack
     if text in app.name.casefold():
         return True
     if text in (app.original_name or "").casefold():
@@ -457,6 +491,10 @@ class AppController:
         self._apps_loaded = False
         self._base_apps: list[AppInfo] = []
         self.apps: list[AppInfo] = []
+        self._text_index_ref: list[AppInfo] | None = None
+        self._search_haystacks: dict[str, str] = {}
+        self._sort_names: dict[str, str] = {}
+        self._sort_targets: dict[str, str] = {}
         self.busy = False
         self._app_busy: set[str] = set()
         self._snapshot_in_flight = False
@@ -501,6 +539,7 @@ class AppController:
         with self._lock:
             if self._apps_loaded or self.apps:
                 return bool(self.apps)
+        started = perf.now()
         try:
             cached = loader()
         except Exception:
@@ -513,6 +552,8 @@ class AppController:
                 return bool(self.apps)
             self._base_apps = list(cached)
             self.apps = [self._apply_app_state(app) for app in self._base_apps]
+            self._ensure_text_index_locked()
+        perf.measure("prefill_cache", started, detail=f"{len(cached)} apps")
         return True
 
     def load_apps(self, force: bool = False) -> bool:
@@ -525,6 +566,7 @@ class AppController:
         self._emit("busy", True)
 
         def worker() -> None:
+            started = perf.now()
             try:
                 apps = self._discover(force)
             except Exception as error:  # ошибка скана не должна падать в потоке
@@ -532,6 +574,7 @@ class AppController:
                 self._emit("error", str(error))
                 self._set_idle()
                 return
+            perf.measure("apps_load", started, detail=f"{len(apps)} apps")
 
             refreshed_at = (
                 datetime.now(timezone.utc)
@@ -570,6 +613,7 @@ class AppController:
                 self.profiles = pruned_profiles
                 self._apps_loaded = True
                 self.last_refresh_at = refreshed_at
+                self._ensure_text_index_locked()
 
             self._persist_settings()
             self._emit("log", f"Загружено приложений: {len(self.apps)}")
@@ -581,10 +625,19 @@ class AppController:
         self._spawn(worker)
         return True
 
+    def _capture_snapshot(self) -> ProcessSnapshot:
+        """Снять процессы с запросом деталей по текущему списку приложений."""
+
+        if self._snapshot is running_process_snapshot:
+            with self._lock:
+                apps = list(self.apps)
+            return running_process_snapshot(snapshot_query(apps))
+        return self._snapshot()
+
     def refresh_snapshot(self) -> ProcessSnapshot:
         """Один проход по процессам: хватает для статусов всех приложений."""
 
-        return self._snapshot()
+        return self._capture_snapshot()
 
     def request_snapshot(self) -> bool:
         """Запросить снимок процессов в фоне; ответ придёт событием snapshot.
@@ -600,13 +653,15 @@ class AppController:
 
         def worker() -> None:
             snapshot: ProcessSnapshot | None = None
+            started = perf.now()
             try:
-                snapshot = self._snapshot()
+                snapshot = self._capture_snapshot()
             except Exception:
                 LOG.exception("Ошибка снимка процессов")
             finally:
                 with self._lock:
                     self._snapshot_in_flight = False
+            perf.measure("snapshot", started, detail=f"{len(snapshot.names) if snapshot else 0} names")
             if snapshot is not None:
                 self._emit("snapshot", snapshot)
 
@@ -668,6 +723,22 @@ class AppController:
                 return len(self.selected_ids)
             return sum(1 for app_id in app_ids if app_id in self.selected_ids)
 
+    def _ensure_text_index_locked(self) -> None:
+        """Предвычислить поисковые и сортировочные строки текущего списка."""
+
+        if self._text_index_ref is self.apps:
+            return
+        self._search_haystacks = {
+            app.id: app_search_haystack(app) for app in self.apps
+        }
+        self._sort_names = {
+            app.id: _sort_text(app.name) for app in self.apps
+        }
+        self._sort_targets = {
+            app.id: _sort_text(app.target) for app in self.apps
+        }
+        self._text_index_ref = self.apps
+
     def visible_apps(
         self,
         query: str = "",
@@ -687,7 +758,9 @@ class AppController:
         """
 
         with self._lock:
+            self._ensure_text_index_locked()
             apps = list(self.apps)
+            haystacks = self._search_haystacks
 
         running = frozenset(running_ids)
         operators, text = parse_search_query(query)
@@ -706,7 +779,13 @@ class AppController:
         return [
             app
             for app in apps
-            if app_matches_search(app, text, operators, running)
+            if app_matches_search(
+                app,
+                text,
+                operators,
+                running,
+                haystack=haystacks.get(app.id),
+            )
         ]
 
     def count_visible(
@@ -723,14 +802,20 @@ class AppController:
         has_search = bool(operators or text)
         count = 0
         with self._lock:
+            self._ensure_text_index_locked()
             apps = self.apps
+            haystacks = self._search_haystacks
             for app in apps:
                 if filter_key is not None and not matches_filter(
                     app, filter_key, running, allow_hidden=allow_hidden
                 ):
                     continue
                 if has_search and not app_matches_search(
-                    app, text, operators, running
+                    app,
+                    text,
+                    operators,
+                    running,
+                    haystack=haystacks.get(app.id),
                 ):
                     continue
                 count += 1
@@ -747,8 +832,11 @@ class AppController:
     ) -> list[AppInfo]:
         """Отсортировать переданный список; см. ``sort_apps`` модуля."""
 
-        if selected_ids is None:
-            with self._lock:
+        with self._lock:
+            self._ensure_text_index_locked()
+            name_keys = self._sort_names
+            target_keys = self._sort_targets
+            if selected_ids is None:
                 selected_ids = frozenset(self.selected_ids)
         return sort_apps(
             apps,
@@ -756,6 +844,8 @@ class AppController:
             descending=descending,
             running_ids=running_ids,
             selected_ids=selected_ids,
+            name_keys=name_keys,
+            target_keys=target_keys,
         )
 
     # ------------------------------------------------------------ статусы
@@ -1855,11 +1945,17 @@ class AppController:
         writer = self._settings_writer
         if writer is None:
             snapshot = self._settings_snapshot()
-            return storage.save_settings(self.settings_path, snapshot)
+            started = perf.now()
+            saved = storage.save_settings(self.settings_path, snapshot)
+            perf.measure("settings_save", started)
+            return saved
         with self._lock:
             snapshot = self._settings_snapshot()
             writer.flush()
-            return writer.write_now(snapshot)
+            started = perf.now()
+            saved = writer.write_now(snapshot)
+            perf.measure("settings_save_sync", started)
+            return saved
 
     # ------------------------------------------------------------- внутреннее
 

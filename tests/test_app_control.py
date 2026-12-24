@@ -39,9 +39,11 @@ from app_control import (
     plan_close_actions,
     plan_rows,
     plan_stop_rows,
+    running_ids_for_snapshot,
     running_process_snapshot,
     same_app_family,
     same_installation,
+    snapshot_query,
 )
 from elevation import ElevationResult, FailedProcess, ProcessIdentity
 
@@ -1009,6 +1011,108 @@ class DetectionAndProtectionTest(unittest.TestCase):
         )
         self.assertTrue(snapshot.matches(LEAGUE, RIOT_GROUP))
         self.assertFalse(snapshot.matches(TFT, RIOT_GROUP))
+
+    def test_snapshot_query_collects_launcher_arguments_and_family_dirs(
+        self,
+    ) -> None:
+        query = snapshot_query(RIOT_GROUP)
+        self.assertEqual(
+            query.argument_names, frozenset({"riotclientservices.exe"})
+        )
+        self.assertIn("riotclie", query.family_prefixes)
+        self.assertIn(_norm_dir(RIOT_DIR), query.wanted_dirs)
+
+        chrome = make_app(
+            "Chrome",
+            r"C:\Program Files\Chrome\chrome.exe",
+            processes=("chrome.exe",),
+            args=("--profile-directory=Default",),
+        )
+        self.assertEqual(
+            snapshot_query([chrome]).argument_names, frozenset()
+        )
+
+    def test_toolhelp_snapshot_reads_details_only_for_needed_processes(
+        self,
+    ) -> None:
+        entries = [
+            (1, "notepad.exe"),
+            (2, "riotclientservices.exe"),
+            (3, "riotclientcrashhandler.exe"),
+            (4, "explorer.exe"),
+            (5, "other.exe"),
+        ]
+        created: list[int] = []
+
+        def make_process(pid: int) -> mock.Mock:
+            created.append(pid)
+            process = mock.Mock()
+            process.exe.return_value = (
+                RIOT_TARGET if pid in (2, 3) else r"C:\Other\other.exe"
+            )
+            process.cmdline.return_value = (
+                [RIOT_TARGET, *LEAGUE.args] if pid == 2 else [RIOT_TARGET]
+            )
+            return process
+
+        with mock.patch(
+            "app_control._toolhelp_processes", return_value=entries
+        ), mock.patch(
+            "app_control.psutil.Process", side_effect=make_process
+        ):
+            snapshot = running_process_snapshot(snapshot_query(RIOT_GROUP))
+
+        self.assertEqual(created, [2, 3])
+        self.assertEqual(
+            snapshot.names,
+            {
+                "notepad.exe",
+                "riotclientservices.exe",
+                "riotclientcrashhandler.exe",
+                "other.exe",
+            },
+        )
+        self.assertFalse(snapshot.matches(TFT, RIOT_GROUP))
+        self.assertTrue(snapshot.matches(LEAGUE, RIOT_GROUP))
+        self.assertTrue(snapshot.matches(RIOT, RIOT_GROUP))
+        self.assertEqual(
+            snapshot.by_dir[_norm_dir(RIOT_DIR)],
+            ("riotclientservices.exe", "riotclientcrashhandler.exe"),
+        )
+
+    def test_running_ids_skip_unchanged_snapshot_sections(self) -> None:
+        alpha = make_app("Alpha", r"C:\A\alpha.exe")
+        beta = make_app("Beta", r"C:\B\beta.exe")
+        apps = [alpha, beta]
+        first = ProcessSnapshot(names={"alpha.exe"})
+        previous_ids = {"alpha", "beta"}
+
+        unchanged = running_ids_for_snapshot(
+            ProcessSnapshot(names={"alpha.exe"}),
+            apps,
+            previous=first,
+            previous_running_ids=previous_ids,
+            previous_app_ids={"alpha", "beta"},
+        )
+        self.assertEqual(unchanged, previous_ids)
+
+        changed = running_ids_for_snapshot(
+            ProcessSnapshot(names={"alpha.exe", "beta.exe"}),
+            apps,
+            previous=first,
+            previous_running_ids={"alpha"},
+            previous_app_ids={"alpha", "beta"},
+        )
+        self.assertEqual(changed, {"alpha", "beta"})
+
+        stopped = running_ids_for_snapshot(
+            ProcessSnapshot(),
+            apps,
+            previous=ProcessSnapshot(names={"alpha.exe", "beta.exe"}),
+            previous_running_ids={"alpha", "beta"},
+            previous_app_ids={"alpha", "beta"},
+        )
+        self.assertEqual(stopped, set())
 
     def test_protected_child_is_not_terminated(self) -> None:
         parent = mock.Mock(pid=100)

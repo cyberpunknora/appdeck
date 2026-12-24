@@ -1,0 +1,176 @@
+"""Бюджеты быстродействия (шаг 16.5b) на 500 приложениях, offscreen."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from app_control import AppInfo, ProcessSnapshot  # noqa: E402
+from controller import AppController  # noqa: E402
+from gui_qt import App  # noqa: E402
+
+REPORT = os.environ.get("APP_OPENER_PERF_REPORT") == "1"
+
+
+def _apps(count: int = 500) -> list[AppInfo]:
+    return [
+        AppInfo(
+            id=f"perf-{index:03d}",
+            name=f"Приложение {index:03d}",
+            target=rf"C:\Tools\Perf{index:03d}\perf{index:03d}.exe",
+            favorite=index % 7 == 0,
+            hidden=index % 97 == 0,
+            locked=index % 13 == 0,
+        )
+        for index in range(count)
+    ]
+
+
+class PerformanceBudgetTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        folder = Path(self.temp.name)
+        apps = _apps()
+        self.controller = AppController(
+            settings_path=folder / "settings.json",
+            apps_path=folder / "apps.json",
+            discover=lambda _force: list(apps),
+            snapshot=lambda: ProcessSnapshot(names={"perf000.exe"}),
+            spawn=lambda worker: worker(),
+            deferred_saves=True,
+        )
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window.resize(1120, 760)
+        self.window.show()
+        self.window._poll_events()
+        self.application.processEvents()
+
+        def cleanup() -> None:
+            self.window.close()
+            self.controller.flush_settings()
+            self.controller.stop_settings_writer()
+            self.window.deleteLater()
+            self.application.processEvents()
+
+        self.addCleanup(cleanup)
+
+    def _report(self, name: str, value_ms: float) -> None:
+        if REPORT:
+            print(f"{name}: {value_ms:.2f} ms")
+
+    def _measure(self, action) -> tuple[float, float]:
+        timings: list[float] = []
+        for _ in range(20):
+            started = time.perf_counter()
+            action()
+            timings.append((time.perf_counter() - started) * 1000.0)
+        average = sum(timings) / len(timings)
+        return average, max(timings)
+
+    def test_search_sort_and_filter_budgets(self) -> None:
+        controller = self.controller
+        window = self.window
+        running = window.model.running_ids
+
+        started = time.perf_counter()
+        visible = controller.visible_apps("приложение 2", "all", running)
+        first_search = (time.perf_counter() - started) * 1000.0
+        self.assertTrue(visible)
+
+        search_avg, search_max = self._measure(
+            lambda: controller.visible_apps("прил", "all", running)
+        )
+        sort_avg, sort_max = self._measure(
+            lambda: controller.sort_apps(
+                visible,
+                key="name",
+                descending=True,
+                running_ids=running,
+            )
+        )
+
+        def switch_filter() -> None:
+            window._active_filter = (
+                "favorite"
+                if window._active_filter == "all"
+                else "all"
+            )
+            window._apply_filter(sync_chips=False, sort=False)
+
+        filter_avg, filter_max = self._measure(switch_filter)
+
+        for name, value in (
+            ("first_search", first_search),
+            ("search_avg", search_avg),
+            ("search_max", search_max),
+            ("sort_avg", sort_avg),
+            ("sort_max", sort_max),
+            ("filter_avg", filter_avg),
+            ("filter_max", filter_max),
+        ):
+            self._report(name, value)
+
+        self.assertLess(first_search, 100.0)
+        self.assertLess(search_avg, 25.0)
+        self.assertLess(search_max, 50.0)
+        self.assertLess(sort_avg, 25.0)
+        self.assertLess(sort_max, 50.0)
+        self.assertLess(filter_avg, 20.0)
+        self.assertLess(filter_max, 30.0)
+
+    def test_clicks_and_snapshot_budgets(self) -> None:
+        window = self.window
+        controller = self.controller
+        controller.clear_all(list(controller.selected_ids))
+        window._active_filter = "all"
+        window._apply_filter(sync_chips=False, sort=False)
+        ids = list(window.visible_ids[:20])
+        self.assertEqual(len(ids), 20)
+
+        # Каждый клик отмечает следующую строку.
+        timings: list[float] = []
+        for app_id in ids:
+            started = time.perf_counter()
+            window._on_row_toggled(app_id)
+            timings.append((time.perf_counter() - started) * 1000.0)
+        click_avg = sum(timings) / len(timings)
+        click_max = max(timings)
+
+        started = time.perf_counter()
+        window._on_snapshot(
+            ProcessSnapshot(names={"perf000.exe", "perf001.exe"})
+        )
+        window._on_snapshot(ProcessSnapshot(names={"perf000.exe"}))
+        snapshot_ms = (time.perf_counter() - started) * 1000.0
+
+        for name, value in (
+            ("click_avg", click_avg),
+            ("click_max", click_max),
+            ("snapshot_apply", snapshot_ms),
+        ):
+            self._report(name, value)
+
+        self.assertLess(click_avg, 10.0)
+        self.assertLess(click_max, 30.0)
+        self.assertLess(snapshot_ms, 80.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

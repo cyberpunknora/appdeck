@@ -13,6 +13,7 @@ import logging
 import os
 import queue
 import sys
+import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -83,12 +84,14 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
+import perf
 from app_control import (
     AppInfo,
     OperationResult,
     ProcessSnapshot,
     RunningApplication,
     display_name,
+    running_ids_for_snapshot,
 )
 from controller import (
     AppController,
@@ -141,6 +144,10 @@ SEARCH_DEBOUNCE_MS = 140
 EVENT_POLL_INTERVAL_MS = 16
 SNAPSHOT_ACTIVE_INTERVAL_MS = 3000
 SNAPSHOT_BACKGROUND_INTERVAL_MS = 12000
+# Idle-прогрев иконок видимых строк: 1–3 штуки за тик не дольше ~4 мс.
+ICON_PREWARM_INTERVAL_MS = 0
+ICON_PREWARM_MAX_BATCH = 3
+ICON_PREWARM_BUDGET_MS = 4.0
 # Протяжка с зажатой ЛКМ у края таблицы: автопрокрутка идёт по таймеру,
 # не дожидаясь следующего движения мыши, и по пикселям (ScrollPerPixel).
 DRAG_SCROLL_INTERVAL_MS = 16
@@ -768,6 +775,8 @@ class RunningAppsDialog(CenteredDialog):
         load: Callable[[], list[RunningApplication]],
         is_listed: Callable[[str, tuple[str, ...]], bool],
         on_add: Callable[[list[RunningApplication]], list[str]],
+        *,
+        icon_cache: AppIconCache | None = None,
     ) -> None:
         super().__init__(parent)
         self.load = load
@@ -814,7 +823,7 @@ class RunningAppsDialog(CenteredDialog):
         main.addLayout(toolbar)
 
         self.model = RunningAppsModel(self)
-        self.table = RunningAppsTable()
+        self.table = RunningAppsTable(icon_cache=icon_cache)
         self.table.setModel(self.model)
         self.table.rows_dragged.connect(self._on_rows_dragged)
         main.addWidget(self.table, 1)
@@ -1291,6 +1300,50 @@ class ProfileAppsModel(QAbstractTableModel):
         return self.set_checked(app.id, state == Qt.CheckState.Checked)
 
 
+def prewarm_visible_icons(
+    view: QTableView, delegate: Any, name_column: int
+) -> bool:
+    """Догрузить 1–3 недостающие иконки видимых строк за тик.
+
+    Возвращает True, если бюджет тика исчерпан и стоит продолжить
+    следующим тиком. Иконки грузятся вне ``paint()``: отрисовка лишь
+    читает кэш и рисует fallback, пока прогрев не дошёл до строки.
+    """
+
+    model = view.model()
+    if model is None or model.rowCount() == 0 or not view.isVisible():
+        return False
+    top = view.rowAt(0)
+    bottom = view.rowAt(view.viewport().height() - 1)
+    if top < 0:
+        top = 0
+    if bottom < 0:
+        bottom = min(model.rowCount() - 1, top + 30)
+    started = time.perf_counter()
+    loaded = 0
+    budget_hit = False
+    for row in range(max(0, top), min(model.rowCount() - 1, bottom) + 1):
+        index = model.index(row, name_column)
+        target = delegate.icon_target(index)
+        if not target:
+            continue
+        if delegate.app_icons.lookup(target) is not None:
+            continue
+        delegate.app_icons.pixmap(target)
+        loaded += 1
+        rect = view.visualRect(index)
+        if not rect.isEmpty():
+            view.viewport().update(rect)
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        if (
+            loaded >= ICON_PREWARM_MAX_BATCH
+            or elapsed_ms >= ICON_PREWARM_BUDGET_MS
+        ):
+            budget_hit = True
+            break
+    return budget_hit and loaded > 0
+
+
 class ProfileAppsDelegate(QStyledItemDelegate):
     """Отрисовка строк таблиц выбора в стиле основной таблицы."""
 
@@ -1305,11 +1358,12 @@ class ProfileAppsDelegate(QStyledItemDelegate):
         name_column: int = PROFILE_TABLE_NAME,
         column_count: int = len(PROFILE_TABLE_HEADERS),
         icon_path: Callable[[Any], str] | None = None,
+        icon_cache: AppIconCache | None = None,
     ) -> None:
         super().__init__(view)
         self.view = view
         self.hover_row = -1
-        self.app_icons = AppIconCache()
+        self.app_icons = icon_cache or AppIconCache()
         self.item_role = item_role
         self.checked_role = checked_role
         self.excluded_role = excluded_role
@@ -1319,6 +1373,12 @@ class ProfileAppsDelegate(QStyledItemDelegate):
         self._icon_path = icon_path or (
             lambda item: getattr(item, "icon_path", "") or item.target
         )
+
+    def icon_target(self, index: QModelIndex) -> str:
+        item = index.data(self.item_role)
+        if item is None:
+            return ""
+        return str(self._icon_path(item) or "")
 
     def set_hover(self, row: int) -> None:
         if row == self.hover_row:
@@ -1389,10 +1449,12 @@ class ProfileAppsDelegate(QStyledItemDelegate):
         icon_y = (
             option.rect.top() + (option.rect.height() - APP_ICON_SIZE) // 2
         )
-        painter.drawPixmap(
-            QPoint(icon_x, icon_y),
-            self.app_icons.pixmap(self._icon_path(item)),
-        )
+        target = str(self._icon_path(item) or "")
+        pixmap = self.app_icons.lookup(target)
+        if pixmap is None:
+            self.view.schedule_icon_prewarm()
+            pixmap = self.app_icons.fallback_pixmap()
+        painter.drawPixmap(QPoint(icon_x, icon_y), pixmap)
         text_option.rect = option.rect.adjusted(APP_ICON_SLOT, 0, 0, 0)
         super().paint(painter, text_option, index)
 
@@ -1491,7 +1553,12 @@ class CheckableTable(QTableView):
     delegate_factory: type[ProfileAppsDelegate] = ProfileAppsDelegate
     check_column_width = PROFILE_TABLE_MIN_CHECK_WIDTH
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        icon_cache: AppIconCache | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName(self.object_name)
         self.setMouseTracking(True)
@@ -1531,7 +1598,12 @@ class CheckableTable(QTableView):
         header.sectionResized.connect(self._on_column_resized)
         header.setToolTip(SORT_HINT)
         self.app_delegate = self.delegate_factory(self)
+        if icon_cache is not None:
+            self.app_delegate.app_icons = icon_cache
         self.setItemDelegate(self.app_delegate)
+        self._icon_prewarm_timer = QTimer(self)
+        self._icon_prewarm_timer.setInterval(ICON_PREWARM_INTERVAL_MS)
+        self._icon_prewarm_timer.timeout.connect(self._prewarm_icons_step)
         self.empty_label = QLabel(self.viewport())
         self.empty_label.setObjectName("emptyState")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1557,6 +1629,28 @@ class CheckableTable(QTableView):
         self._update_empty()
         self.fit_columns_to_contents()
 
+    def schedule_icon_prewarm(self) -> None:
+        """Запустить idle-прогрев иконок видимых строк (если окно видно)."""
+
+        timer = getattr(self, "_icon_prewarm_timer", None)
+        if timer is not None and self.isVisible() and not timer.isActive():
+            timer.start()
+
+    def _prewarm_icons_step(self) -> None:
+        delegate = self.app_delegate
+        name_column = getattr(delegate, "name_column", PROFILE_TABLE_NAME)
+        try:
+            more = prewarm_visible_icons(self, delegate, name_column)
+        except Exception:
+            LOG.exception("Ошибка прогрева иконок")
+            more = False
+        if not more:
+            self._icon_prewarm_timer.stop()
+
+    def scrollContentsBy(self, dx: int, dy: int) -> None:
+        super().scrollContentsBy(dx, dy)
+        self.schedule_icon_prewarm()
+
     def _on_model_reset(self) -> None:
         if self._drag_active:
             self._finish_drag()
@@ -1564,6 +1658,7 @@ class CheckableTable(QTableView):
         self._update_sort_indicator()
         if not self._columns_user_resized:
             self.fit_columns_to_contents()
+        self.schedule_icon_prewarm()
 
     def fit_columns_to_contents(self) -> None:
         """Ширины всех колонок по самой длинной строке (заголовку)."""
@@ -1606,6 +1701,7 @@ class CheckableTable(QTableView):
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
         self._place_empty_label()
+        self.schedule_icon_prewarm()
 
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
@@ -1613,6 +1709,7 @@ class CheckableTable(QTableView):
             self._shown_fit_done = True
             if not self._columns_user_resized:
                 self.fit_columns_to_contents()
+        self.schedule_icon_prewarm()
 
     def _update_sort_indicator(self) -> None:
         model = self.model()
@@ -2194,6 +2291,7 @@ class ProfileAppPickerDialog(CenteredDialog):
         excluded_ids: Iterable[str] = (),
         excluded_hint: str = "",
         parent: QWidget | None = None,
+        icon_cache: AppIconCache | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -2233,7 +2331,7 @@ class ProfileAppPickerDialog(CenteredDialog):
             excluded_ids=excluded_ids,
             excluded_hint=excluded_hint,
         )
-        self.table = ProfileAppsTable()
+        self.table = ProfileAppsTable(icon_cache=icon_cache)
         self.table.setModel(self.model)
         self.table.rows_dragged.connect(self._on_rows_dragged)
         main.addWidget(self.table, 1)
@@ -2305,9 +2403,11 @@ class ProfileEditorDialog(CenteredDialog):
         ]
         | None = None,
         parent: QWidget | None = None,
+        icon_cache: AppIconCache | None = None,
     ) -> None:
         super().__init__(parent)
         self.apps = list(apps)
+        self._icon_cache = icon_cache
         self.profile_id = profile.id if profile is not None else None
         self._on_save = on_save
         self._apps_by_id = {app.id: app for app in self.apps}
@@ -2562,6 +2662,7 @@ class ProfileEditorDialog(CenteredDialog):
             excluded_ids=excluded,
             excluded_hint="Уже в списке закрытия",
             parent=self,
+            icon_cache=self._icon_cache,
         )
         if picker.exec() != QDialog.DialogCode.Accepted:
             return
@@ -2582,6 +2683,7 @@ class ProfileEditorDialog(CenteredDialog):
             excluded_ids=self.launch_ids,
             excluded_hint="Уже в списке запуска",
             parent=self,
+            icon_cache=self._icon_cache,
         )
         if picker.exec() != QDialog.DialogCode.Accepted:
             return
@@ -2740,11 +2842,81 @@ class AppTableModel(QAbstractTableModel):
             self.apps[row] = app
 
     def set_apps(self, apps: list[AppInfo]) -> None:
-        """Заполнить плоский список приложений."""
+        """Заполнить плоский список приложений.
+
+        Если набор и порядок строк не изменились (смена статусов, undo,
+        массовые действия), модель не сбрасывается: обновляются только
+        изменившиеся ячейки. При перестановке тех же строк используется
+        ``layoutChanged`` с переносом persistent-индексов.
+        """
+
+        new_apps = list(apps)
+        old_apps = self.apps
+        if old_apps:
+            old_ids = [app.id for app in old_apps]
+            new_ids = [app.id for app in new_apps]
+            if old_ids == new_ids:
+                if old_apps == new_apps:
+                    return
+                self.apps = new_apps
+                changed_rows = [
+                    row
+                    for row, (old, new) in enumerate(
+                        zip(old_apps, new_apps)
+                    )
+                    if old != new
+                ]
+                self._emit_rows_changed(changed_rows)
+                return
+            if (
+                len(old_ids) == len(new_ids)
+                and len(set(old_ids)) == len(old_ids)
+                and set(old_ids) == set(new_ids)
+            ):
+                self._reorder_apps(new_apps, old_ids, new_ids)
+                return
 
         self.beginResetModel()
-        self.apps = list(apps)
+        self.apps = new_apps
         self.endResetModel()
+
+    def _emit_rows_changed(self, rows: list[int]) -> None:
+        if not rows:
+            return
+        start = previous = rows[0]
+        last_column = len(HEADERS) - 1
+        for row in rows[1:]:
+            if row == previous + 1:
+                previous = row
+                continue
+            self.dataChanged.emit(
+                self.index(start, 0), self.index(previous, last_column)
+            )
+            start = previous = row
+        self.dataChanged.emit(
+            self.index(start, 0), self.index(previous, last_column)
+        )
+
+    def _reorder_apps(
+        self, new_apps: list[AppInfo], old_ids: list[str], new_ids: list[str]
+    ) -> None:
+        """Переставить те же строки через ``layoutChanged`` без reset."""
+
+        self.layoutAboutToBeChanged.emit()
+        persistent = self.persistentIndexList()
+        new_rows = {app_id: row for row, app_id in enumerate(new_ids)}
+        self.apps = new_apps
+        moved = []
+        for index in persistent:
+            row = index.row()
+            app_id = old_ids[row] if 0 <= row < len(old_ids) else None
+            new_row = new_rows.get(app_id) if app_id is not None else None
+            if new_row is None:
+                moved.append(index)
+            else:
+                moved.append(self.index(new_row, index.column()))
+        self.changePersistentIndexList(persistent, moved)
+        self.layoutChanged.emit()
 
     def refresh_check(self, app_id: str) -> None:
         """Перерисовать галочку одной строки без перезагрузки модели."""
@@ -3037,12 +3209,23 @@ class AppItemDelegate(QStyledItemDelegate):
     и представление для hit-testing, поэтому она в одном месте.
     """
 
-    def __init__(self, view: "AppTableView") -> None:
+    def __init__(
+        self,
+        view: "AppTableView",
+        *,
+        icon_cache: AppIconCache | None = None,
+    ) -> None:
         super().__init__(view)
         self.view = view
         self.hover_row = -1
         self.hover_action: str | None = None
-        self.app_icons = AppIconCache()
+        self.app_icons = icon_cache or AppIconCache()
+
+    def icon_target(self, index: QModelIndex) -> str:
+        app = index.data(APP_ROLE)
+        if isinstance(app, AppInfo):
+            return str(app.icon_path or app.target or "")
+        return ""
 
     def set_hover(self, row: int, action_key: str | None) -> None:
         if row == self.hover_row and action_key == self.hover_action:
@@ -3301,10 +3484,12 @@ class AppItemDelegate(QStyledItemDelegate):
                 option.rect.top()
                 + (option.rect.height() - APP_ICON_SIZE) // 2
             )
-            painter.drawPixmap(
-                QPoint(icon_x, icon_y),
-                self.app_icons.pixmap(app.icon_path or app.target),
-            )
+            target = app.icon_path or app.target
+            pixmap = self.app_icons.lookup(target)
+            if pixmap is None:
+                self.view.schedule_icon_prewarm()
+                pixmap = self.app_icons.fallback_pixmap()
+            painter.drawPixmap(QPoint(icon_x, icon_y), pixmap)
             text_option.rect = option.rect.adjusted(
                 APP_ICON_SLOT, 0, -MORE_BUTTON_WIDTH, 0
             )
@@ -3405,11 +3590,19 @@ class AppTableView(QTableView):
     row_menu_requested = Signal(str, QPoint, str)  # id, точка, источник
     scrolled = Signal()  # viewport прокрутился (оверлеи вернуть на место)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        icon_cache: AppIconCache | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
-        self.app_delegate = AppItemDelegate(self)
+        self.app_delegate = AppItemDelegate(self, icon_cache=icon_cache)
         self.setItemDelegate(self.app_delegate)
+        self._icon_prewarm_timer = QTimer(self)
+        self._icon_prewarm_timer.setInterval(ICON_PREWARM_INTERVAL_MS)
+        self._icon_prewarm_timer.timeout.connect(self._prewarm_icons_step)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_context_menu)
         # Заглушка пустого списка или пустого результата поиска. Живёт поверх
@@ -3471,6 +3664,29 @@ class AppTableView(QTableView):
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
         self._place_empty_label()
+        self.schedule_icon_prewarm()
+
+    def showEvent(self, event: Any) -> None:
+        super().showEvent(event)
+        self.schedule_icon_prewarm()
+
+    def schedule_icon_prewarm(self) -> None:
+        """Запустить idle-прогрев иконок видимых строк (если окно видно)."""
+
+        timer = getattr(self, "_icon_prewarm_timer", None)
+        if timer is not None and self.isVisible() and not timer.isActive():
+            timer.start()
+
+    def _prewarm_icons_step(self) -> None:
+        try:
+            more = prewarm_visible_icons(
+                self, self.app_delegate, COLUMN_NAME
+            )
+        except Exception:
+            LOG.exception("Ошибка прогрева иконок")
+            more = False
+        if not more:
+            self._icon_prewarm_timer.stop()
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:
         super().scrollContentsBy(dx, dy)
@@ -3478,6 +3694,7 @@ class AppTableView(QTableView):
         # полоса чипов должна остаться на месте, поэтому просим окно заново
         # разложить оверлеи сразу после прокрутки.
         self.scrolled.emit()
+        self.schedule_icon_prewarm()
 
     def update_hover_at(self, position: QPoint) -> None:
         """Подсветить строку и действие под точкой в координатах viewport."""
@@ -3755,6 +3972,9 @@ class App(QMainWindow):
         self._undo_stack: list[StatusSnapshot] = []
         self._redo_stack: list[StatusSnapshot] = []
         self._last_snapshot: ProcessSnapshot | None = None
+        self._snapshot_app_ids: set[str] | None = None
+        self._first_frame_marked = False
+        self._icon_cache = AppIconCache()
         self._applied_search_text = ""
         self._column_widths_custom = False
         self._columns_fit_pending = False
@@ -4011,7 +4231,8 @@ class App(QMainWindow):
         second.addWidget(command)
         layout.addLayout(second)
 
-        self.table = AppTableView()
+        self.table = AppTableView(icon_cache=self._icon_cache)
+        self.table.viewport().installEventFilter(self)
         # Выделение рисует delegate по состоянию контроллера: собственное
         # выделение Qt сбивалось при быстрых кликах по строкам.
         self.table.setSelectionMode(
@@ -4674,6 +4895,7 @@ class App(QMainWindow):
         self.model.set_apps(apps)
         self._sort_stale = False
         self._restore_current_and_scroll(current, scroll)
+        self.table.schedule_icon_prewarm()
 
     def _mark_state_changed(
         self, keys: tuple[str, ...] = ("check", "status")
@@ -4772,6 +4994,14 @@ class App(QMainWindow):
         """Esc в поиске, фокус по лупе, клик мимо поля и ресайз оверлеев."""
 
         table = getattr(self, "table", None)
+        if (
+            event.type() == QEvent.Type.Paint
+            and table is not None
+            and watched is table.viewport()
+            and not getattr(self, "_first_frame_marked", True)
+        ):
+            self._first_frame_marked = True
+            perf.mark("first_frame")
         if event.type() == QEvent.Type.Resize and (
             watched is table
             or (table is not None and watched is table.viewport())
@@ -4941,13 +5171,19 @@ class App(QMainWindow):
             return
         if self.controller.busy:
             return
-        self._last_snapshot = snapshot
+        started = perf.now()
+        previous = self._last_snapshot
         apps = self.controller.apps
-        running_ids = {
-            app.id
-            for app in apps
-            if snapshot.matches(app, apps)
-        }
+        running_ids = running_ids_for_snapshot(
+            snapshot,
+            apps,
+            previous=previous,
+            previous_running_ids=self.model.running_ids,
+            previous_app_ids=self._snapshot_app_ids,
+        )
+        self._last_snapshot = snapshot
+        self._snapshot_app_ids = {app.id for app in apps}
+        perf.measure("snapshot_apply", started, detail=f"{len(apps)} apps")
         if running_ids == self.model.running_ids:
             return
         changed = self.model.set_running(running_ids)
@@ -5075,6 +5311,7 @@ class App(QMainWindow):
             default_color=default_color,
             on_save=self._save_profile_from_editor,
             parent=self,
+            icon_cache=self._icon_cache,
         )
         dialog.exec()
 
@@ -5243,6 +5480,7 @@ class App(QMainWindow):
         на заголовок.
         """
 
+        started = perf.now()
         if take_snapshot:
             self._refresh_running()
         current = self._current_app()
@@ -5279,6 +5517,7 @@ class App(QMainWindow):
         self.visible_ids = [app.id for app in apps]
         if not same_rows:
             self.model.set_apps(apps)
+            self.table.schedule_icon_prewarm()
             self._restore_current_and_scroll(current, scroll)
             if fit_columns or (
                 was_empty and apps and self._columns_fit_pending
@@ -5290,6 +5529,7 @@ class App(QMainWindow):
             self._sync_filter_chips()
         self._update_counts()
         self._update_summary()
+        perf.measure("filter", started, detail=f"{len(apps)} visible")
 
     def _restore_current_and_scroll(
         self, current: AppInfo | None, scroll: int
@@ -6207,6 +6447,7 @@ class App(QMainWindow):
             self.controller.running_applications,
             self.controller.is_listed,
             add,
+            icon_cache=self._icon_cache,
         )
         dialog.exec()
 

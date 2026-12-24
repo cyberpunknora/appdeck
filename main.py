@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import perf
 from elevation import elevated_close_main
 
 if TYPE_CHECKING:
@@ -23,6 +24,7 @@ LOG = logging.getLogger("app_opener")
 
 UI_CHOICES = ("qt", "tk")
 FRESH_FLAG = "--fresh"
+PROFILE_FLAG = "--profile"
 
 
 def configure_logging() -> None:
@@ -95,6 +97,12 @@ def is_fresh_run(arguments: list[str]) -> bool:
     return FRESH_FLAG in arguments
 
 
+def is_profile_run(arguments: list[str]) -> bool:
+    """Печатать тайминги запуска и операций (``--profile``)."""
+
+    return PROFILE_FLAG in arguments
+
+
 @contextmanager
 def fresh_environment(directory: Path) -> Iterator[Path]:
     """Направить кэш и apps.json автопоиска во временную папку ``--fresh``."""
@@ -128,15 +136,23 @@ def run_tk(controller: AppController) -> None:
 
 
 def run_qt(controller: AppController) -> None:
+    started = perf.now()
     from PySide6.QtWidgets import QApplication
 
     from gui_qt import App as QtApp
     from gui_qt import install_exception_hook
 
+    perf.measure("import_qt", started, detail="PySide6 + gui_qt")
+    started = perf.now()
     application = QApplication([sys.argv[0]])
+    perf.measure("qt_application", started)
     install_exception_hook()
+    started = perf.now()
     window = QtApp(controller)
+    perf.measure("window_init", started)
+    started = perf.now()
     window.show()
+    perf.measure("window_show", started)
     application.exec()
 
 
@@ -150,9 +166,14 @@ def main(argv: list[str] | None = None) -> None:
 
     ui = parse_ui_argument(arguments)
     fresh = is_fresh_run(arguments)
+    if is_profile_run(arguments):
+        perf.enable()
+        perf.mark("start")
 
+    started = perf.now()
     from controller import AppController
 
+    perf.measure("import_controller", started)
     configure_logging()
     if fresh:
         # Временный профиль: пустые settings.json и apps.json, без кэша —

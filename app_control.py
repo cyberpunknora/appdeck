@@ -236,6 +236,54 @@ def _args_cover(expected: Iterable[str], actual: Iterable[str]) -> bool:
 
 
 @dataclass(frozen=True)
+class SnapshotQuery:
+    """Что именно нужно узнать о процессах сверх списка имён.
+
+    ``argument_names`` — процессы лаунчеров с несколькими наборами
+    аргументов (Riot Client / League / TFT); ``family_prefixes`` и
+    ``wanted_dirs`` — родственные процессы в папках приложений. Имена
+    процессов собираются всегда: это дешёвая часть снимка.
+    """
+
+    argument_names: frozenset[str] = frozenset()
+    family_prefixes: tuple[str, ...] = ()
+    wanted_dirs: frozenset[str] = frozenset()
+
+    def needs_details(self, name: str) -> bool:
+        if name in self.argument_names:
+            return True
+        return any(name.startswith(prefix) for prefix in self.family_prefixes)
+
+
+def snapshot_query(apps: Iterable[AppInfo]) -> SnapshotQuery:
+    """Собрать запрос деталей снимка по текущему списку приложений."""
+
+    apps_list = list(apps)
+    variants: dict[str, set[tuple[str, ...]]] = {}
+    for app in apps_list:
+        variants.setdefault(app_group_key(app), set()).add(app.args)
+    argument_names: set[str] = set()
+    prefixes: set[str] = set()
+    wanted_dirs: set[str] = set()
+    for app in apps_list:
+        key = app_group_key(app)
+        if app.args and len(variants.get(key, ())) > 1:
+            argument_names |= app.process_names
+        target = str(app.target)
+        if target.casefold().startswith("shell:"):
+            continue
+        prefix = app_family_prefix(app)
+        if prefix:
+            prefixes.add(prefix)
+        wanted_dirs.add(_norm_dir(Path(target).parent))
+    return SnapshotQuery(
+        argument_names=frozenset(argument_names),
+        family_prefixes=tuple(sorted(prefixes)),
+        wanted_dirs=frozenset(wanted_dirs),
+    )
+
+
+@dataclass(frozen=True)
 class ProcessSnapshot:
     """Снимок процессов: имена, каталоги exe и аргументы командной строки.
 
@@ -398,8 +446,151 @@ def _iter_processes(attrs: list[str]):
         yield process
 
 
-def running_process_snapshot() -> ProcessSnapshot:
-    """Один проход по процессам: имена, каталоги запущенных exe и аргументы."""
+class _PROCESSENTRY32W(ctypes.Structure):
+    """Структура Toolhelp для перечисления процессов Windows."""
+
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", wintypes.WCHAR * 260),
+    ]
+
+
+TH32CS_SNAPPROCESS = 0x00000002
+
+
+def _toolhelp_processes() -> list[tuple[int, str]] | None:
+    """Дешёвый список ``(pid, имя)`` через Win32 Toolhelp; None — не вышло.
+
+    Toolhelp не открывает процессы и не читает их командные строки, поэтому
+    первый проход по системе в разы легче ``psutil.process_iter`` с
+    атрибутами ``exe``/``cmdline``.
+    """
+
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:
+        return None
+    try:
+        kernel32 = windll.kernel32
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.CreateToolhelp32Snapshot.argtypes = [
+            wintypes.DWORD,
+            wintypes.DWORD,
+        ]
+        kernel32.Process32FirstW.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(_PROCESSENTRY32W),
+        ]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
+        kernel32.Process32NextW.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(_PROCESSENTRY32W),
+        ]
+        kernel32.Process32NextW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snapshot or snapshot == wintypes.HANDLE(-1).value:
+            return None
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+        result: list[tuple[int, str]] = []
+        try:
+            ok = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+            while ok:
+                result.append(
+                    (int(entry.th32ProcessID), str(entry.szExeFile).casefold())
+                )
+                ok = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        finally:
+            kernel32.CloseHandle(snapshot)
+        return result
+    except (OSError, ValueError):
+        return None
+
+
+def _snapshot_with_query(
+    entries: list[tuple[int, str]], query: SnapshotQuery
+) -> ProcessSnapshot:
+    """Снимок по лёгкому списку имён: детали читаются только для нужных."""
+
+    names: set[str] = set()
+    by_dir: dict[str, list[str]] = {}
+    arguments: dict[str, list[tuple[str, ...]]] = {}
+    prefixes = query.family_prefixes
+    wanted_dirs = query.wanted_dirs
+
+    for pid, name in entries:
+        if not name or name in PROTECTED_PROCESSES:
+            continue
+        names.add(name)
+        if not query.needs_details(name):
+            continue
+        need_arguments = name in query.argument_names
+        need_exe = bool(wanted_dirs) and any(
+            name.startswith(prefix) for prefix in prefixes
+        )
+        if not need_arguments and not need_exe:
+            continue
+        try:
+            process = psutil.Process(pid)
+        except (psutil.Error, OSError):
+            continue
+        if need_exe:
+            try:
+                exe = str(process.exe() or "").strip()
+            except (psutil.Error, OSError):
+                exe = ""
+            if exe:
+                directory = _norm_dir(Path(exe).parent)
+                if directory in wanted_dirs:
+                    by_dir.setdefault(directory, []).append(name)
+        if need_arguments:
+            try:
+                raw_cmdline = process.cmdline()
+            except (psutil.Error, OSError):
+                raw_cmdline = []
+            process_args = (
+                tuple(str(part) for part in raw_cmdline[1:])
+                if raw_cmdline
+                else ()
+            )
+            arguments.setdefault(name, []).append(process_args)
+
+    return ProcessSnapshot(
+        names=names,
+        by_dir={
+            directory: tuple(items) for directory, items in by_dir.items()
+        },
+        arguments={
+            name: tuple(items) for name, items in arguments.items()
+        },
+    )
+
+
+def running_process_snapshot(
+    query: SnapshotQuery | None = None,
+) -> ProcessSnapshot:
+    """Снимок процессов: имена, каталоги exe и аргументы командной строки.
+
+    Без ``query`` читает все атрибуты каждого процесса (совместимость и
+    прямой вызов). С запросом сначала берёт только имена через Toolhelp, а
+    ``exe``/``cmdline`` — лишь для лаунчеров с аргументами и проверки по
+    папкам приложений. Если Toolhelp недоступен, откатывается на полный
+    проход psutil.
+    """
+
+    if query is not None:
+        entries = _toolhelp_processes()
+        if entries is not None:
+            return _snapshot_with_query(entries, query)
 
     names: set[str] = set()
     by_dir: dict[str, list[str]] = {}
@@ -431,6 +622,62 @@ def running_process_snapshot() -> ProcessSnapshot:
             name: tuple(items) for name, items in arguments.items()
         },
     )
+
+
+def running_ids_for_snapshot(
+    snapshot: ProcessSnapshot,
+    apps: Iterable[AppInfo],
+    *,
+    previous: ProcessSnapshot | None = None,
+    previous_running_ids: Iterable[str] = (),
+    previous_app_ids: Iterable[str] | None = None,
+) -> set[str]:
+    """Запущенные id приложений для снимка.
+
+    При наличии предыдущего снимка сравнивает секции ``names``, ``by_dir``
+    и ``arguments`` и вызывает ``matches()`` только для приложений, которых
+    изменения могут коснуться; остальные сохраняют прежний статус.
+    """
+
+    app_list = list(apps)
+    valid_ids = {app.id for app in app_list}
+    if previous is None:
+        return {
+            app.id for app in app_list if snapshot.matches(app, app_list)
+        }
+
+    known_ids = (
+        set(previous_app_ids) if previous_app_ids is not None else None
+    )
+    changed_names = previous.names ^ snapshot.names
+    changed_dirs = {
+        directory
+        for directory in previous.by_dir.keys() | snapshot.by_dir.keys()
+        if previous.by_dir.get(directory) != snapshot.by_dir.get(directory)
+    }
+    changed_arguments = {
+        name
+        for name in previous.arguments.keys() | snapshot.arguments.keys()
+        if previous.arguments.get(name) != snapshot.arguments.get(name)
+    }
+    result = set(previous_running_ids) & valid_ids
+    for app in app_list:
+        affected = known_ids is None or app.id not in known_ids
+        if not affected:
+            names = app.process_names
+            if names & changed_names:
+                affected = True
+            elif _norm_dir(Path(app.target).parent) in changed_dirs:
+                affected = True
+            elif names & changed_arguments:
+                affected = True
+        if not affected:
+            continue
+        if snapshot.matches(app, app_list):
+            result.add(app.id)
+        else:
+            result.discard(app.id)
+    return result
 
 
 def running_process_names() -> set[str]:

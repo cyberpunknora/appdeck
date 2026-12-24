@@ -17,7 +17,8 @@ Python 3.14, PySide6-Essentials 6.12.1, psutil 7.2.2, pywin32 312, Tkinter (`ttk
 - `elevation.py` — запуск с повышением прав (UAC-помощник).
 - `storage.py` — `apps.json`, `settings.json`, кэш; `UI_DEFAULTS`, `SORT_DEFAULTS`, `FILTER_KEYS`, нормализация; `SETTINGS_SCHEMA_VERSION = 3`, `column_widths_custom`, миграция старых ширин/геометрии.
 - `assets/icons/` — SVG статусов, действий, fallback `app.svg`.
-- `tests/` — unittest (Qt через `QT_QPA_PLATFORM=offscreen`).
+- `perf.py` — лёгкие тайминги `--profile` (start/import/первый кадр/загрузка/снимок/фильтр/сохранение).
+- `tests/` — unittest (Qt через `QT_QPA_PLATFORM=offscreen`); `tests/test_perf.py` — бюджеты на 500 приложениях (отчёт `APP_OPENER_PERF_REPORT=1`).
 - `docs/ARCHITECTURE.md`, `docs/design/` — подробная архитектура и утверждённый макет (`final.html`, `final.css`, `README.md`).
 
 ## Текущее состояние UI
@@ -29,7 +30,9 @@ Python 3.14, PySide6-Essentials 6.12.1, psutil 7.2.2, pywin32 312, Tkinter (`ttk
 $env:QT_QPA_PLATFORM = "offscreen"
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v   # долго: лучше классами
 .\.venv\Scripts\python.exe main.py                            # Qt
+.\.venv\Scripts\python.exe main.py --profile                  # тайминги в stderr
 .\.venv\Scripts\python.exe main.py --ui tk                    # запасной Tk
+$env:QT_QPA_PLATFORM="offscreen"; .\.venv\Scripts\python.exe -m unittest tests.test_perf -v
 ```
 
 ## Инварианты
@@ -40,6 +43,6 @@ $env:QT_QPA_PLATFORM = "offscreen"
 - Цвета, отступы, шрифты — только из `ui/theme.py`; литералы цветов в `gui_qt.py` запрещены. Новые иконки — в `assets/icons/` (без `QIcon.fromTheme`).
 - Статусы/профили/UI — в `settings.json` (`app_state` по `AppInfo.id`, `profiles`, `ui`), не в `apps.json` и не в git. `apps_cache.json`, `settings.json`, `app.log` генерируются. При изменении `AppInfo`/правил защиты повышать `CACHE_VERSION`.
 - Tkinter не развивается: новые функции только в Qt. Зависимости без подтверждения не добавлять.
-- Быстродействие (16.5a сделано 2026-12-24; 16.5b и шаг 20 — впереди): главный поток ≤ 8–10 мс/действие; старт до первого кадра с таблицей ~0.6–1.0 с (сейчас ~0.7 с с таблицей из кэша); снимок < 8 мс на 500 приложениях (3.8 мс); 20 быстрых кликов/фильтров без задержки > ~30 мс/действие. `main.py` для Qt — `deferred_saves=True`, запись через `_SettingsWriter` и `flush_settings()` на выходе; синхронный `save_settings()` только для откатов/Tk/тестов. `prefill_from_cache()` до `show()`, события Qt — таймер 16 мс, поиск — debounce 140 мс, `fit_columns` — только смена исходного списка/видимость колонок, `set_running`/`refresh_checks`/`_invalidate_rows` — точечно, счётчики кэшируются/коалесцируются, протяжка обновляет счётчики при отпускании, снимок в фоне — 12 с. Иконки не грузить в `paint()` (16.5b). Подробности — `docs/ARCHITECTURE.md` раздел 13.
+- Быстродействие (16.5a и 16.5b сделаны 2026-12-24; шаг 20 — после 17–19): главный поток ≤ 8–10 мс/действие; старт до первого кадра с таблицей ~0.6–1.0 с (сейчас ~0.7 с с таблицей из кэша); снимок < 8 мс на 500 приложениях; 20 быстрых кликов/фильтров без задержки > ~30 мс/действие. `main.py` для Qt — `deferred_saves=True`, запись через `_SettingsWriter` и `flush_settings()` на выходе; синхронный `save_settings()` только для откатов/Tk/тестов. `prefill_from_cache()` до `show()`, события Qt — таймер 16 мс, поиск — debounce 140 мс, `fit_columns` — только смена исходного списка/видимость колонок, `set_running`/`refresh_checks`/`_invalidate_rows` — точечно, счётчики кэшируются/коалесцируются, протяжка обновляет счётчики при отпускании, снимок в фоне — 12 с. 16.5b: иконки — idle-прогрев вне `paint()` (1–3/тик, ~4 мс), `lookup()` без диска, кэш `is_file()` (в т.ч. отрицательный), общий LRU 768 на окно (таблица/сводка/диалоги); снимок — `snapshot_query(apps)` + Toolhelp-имена, `exe`/`cmdline` только нужным, `running_ids_for_snapshot()` пропускает `matches()` для неизменных секций; модель — `set_apps()` точечно (`dataChanged`/`layoutChanged`) для статусов/undo/массовых без reset при том же наборе строк; контроллер предвычисляет haystack/сортировочные строки; `--profile` + `tests/test_perf.py`. Подробности — `docs/ARCHITECTURE.md` раздел 13.
 
 Полные правила — `AGENTS.md`; протоколы и детали — `docs/ARCHITECTURE.md`.

@@ -19,13 +19,21 @@ from PySide6.QtWidgets import QFileIconProvider
 from ui import icons, theme
 
 APP_ICON_SIZE = 18
-APP_ICON_CACHE_SIZE = 256
+# Общий LRU на процесс: хватает на таблицу, сводку и диалоги без повторных
+# обращений к оболочке Windows при переключении окон.
+APP_ICON_CACHE_SIZE = 768
 FALLBACK_ICON = "app"
 FALLBACK_COLOR = theme.ICON_TEXT
 
 
 class AppIconCache:
-    """LRU-кэш иконок приложений, привязанный к экземпляру представления."""
+    """LRU-кэш иконок приложений.
+
+    ``lookup`` — горячий путь отрисовки: только чтение кэша без файловых
+    проверок и вызовов оболочки. ``pixmap`` загружает иконку при промахе
+    (idle-прогрев, диалоги и тесты). Результат ``Path.is_file()`` кэшируется
+    отдельно, включая отрицательный, чтобы не проверять диск повторно.
+    """
 
     def __init__(
         self,
@@ -40,12 +48,52 @@ class AppIconCache:
         self._cache: OrderedDict[tuple[str, int, float], QPixmap] = (
             OrderedDict()
         )
+        self._file_state: dict[str, bool] = {}
 
     def __len__(self) -> int:
         return len(self._cache)
 
     def clear(self) -> None:
         self._cache.clear()
+        self._file_state.clear()
+
+    def lookup(self, target: str, size: int | None = None) -> QPixmap | None:
+        """Только кэш: None, если иконка ещё не загружена."""
+
+        logical_size = self._size if size is None else size
+        ratio = float(icons.device_pixel_ratio())
+        text = (target or "").strip()
+        key = (text, logical_size, ratio)
+        cached = self._cache.get(key)
+        if cached is not None:
+            self._cache.move_to_end(key)
+        return cached
+
+    def fallback_pixmap(self, size: int | None = None) -> QPixmap:
+        """Общая иконка-заглушка, пока настоящая ещё не прогрета."""
+
+        return self._fallback(self._size if size is None else size)
+
+    def is_file_target(self, target: str) -> bool:
+        """Есть ли файл для ``target``; результат проверки кэшируется."""
+
+        text = (target or "").strip()
+        cached = self._file_state.get(text)
+        if cached is not None:
+            return cached
+        if (
+            not text
+            or text.casefold().startswith("shell:")
+            or "::{" in text
+        ):
+            result = False
+        else:
+            try:
+                result = Path(text).is_file()
+            except (OSError, ValueError):
+                result = False
+        self._file_state[text] = result
+        return result
 
     def pixmap(self, target: str, size: int | None = None) -> QPixmap:
         """Иконка приложения в логическом размере ``size`` с учётом DPI."""
@@ -66,7 +114,7 @@ class AppIconCache:
         return result
 
     def _load(self, target: str, size: int, ratio: float) -> QPixmap:
-        if self._is_file_target(target):
+        if self.is_file_target(target):
             icon = self._icon_provider().icon(QFileInfo(target))
             if not icon.isNull():
                 pixels = max(1, round(size * ratio))
@@ -85,18 +133,6 @@ class AppIconCache:
                     pixmap.setDevicePixelRatio(ratio)
                     return pixmap
         return self._fallback(size)
-
-    def _is_file_target(self, target: str) -> bool:
-        if (
-            not target
-            or target.casefold().startswith("shell:")
-            or "::{" in target
-        ):
-            return False
-        try:
-            return Path(target).is_file()
-        except (OSError, ValueError):
-            return False
 
     def _icon_provider(self) -> Any:
         if self._provider is None:

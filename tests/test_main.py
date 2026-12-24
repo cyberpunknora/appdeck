@@ -15,6 +15,7 @@ import main as main_module  # noqa: E402
 from main import (  # noqa: E402
     fresh_environment,
     is_fresh_run,
+    is_profile_run,
     parse_ui_argument,
 )
 
@@ -48,6 +49,12 @@ class UiArgumentTest(unittest.TestCase):
         self.assertTrue(is_fresh_run(["--ui", "qt", "--fresh"]))
         self.assertFalse(is_fresh_run([]))
         self.assertFalse(is_fresh_run(["--freshness"]))
+
+    def test_profile_flag_is_recognized(self) -> None:
+        self.assertTrue(is_profile_run(["--profile"]))
+        self.assertTrue(is_profile_run(["--ui", "qt", "--profile"]))
+        self.assertFalse(is_profile_run([]))
+        self.assertFalse(is_profile_run(["--profiles"]))
 
 
 class FreshEnvironmentTest(unittest.TestCase):
