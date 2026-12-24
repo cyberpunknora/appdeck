@@ -1764,6 +1764,7 @@ class PlanOverview:
     notes: list[str] = field(default_factory=list)
     rows: list[PlannedAction] = field(default_factory=list)
     empty_selection: bool = False
+    missing: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1920,6 +1921,77 @@ def plan_stop_rows(
     )
 
 
+def plan_profile_actions(
+    app_ids: Iterable[str],
+    close_ids: Iterable[str],
+    close_unselected: bool,
+    apps: Iterable[AppInfo],
+    running: ProcessSnapshot | set[str] | None = None,
+) -> PlanOverview:
+    """Собрать план запуска профиля: что откроется и что закроется.
+
+    Скрытые приложения участвуют, только если явно перечислены в профиле:
+    ``close_unselected`` не закрывает их. Защищённые не закрываются никогда.
+    """
+
+    apps_list = list(apps)
+    snapshot = _as_snapshot(running)
+    if snapshot is None:
+        snapshot = running_process_snapshot()
+
+    known = {app.id for app in apps_list}
+    launch_raw = list(dict.fromkeys(str(item) for item in app_ids))
+    close_raw = list(dict.fromkeys(str(item) for item in close_ids))
+    missing = [
+        item
+        for item in dict.fromkeys([*launch_raw, *close_raw])
+        if item not in known
+    ]
+    launch_set = {item for item in launch_raw if item in known}
+    close_set = {
+        item for item in close_raw if item in known and item not in launch_set
+    }
+
+    _, to_launch, skipped, _ = plan_actions(
+        launch_set, apps_list, running=snapshot
+    )
+
+    candidates = set(close_set)
+    if close_unselected:
+        for app in apps_list:
+            if (
+                app.id in launch_set
+                or app.id in close_set
+                or app.hidden
+                or not snapshot.matches(app, apps_list)
+            ):
+                continue
+            candidates.add(app.id)
+
+    stop_overview = plan_stop_rows(candidates, apps_list, running=snapshot)
+    to_close = stop_overview.to_close
+
+    rows = [
+        PlannedAction(app.id, app.name, PLAN_CLOSE) for app in to_close
+    ]
+    rows.extend(
+        PlannedAction(app.id, app.name, PLAN_LAUNCH) for app in to_launch
+    )
+    rows.extend(
+        PlannedAction(app.id, app.name, PLAN_RUNNING) for app in skipped
+    )
+
+    return PlanOverview(
+        to_close=to_close,
+        to_launch=to_launch,
+        skipped=skipped,
+        protected_skipped=stop_overview.protected_skipped,
+        notes=list(stop_overview.notes),
+        rows=rows,
+        missing=missing,
+    )
+
+
 def _close_denied(
     denied: list[ProcessIdentity], result: OperationResult
 ) -> None:
@@ -2046,6 +2118,18 @@ def apply_actions(
     if denied_list:
         _close_denied(denied_list, result)
 
+    _launch_apps(to_launch, apps_list, result)
+
+    return result
+
+
+def _launch_apps(
+    to_launch: Iterable[AppInfo],
+    apps_list: list[AppInfo],
+    result: OperationResult,
+) -> None:
+    """Общий цикл запуска: одна ошибка не срывает остальной прогон."""
+
     for app in to_launch:
         try:
             ok, detail = launch_app(
@@ -2065,6 +2149,67 @@ def apply_actions(
             result.skipped.append(app.name)
         else:
             result.errors.append(f"{app.name}: {detail}")
+
+
+def apply_profile_actions(
+    app_ids: Iterable[str],
+    close_ids: Iterable[str],
+    close_unselected: bool,
+    apps: Iterable[AppInfo],
+    dry_run: bool = False,
+    running: ProcessSnapshot | set[str] | None = None,
+    denied: list[ProcessIdentity] | None = None,
+    graceful: bool = True,
+    graceful_timeout: float = DEFAULT_GRACEFUL_TIMEOUT,
+    force_after_timeout: bool = False,
+    close_tray_apps: bool = True,
+) -> OperationResult:
+    """Сценарий профиля: закрыть лишнее и запустить выбранное.
+
+    Порядок как в ПУСК: сначала закрытие, затем запуск. Защита процессов
+    и проверка зависимостей лаунчеров те же, что у обычных СТАРТ/СТОП.
+    """
+
+    apps_list = list(apps)
+    overview = plan_profile_actions(
+        app_ids, close_ids, close_unselected, apps_list, running=running
+    )
+    to_close = overview.to_close
+    to_launch = overview.to_launch
+
+    result = OperationResult(
+        planned_close=[app.name for app in to_close],
+        planned_launch=[app.name for app in to_launch],
+        skipped=[app.name for app in overview.skipped],
+        protected_skipped=[app.name for app in overview.protected_skipped],
+        dry_run=dry_run,
+        plan_rows=list(overview.rows),
+    )
+    if overview.missing:
+        result.notes.append(
+            "Нет в списке: " + ", ".join(overview.missing)
+        )
+    result.notes.extend(overview.notes)
+
+    if dry_run:
+        return result
+
+    denied_list = denied if denied is not None else []
+
+    _close_apps(
+        to_close,
+        result,
+        denied_list,
+        graceful=graceful,
+        graceful_timeout=graceful_timeout,
+        force_after_timeout=force_after_timeout,
+        close_tray_apps=close_tray_apps,
+    )
+
+    if denied_list:
+        _close_denied(denied_list, result)
+
+    _launch_apps(to_launch, apps_list, result)
 
     return result
 

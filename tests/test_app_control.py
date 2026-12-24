@@ -29,6 +29,7 @@ from app_control import (
     app_group_key,
     apply_actions,
     apply_close_actions,
+    apply_profile_actions,
     close_app,
     has_listed_ancestor,
     is_running,
@@ -37,6 +38,7 @@ from app_control import (
     list_window_applications,
     plan_actions,
     plan_close_actions,
+    plan_profile_actions,
     plan_rows,
     plan_stop_rows,
     running_ids_for_snapshot,
@@ -519,6 +521,120 @@ class LivePlanTest(unittest.TestCase):
         self.assertTrue(
             any("зависит Блокнот" in note for note in overview.notes)
         )
+
+
+class ProfilePlanTest(unittest.TestCase):
+    def test_profile_launches_selected_and_closes_unselected_running(self) -> None:
+        hidden = AppInfo(
+            id="hidden",
+            name="Скрытое",
+            target=r"C:\Windows\System32\hidden.exe",
+            processes=("hidden.exe",),
+            hidden=True,
+        )
+        overview = plan_profile_actions(
+            [NOTEPAD.id],
+            [],
+            True,
+            [NOTEPAD, CALC, OPENCODE, hidden],
+            running={
+                "notepad.exe",
+                "calculatorapp.exe",
+                "opencode.exe",
+                "hidden.exe",
+            },
+        )
+        self.assertEqual(overview.to_launch, [])
+        self.assertEqual([app.name for app in overview.skipped], ["Блокнот"])
+        self.assertEqual(
+            [app.name for app in overview.to_close], ["Калькулятор"]
+        )
+        self.assertEqual(
+            [app.name for app in overview.protected_skipped], ["OpenCode"]
+        )
+        self.assertFalse(any(app.id == "hidden" for app in overview.to_close))
+
+    def test_profile_explicit_close_ids_and_hidden_included(self) -> None:
+        hidden = AppInfo(
+            id="hidden",
+            name="Скрытое",
+            target=r"C:\Windows\System32\hidden.exe",
+            processes=("hidden.exe",),
+            hidden=True,
+        )
+        overview = plan_profile_actions(
+            [NOTEPAD.id],
+            [hidden.id],
+            False,
+            [NOTEPAD, CALC, hidden],
+            running={"calculatorapp.exe", "hidden.exe"},
+        )
+        self.assertEqual([app.id for app in overview.to_close], [hidden.id])
+        self.assertEqual(
+            [row.section for row in overview.rows],
+            [PLAN_CLOSE, PLAN_LAUNCH],
+        )
+
+    def test_profile_reports_missing_apps(self) -> None:
+        overview = plan_profile_actions(
+            [NOTEPAD.id, "gone-1"],
+            ["gone-2"],
+            False,
+            [NOTEPAD],
+            running=set(),
+        )
+        self.assertEqual(overview.missing, ["gone-1", "gone-2"])
+        self.assertEqual(
+            [app.id for app in overview.to_launch], [NOTEPAD.id]
+        )
+
+    def test_apply_profile_closes_before_launching(self) -> None:
+        order: list[str] = []
+
+        def fake_close(app, **_kwargs):
+            order.append("close:" + app.id)
+            return CloseOutcome(graceful_closed=True, matched=1)
+
+        def fake_launch(app, **_kwargs):
+            order.append("launch:" + app.id)
+            return True, ""
+
+        with (
+            mock.patch("app_control.close_app", side_effect=fake_close),
+            mock.patch("app_control.launch_app", side_effect=fake_launch),
+        ):
+            result = apply_profile_actions(
+                [NOTEPAD.id],
+                [CALC.id],
+                False,
+                [NOTEPAD, CALC],
+                running={"calculatorapp.exe"},
+            )
+
+        self.assertEqual(order, ["close:" + CALC.id, "launch:" + NOTEPAD.id])
+        self.assertEqual(result.closed, ["Калькулятор"])
+        self.assertEqual(result.launched, ["Блокнот"])
+        self.assertFalse(result.close_only)
+
+    def test_apply_profile_dry_run_changes_nothing(self) -> None:
+        with (
+            mock.patch("app_control.close_app") as close,
+            mock.patch("app_control.launch_app") as launch,
+        ):
+            result = apply_profile_actions(
+                [NOTEPAD.id],
+                [],
+                True,
+                [NOTEPAD, CALC],
+                dry_run=True,
+                running={"calculatorapp.exe"},
+            )
+
+        close.assert_not_called()
+        launch.assert_not_called()
+        self.assertTrue(result.dry_run)
+        self.assertEqual(result.planned_launch, ["Блокнот"])
+        self.assertEqual(result.planned_close, ["Калькулятор"])
 
 
 class RunningApplicationsTest(unittest.TestCase):

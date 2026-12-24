@@ -34,16 +34,19 @@ from app_control import (
     AppInfo,
     CloseOutcome,
     OperationResult,
+    PlanOverview,
     PlanPreview,
     ProcessSnapshot,
     RunningApplication,
     apply_actions,
     apply_close_actions,
+    apply_profile_actions,
     close_app,
     has_listed_ancestor,
     launch_app,
     list_running_applications,
     list_window_applications,
+    plan_profile_actions,
     plan_rows,
     plan_stop_rows,
     running_process_snapshot,
@@ -471,6 +474,7 @@ class AppController:
         discover: DiscoverFunc = load_or_discover,
         apply: ApplyFunc = apply_actions,
         apply_close: ApplyFunc = apply_close_actions,
+        apply_profile: ApplyFunc = apply_profile_actions,
         snapshot: SnapshotFunc = running_process_snapshot,
         spawn: SpawnFunc = _spawn_thread,
         list_running: ListRunningFunc = list_running_applications,
@@ -503,6 +507,7 @@ class AppController:
         self._discover = discover
         self._apply = apply
         self._apply_close = apply_close
+        self._apply_profile = apply_profile
         self._snapshot = snapshot
         self._spawn = spawn
         self._list_running = list_running
@@ -1551,6 +1556,35 @@ class AppController:
             stop=plan_stop_rows(selected, apps, running=snapshot),
         )
 
+    def plan_profile(
+        self,
+        profile_id: str,
+        running: ProcessSnapshot | set[str] | None = None,
+    ) -> PlanOverview | None:
+        """Предпросмотр сценария профиля без выполнения.
+
+        ``None`` — профиль не найден или идёт операция.
+        """
+
+        with self._lock:
+            if self.busy:
+                return None
+            profile = next(
+                (item for item in self.profiles if item.id == profile_id),
+                None,
+            )
+            apps = list(self.apps)
+        if profile is None:
+            return None
+        snapshot = running if running is not None else self._snapshot()
+        return plan_profile_actions(
+            profile.app_ids,
+            profile.close_app_ids,
+            profile.close_unselected,
+            apps,
+            running=snapshot,
+        )
+
     def run(self) -> bool:
         """Реальный ПУСК в фоне. False — сейчас занято."""
 
@@ -1600,6 +1634,59 @@ class AppController:
                 result = self._apply_close(selected, apps, **close_options)
             except Exception as error:
                 LOG.exception("Ошибка выполнения СТОП")
+                self._emit("error", str(error))
+                self._set_idle()
+                return
+
+            self._emit("result", result)
+            self._set_idle()
+
+        self._spawn(worker)
+        return True
+
+    def run_profile(self, profile_id: str) -> bool:
+        """Применить выбор профиля и выполнить его сценарий в фоне.
+
+        False — сейчас занято, профиль не найден или в нём нет доступных
+        приложений (пустой профиль ничего не закрывает даже при
+        ``close_unselected``).
+        """
+
+        with self._lock:
+            if self.busy:
+                return False
+            profile = next(
+                (item for item in self.profiles if item.id == profile_id),
+                None,
+            )
+            if profile is None:
+                return False
+            apps = list(self.apps)
+            known = {app.id for app in apps}
+            launch_ids = [
+                app_id for app_id in profile.app_ids if app_id in known
+            ]
+            close_ids = [
+                app_id for app_id in profile.close_app_ids if app_id in known
+            ]
+            if not launch_ids and not close_ids:
+                return False
+            self.busy = True
+        self._persist_settings()
+        close_options = self.close_options()
+        self._emit("busy", True)
+
+        def worker() -> None:
+            try:
+                result = self._apply_profile(
+                    profile.app_ids,
+                    profile.close_app_ids,
+                    profile.close_unselected,
+                    apps,
+                    **close_options,
+                )
+            except Exception as error:
+                LOG.exception("Ошибка выполнения профиля")
                 self._emit("error", str(error))
                 self._set_idle()
                 return

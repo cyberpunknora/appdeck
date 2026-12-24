@@ -164,6 +164,8 @@ class FakeController:
         self.stops = 0
         self.plan = PlanPreview()
         self.profiles: list[Profile] = []
+        self.profile_runs: list[str] = []
+        self.profile_plan: PlanOverview | None = None
         self._profile_counter = 0
         self.prefill_result = False
 
@@ -399,6 +401,26 @@ class FakeController:
     def run(self) -> bool:
         self.runs += 1
         return False
+
+    def plan_profile(
+        self, _profile_id: str, _running: object = None
+    ) -> PlanOverview | None:
+        if self.busy:
+            return None
+        return self.profile_plan if self.profile_plan is not None else PlanOverview()
+
+    def run_profile(self, profile_id: str) -> bool:
+        if self.busy:
+            return False
+        profile = next(
+            (item for item in self.profiles if item.id == profile_id), None
+        )
+        if profile is None:
+            return False
+        if not profile.app_ids and not profile.close_app_ids:
+            return False
+        self.profile_runs.append(profile_id)
+        return True
 
     def stop(self) -> bool:
         self.stops += 1
@@ -5936,15 +5958,49 @@ class ProfileCapsuleTest(unittest.TestCase):
         self.assertIsNotNone(self.window.create_profile_button)
         self.assertEqual(self.window.profile_buttons, {})
 
-    def test_clicking_profile_chip_opens_editor(self) -> None:
+    def test_clicking_profile_chip_runs_profile(self) -> None:
         self.controller.profiles = [Profile("p1", "Работа", ("one",))]
         self.window._sync_profiles()
 
         with patch.object(self.window, "_open_profile_editor") as opener:
             self.window.profile_buttons["p1"].click()
-        opener.assert_called_once()
-        opened = opener.call_args.args[0]
-        self.assertEqual(opened.id, "p1")
+        opener.assert_not_called()
+        self.assertEqual(self.controller.profile_runs, ["p1"])
+        self.assertEqual(self.controller.selected_ids, set())
+
+    def test_clicking_profile_chip_while_busy_does_nothing(self) -> None:
+        self.controller.profiles = [Profile("p1", "Работа", ("one",))]
+        self.window._sync_profiles()
+        self.controller.busy = True
+
+        self.window.profile_buttons["p1"].click()
+
+        self.assertEqual(self.controller.profile_runs, [])
+
+    def test_clicking_empty_profile_logs_and_does_not_run(self) -> None:
+        self.controller.profiles = [Profile("p1", "Пустой", ())]
+        self.window._sync_profiles()
+
+        with patch.object(self.window, "_log") as log:
+            self.window.profile_buttons["p1"].click()
+
+        self.assertEqual(self.controller.profile_runs, [])
+        self.assertTrue(
+            any("нечего запускать" in str(call.args[0]) for call in log.call_args_list)
+        )
+
+    def test_profile_missing_apps_logged_before_run(self) -> None:
+        self.controller.profiles = [Profile("p1", "Работа", ("one",))]
+        self.controller.profile_plan = PlanOverview(missing=["gone"])
+        self.window._sync_profiles()
+
+        with patch.object(self.window, "_log") as log:
+            self.window.profile_buttons["p1"].click()
+
+        self.assertEqual(self.controller.profile_runs, ["p1"])
+        self.assertTrue(
+            any("нет в списке" in str(call.args[0]) for call in log.call_args_list)
+        )
 
     def test_create_button_opens_empty_editor(self) -> None:
         with patch.object(self.window, "_open_profile_editor") as opener:
@@ -5997,12 +6053,12 @@ class ProfileCapsuleTest(unittest.TestCase):
             actions = {
                 action.data(): action
                 for action in menu.actions()
-                if action.data() in ("rename", "duplicate", "delete")
+                if action.data() is not None
             }
             self.assertEqual(
-                set(actions), {"rename", "duplicate", "delete"}
+                set(actions), {"edit", "duplicate", "delete"}
             )
-            self.assertEqual(actions["rename"].text(), "Переименовать")
+            self.assertEqual(actions["edit"].text(), "Редактировать")
             self.assertEqual(actions["duplicate"].text(), "Дублировать")
             self.assertEqual(actions["delete"].text(), "Удалить")
         finally:
@@ -6019,33 +6075,6 @@ class ProfileCapsuleTest(unittest.TestCase):
         handler.assert_called_once()
         self.assertEqual(handler.call_args.args[0], "p1")
         self.assertIsInstance(handler.call_args.args[1], QPoint)
-
-    def test_profile_rename_updates_capsule(self) -> None:
-        self.controller.profiles = [
-            Profile(
-                "p1",
-                "Работа",
-                ("one",),
-                False,
-                0,
-                close_app_ids=("two",),
-                color="#c19c00",
-            )
-        ]
-        self.window._sync_profiles()
-
-        with patch(
-            "gui_qt.QInputDialog.getText",
-            return_value=("  Дела  ", True),
-        ):
-            self.window._on_profile_rename("p1")
-
-        self.assertEqual(self.controller.profiles[0].name, "Дела")
-        self.assertEqual(
-            self.window.profile_buttons["p1"].caption_label.text(), "Дела"
-        )
-        self.assertEqual(self.controller.profiles[0].close_app_ids, ("two",))
-        self.assertEqual(self.controller.profiles[0].color, "#c19c00")
 
     def test_profile_duplicate_and_delete(self) -> None:
         self.controller.profiles = [

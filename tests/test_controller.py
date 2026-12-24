@@ -23,6 +23,7 @@ from app_control import (
     RunningApplication,
     apply_actions,
     apply_close_actions,
+    apply_profile_actions,
 )
 from controller import (
     AppController,
@@ -87,6 +88,7 @@ class ControllerTestBase(unittest.TestCase):
         discover=None,
         apply=None,
         apply_close=None,
+        apply_profile=None,
         snapshot=None,
         spawn=run_inline,
         list_running=None,
@@ -106,6 +108,7 @@ class ControllerTestBase(unittest.TestCase):
             discover=discover or default_discover,
             apply=apply or apply_actions,
             apply_close=apply_close or apply_close_actions,
+            apply_profile=apply_profile or apply_profile_actions,
             snapshot=snapshot or (lambda: ProcessSnapshot()),
             spawn=spawn,
             list_running=list_running or (lambda: []),
@@ -2518,6 +2521,154 @@ class ProfileControllerTest(ControllerTestBase):
             self.assertIsNone(updated)
 
         self.assertEqual(controller.get_profiles(), [original])
+
+
+class ProfileRunTest(ControllerTestBase):
+    def test_run_profile_applies_selection_and_passes_scenario(self) -> None:
+        calls: list[tuple] = []
+
+        def fake_apply(launch_ids, close_ids, close_unselected, apps, **kwargs):
+            calls.append(
+                (
+                    tuple(launch_ids),
+                    tuple(close_ids),
+                    close_unselected,
+                    apps,
+                    kwargs,
+                )
+            )
+            return OperationResult(launched=["Блокнот"], close_only=False)
+
+        controller = self.make_controller(
+            [NOTEPAD, CALC], apply_profile=fake_apply
+        )
+        controller.start()
+        controller.select_all([CALC.id])
+        profile = controller.save_profile(
+            "Работа",
+            [NOTEPAD.id],
+            close_unselected=False,
+            close_app_ids=[CALC.id],
+        )
+        assert profile is not None
+        drain(controller)
+
+        self.assertTrue(controller.run_profile(profile.id))
+
+        self.assertEqual(controller.selected_ids, {CALC.id})
+        self.assertEqual(calls[0][0], (NOTEPAD.id,))
+        self.assertEqual(calls[0][1], (CALC.id,))
+        self.assertIs(calls[0][2], False)
+        self.assertEqual(calls[0][3], [NOTEPAD, CALC])
+        self.assertEqual(
+            calls[0][4],
+            {
+                "graceful": True,
+                "graceful_timeout": 5.0,
+                "force_after_timeout": False,
+                "close_tray_apps": True,
+            },
+        )
+        events = drain(controller)
+        self.assertEqual(
+            [event.kind for event in events], ["busy", "result", "busy"]
+        )
+        self.assertEqual(events[1].payload.launched, ["Блокнот"])
+        self.assertFalse(controller.busy)
+
+    def test_run_profile_explicit_hidden_is_selected(self) -> None:
+        hidden = AppInfo(
+            id="hidden",
+            name="Скрытое",
+            target=r"C:\Windows\System32\hidden.exe",
+            processes=("hidden.exe",),
+            hidden=True,
+        )
+        calls: list[tuple] = []
+
+        def fake_apply(launch_ids, *_args, **_kwargs):
+            calls.append(launch_ids)
+            return OperationResult()
+
+        controller = self.make_controller(
+            [NOTEPAD, CALC, hidden], apply_profile=fake_apply
+        )
+        controller.start()
+        profile = controller.save_profile(
+            "Работа", [hidden.id], close_unselected=False
+        )
+        assert profile is not None
+        drain(controller)
+
+        self.assertTrue(controller.run_profile(profile.id))
+
+        self.assertEqual(calls, [(hidden.id,)])
+        self.assertEqual(controller.selected_ids, set())
+        self.assertFalse(controller.busy)
+
+    def test_run_profile_error_becomes_event(self) -> None:
+        def fake_apply(*_args, **_kwargs):
+            raise RuntimeError("сбой сценария")
+
+        controller = self.make_controller(
+            [NOTEPAD], apply_profile=fake_apply
+        )
+        controller.start()
+        profile = controller.save_profile("Работа", [NOTEPAD.id])
+        assert profile is not None
+        drain(controller)
+
+        with self.assertLogs("controller", level="ERROR"):
+            self.assertTrue(controller.run_profile(profile.id))
+
+        events = drain(controller)
+        self.assertIn("error", [event.kind for event in events])
+        self.assertFalse(controller.busy)
+
+    def test_empty_profile_does_not_run_or_close_unselected(self) -> None:
+        calls: list[tuple] = []
+
+        def fake_apply(*args, **kwargs):
+            calls.append((args, kwargs))
+            return OperationResult()
+
+        controller = self.make_controller(
+            [NOTEPAD, CALC], apply_profile=fake_apply
+        )
+        controller.start()
+        profile = controller.save_profile("Пустой", [], close_unselected=True)
+        assert profile is not None
+        drain(controller)
+
+        self.assertFalse(controller.run_profile(profile.id))
+        self.assertEqual(calls, [])
+        self.assertFalse(controller.busy)
+
+    def test_missing_only_profile_does_not_run(self) -> None:
+        controller = self.make_controller([NOTEPAD])
+        controller.start()
+        profile = controller.save_profile("Чужой", ["gone"])
+        assert profile is not None
+        drain(controller)
+
+        self.assertFalse(controller.run_profile(profile.id))
+        self.assertFalse(controller.busy)
+
+    def test_run_profile_when_busy_is_rejected(self) -> None:
+        controller = self.make_controller([NOTEPAD])
+        controller.start()
+        profile = controller.save_profile("Работа", [NOTEPAD.id])
+        assert profile is not None
+        controller.busy = True
+
+        self.assertFalse(controller.run_profile(profile.id))
+
+    def test_unknown_profile_is_rejected(self) -> None:
+        controller = self.make_controller([NOTEPAD])
+        controller.start()
+
+        self.assertFalse(controller.run_profile("missing"))
+        self.assertFalse(controller.busy)
 
 
 if __name__ == "__main__":

@@ -59,7 +59,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLabel,
     QLayout,
     QLineEdit,
@@ -5260,12 +5259,12 @@ class App(QMainWindow):
                 )
                 chip = ProfileChip(profile.name, color)
                 chip.setToolTip(
-                    f"Профиль «{profile.name}»: открыть редактор; "
-                    "ПКМ — переименовать, дублировать, удалить"
+                    f"Профиль «{profile.name}»: запустить; "
+                    "ПКМ — редактировать, дублировать, удалить"
                 )
                 chip.clicked.connect(
                     lambda _checked=False, profile_id=profile.id: (
-                        self._on_edit_profile(profile_id)
+                        self._on_run_profile(profile_id)
                     )
                 )
                 chip.setContextMenuPolicy(
@@ -5301,6 +5300,44 @@ class App(QMainWindow):
             self._sync_profiles()
             return
         self._open_profile_editor(profile)
+
+    def _on_run_profile(self, profile_id: str) -> None:
+        """Клик по чипу: применить выбор профиля и запустить сценарий."""
+
+        if self.controller.busy:
+            return
+        profile = self._find_profile(profile_id)
+        if profile is None:
+            self._sync_profiles()
+            return
+
+        running = (
+            self._last_snapshot
+            if self._last_snapshot is not None
+            else ProcessSnapshot()
+        )
+        try:
+            preview = self.controller.plan_profile(profile_id, running)
+        except Exception:
+            LOG.exception("Ошибка предпросмотра профиля")
+            preview = None
+        if preview is not None and preview.missing:
+            self._log(
+                f"Профиль «{profile.name}»: нет в списке — "
+                + ", ".join(preview.missing)
+            )
+
+        if not self.controller.run_profile(profile_id):
+            self._log(
+                f"Профиль «{profile.name}»: нечего запускать или закрывать"
+            )
+            self._schedule_plan_update()
+            return
+
+        self._set_selection_summary(f"Профиль «{profile.name}»", None)
+        if preview is not None:
+            self._plan_signature = None
+            self._show_summary_plan(preview.to_launch, preview.to_close)
 
     def _open_profile_editor(self, profile: Profile | None) -> None:
         profiles = self.controller.get_profiles()
@@ -5357,10 +5394,10 @@ class App(QMainWindow):
     def _build_profile_menu(self, profile: Profile) -> QMenu:
         menu = QMenu(self)
         menu.addSection(profile.name)
-        rename = menu.addAction(
-            icons.icon("pencil", ICON_RENAME), "Переименовать"
+        edit = menu.addAction(
+            icons.icon("pencil", ICON_RENAME), "Редактировать"
         )
-        rename.setData("rename")
+        edit.setData("edit")
         duplicate = menu.addAction(
             icons.icon("copy", ICON_TEXT), "Дублировать"
         )
@@ -5368,8 +5405,8 @@ class App(QMainWindow):
         menu.addSeparator()
         delete = menu.addAction(icons.icon("trash", ICON_DANGER), "Удалить")
         delete.setData("delete")
-        rename.triggered.connect(
-            lambda _checked=False, pid=profile.id: self._on_profile_rename(pid)
+        edit.triggered.connect(
+            lambda _checked=False, pid=profile.id: self._on_edit_profile(pid)
         )
         duplicate.triggered.connect(
             lambda _checked=False, pid=profile.id: (
@@ -5380,42 +5417,6 @@ class App(QMainWindow):
             lambda _checked=False, pid=profile.id: self._on_profile_delete(pid)
         )
         return menu
-
-    def _on_profile_rename(self, profile_id: str) -> None:
-        profile = self._find_profile(profile_id)
-        if profile is None:
-            self._sync_profiles()
-            return
-        name, accepted = QInputDialog.getText(
-            self,
-            "Переименовать профиль",
-            "Название:",
-            QLineEdit.EchoMode.Normal,
-            profile.name,
-        )
-        if not accepted:
-            return
-        clean = (name or "").strip()
-        if not clean:
-            self._log("Название профиля не может быть пустым")
-            return
-        if clean == profile.name:
-            return
-        updated = self.controller.save_profile(
-            clean,
-            profile.app_ids,
-            profile.close_unselected,
-            close_app_ids=profile.close_app_ids,
-            color=profile.color,
-            profile_id=profile.id,
-        )
-        if updated is None:
-            self._log(f"Не удалось переименовать профиль «{profile.name}»")
-            return
-        self._sync_profiles()
-        self._log(
-            f"Профиль переименован: «{profile.name}» → «{updated.name}»"
-        )
 
     def _on_profile_duplicate(self, profile_id: str) -> Profile | None:
         profile = self.controller.duplicate_profile(profile_id)
@@ -5793,6 +5794,18 @@ class App(QMainWindow):
         if signature == self._plan_signature:
             return
         self._plan_signature = signature
+        self._show_summary_plan(
+            open_apps, close_apps, empty_selection=empty_selection
+        )
+
+    def _show_summary_plan(
+        self,
+        open_apps: Iterable[AppInfo],
+        close_apps: Iterable[AppInfo],
+        *,
+        empty_selection: bool = False,
+    ) -> None:
+        """Нарисовать план в «Сводке» (живой выбор или сценарий профиля)."""
 
         icons_cache = self.table.app_delegate.app_icons
 
