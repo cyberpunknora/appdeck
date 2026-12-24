@@ -3948,6 +3948,20 @@ class BottomOverlayTest(unittest.TestCase):
             DETAILS_POPUP_HEIGHT,
         )
 
+    def test_popup_fade_effect_is_not_on_masked_host(self) -> None:
+        # QGraphicsOpacityEffect на замаскированном host сдвигает отрисовку
+        # на поля тени; эффект должен быть на карточке без маски.
+        self.window._details_open = True
+        self.window._apply_details_state()
+        self.application.processEvents()
+
+        self.assertFalse(self.window.popup_host.mask().isEmpty())
+        self.assertIsNone(self.window.popup_host.graphicsEffect())
+        self.assertIs(
+            self.window.details_popup.graphicsEffect(),
+            self.window._popup_opacity,
+        )
+
     def test_popup_animation_fades_in_place(self) -> None:
         self.window._details_open = False
         self.window._apply_details_state()

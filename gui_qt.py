@@ -4544,9 +4544,12 @@ class App(QMainWindow):
         panel_layout.addWidget(self._details_body, 1)
         host_layout.addWidget(panel)
         self.details_popup = panel
-        self._popup_opacity = QGraphicsOpacityEffect(host)
+        # Эффект прозрачности — на карточке без маски: сочетание
+        # QGraphicsOpacityEffect и setMask на одном виджете в Qt сдвигает
+        # отрисовку на поля маски (тень), и pop-up «прыгает» до перерисовки.
+        self._popup_opacity = QGraphicsOpacityEffect(panel)
         self._popup_opacity.setOpacity(1.0)
-        host.setGraphicsEffect(self._popup_opacity)
+        panel.setGraphicsEffect(self._popup_opacity)
         return host
 
     @staticmethod
@@ -4694,9 +4697,10 @@ class App(QMainWindow):
 
     def _ensure_popup_opacity(self) -> QGraphicsOpacityEffect:
         if self._popup_opacity is None:
-            self._popup_opacity = QGraphicsOpacityEffect(self.popup_host)
+            panel = self.details_popup
+            self._popup_opacity = QGraphicsOpacityEffect(panel)
             self._popup_opacity.setOpacity(1.0)
-            self.popup_host.setGraphicsEffect(self._popup_opacity)
+            panel.setGraphicsEffect(self._popup_opacity)
         return self._popup_opacity
 
     def _set_popup_visible(self, visible: bool) -> None:
