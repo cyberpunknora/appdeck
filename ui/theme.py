@@ -667,6 +667,9 @@ QSS = """
     QLabel#profileAppHint {
         color: %(text_muted)s;
     }
+    QLabel#profilePreview {
+        color: %(text_muted)s;
+    }
     QFrame#profileDivider {
         background: %(border)s;
         border: none;

@@ -65,6 +65,8 @@ from discovery import (
 
 LOG = logging.getLogger(__name__)
 PROFILE_COLORS = storage.PROFILE_COLORS
+PROFILE_CLOSE_MODES = storage.PROFILE_CLOSE_MODES
+DEFAULT_PROFILE_CLOSE_MODE = storage.DEFAULT_PROFILE_CLOSE_MODE
 
 DiscoverFunc = Callable[[bool], list[AppInfo]]
 ApplyFunc = Callable[..., OperationResult]
@@ -96,33 +98,46 @@ class ControllerEvent:
 class Profile:
     """Именованный сценарий: что запустить и что закрыть при активации.
 
-    ``app_ids`` — приложения, которые запускаются; ``close_app_ids`` —
-    которые закрываются; ``close_unselected`` — закрывать ли все остальные
-    приложения; ``color`` — цвет точки на капсуле; ``order`` — позиция в
-    списке профилей.
+    ``app_ids`` — приложения, которые запускаются (их профиль не закрывает);
+    ``close_mode`` — режим закрытия: ``none`` (ничего), ``selected``
+    (перечисленные в ``close_app_ids``), ``all_others`` (все запущенные
+    управляемые, кроме ``app_ids``), ``all_except`` (все запущенные
+    управляемые, кроме ``app_ids`` и исключений ``close_app_ids``).
+    ``color`` — цвет точки на капсуле; ``order`` — позиция в списке.
     """
 
     id: str
     name: str
     app_ids: tuple[str, ...] = ()
-    close_unselected: bool = True
+    close_mode: str = DEFAULT_PROFILE_CLOSE_MODE
     order: int = 0
     close_app_ids: tuple[str, ...] = ()
     color: str = ""
 
 
 def _profile_from_dict(raw: dict[str, Any]) -> Profile:
-    """Profile из уже нормализованного storage словаря."""
+    """Profile из словаря settings (с миграцией старого ``close_unselected``)."""
 
+    raw_mode = raw.get("close_mode")
+    if raw_mode in PROFILE_CLOSE_MODES:
+        close_mode = raw_mode
+    else:
+        legacy = raw.get("close_unselected", True)
+        close_mode = (
+            "selected" if legacy is False else DEFAULT_PROFILE_CLOSE_MODE
+        )
+    close_app_ids = tuple(
+        str(item) for item in raw.get("close_app_ids", [])
+    )
+    if close_mode in ("none", "all_others"):
+        close_app_ids = ()
     return Profile(
         id=str(raw.get("id", "")),
         name=str(raw.get("name", "")),
         app_ids=tuple(str(item) for item in raw.get("app_ids", [])),
-        close_unselected=bool(raw.get("close_unselected", True)),
+        close_mode=close_mode,
         order=int(raw.get("order", 0)),
-        close_app_ids=tuple(
-            str(item) for item in raw.get("close_app_ids", [])
-        ),
+        close_app_ids=close_app_ids,
         color=str(raw.get("color", "")),
     )
 
@@ -135,7 +150,7 @@ def _profile_to_dict(profile: Profile) -> dict[str, Any]:
         "name": profile.name,
         "app_ids": list(profile.app_ids),
         "close_app_ids": list(profile.close_app_ids),
-        "close_unselected": profile.close_unselected,
+        "close_mode": profile.close_mode,
         "color": profile.color,
         "order": profile.order,
     }
@@ -1581,7 +1596,27 @@ class AppController:
         return plan_profile_actions(
             profile.app_ids,
             profile.close_app_ids,
-            profile.close_unselected,
+            profile.close_mode,
+            apps,
+            running=snapshot,
+        )
+
+    def plan_draft_profile(
+        self,
+        app_ids: Iterable[str],
+        close_app_ids: Iterable[str],
+        close_mode: str,
+        running: ProcessSnapshot | set[str] | None = None,
+    ) -> PlanOverview:
+        """Предпросмотр ещё не сохранённого профиля (редактор)."""
+
+        with self._lock:
+            apps = list(self.apps)
+        snapshot = running if running is not None else self._snapshot()
+        return plan_profile_actions(
+            app_ids,
+            close_app_ids,
+            close_mode,
             apps,
             running=snapshot,
         )
@@ -1648,9 +1683,8 @@ class AppController:
     def run_profile(self, profile_id: str) -> bool:
         """Применить выбор профиля и выполнить его сценарий в фоне.
 
-        False — сейчас занято, профиль не найден или в нём нет доступных
-        приложений (пустой профиль ничего не закрывает даже при
-        ``close_unselected``).
+        False — сейчас занято, профиль не найден или профиль пустой и его
+        режим закрытия ничего не закрывает (см. ``_profile_actionable``).
         """
 
         with self._lock:
@@ -1670,7 +1704,9 @@ class AppController:
             close_ids = [
                 app_id for app_id in profile.close_app_ids if app_id in known
             ]
-            if not launch_ids and not close_ids:
+            if not self._profile_actionable(
+                profile.close_mode, launch_ids, close_ids
+            ):
                 return False
             self.busy = True
         self._persist_settings()
@@ -1682,7 +1718,7 @@ class AppController:
                 result = self._apply_profile(
                     profile.app_ids,
                     profile.close_app_ids,
-                    profile.close_unselected,
+                    profile.close_mode,
                     apps,
                     **close_options,
                 )
@@ -1697,6 +1733,27 @@ class AppController:
 
         self._spawn(worker)
         return True
+
+    @staticmethod
+    def _profile_actionable(
+        close_mode: str,
+        launch_ids: Iterable[str],
+        close_ids: Iterable[str],
+    ) -> bool:
+        """Есть ли у профиля работа: запуск или режим реально закрывает.
+
+        ``all_others``/``all_except`` закрывают всё подходящее всегда, даже
+        при пустых списках профиля; ``selected`` — только при непустом
+        списке закрытия; ``none`` — только при наличии запуска.
+        """
+
+        if any(True for _ in launch_ids):
+            return True
+        if close_mode in ("all_others", "all_except"):
+            return True
+        if close_mode == "selected":
+            return any(True for _ in close_ids)
+        return False
 
     def close_options(self) -> dict[str, Any]:
         """Настройки мягкого закрытия из settings.json с безопасными умолчаниями."""
@@ -1742,7 +1799,7 @@ class AppController:
         self,
         name: str,
         app_ids: Iterable[str],
-        close_unselected: bool = True,
+        close_mode: str = DEFAULT_PROFILE_CLOSE_MODE,
         *,
         close_app_ids: Iterable[str] = (),
         color: str = "",
@@ -1750,14 +1807,17 @@ class AppController:
     ) -> Profile | None:
         """Создать новый профиль или обновить существующий.
 
-        None — пустое имя, неверный тип/цвет или неизвестный profile_id.
-        app_ids запускаются, close_app_ids закрываются; пересечение
-        решается в пользу запуска. После загрузки приложений несуществующие
-        id отбрасываются; порядок выбранных приложений сохраняется. Пустой
-        цвет — цвет по умолчанию (у нового) или прежний (при обновлении).
+        None — пустое имя, неверный режим/цвет или неизвестный profile_id.
+        ``close_mode``: none | selected | all_others | all_except.
+        app_ids запускаются, close_app_ids — закрываемые (selected) или
+        исключения (all_except); для none/all_others список очищается.
+        Пересечение с app_ids решается в пользу запуска. После загрузки
+        приложений несуществующие id отбрасываются; порядок выбранных
+        приложений сохраняется. Пустой цвет — цвет по умолчанию (у нового)
+        или прежний (при обновлении).
         """
 
-        if not isinstance(name, str) or type(close_unselected) is not bool:
+        if not isinstance(name, str) or close_mode not in PROFILE_CLOSE_MODES:
             return None
         clean_name = name.strip()[: storage.PROFILE_NAME_MAX_LENGTH]
         if not clean_name:
@@ -1788,6 +1848,8 @@ class AppController:
             app_id = item.strip()
             if app_id and app_id not in ids and app_id not in close_ids:
                 close_ids.append(app_id)
+        if close_mode in ("none", "all_others"):
+            close_ids = []
 
         with self._lock:
             if self._apps_loaded:
@@ -1817,7 +1879,7 @@ class AppController:
                     id=previous.id,
                     name=clean_name,
                     app_ids=tuple(ids),
-                    close_unselected=close_unselected,
+                    close_mode=close_mode,
                     order=previous.order,
                     close_app_ids=tuple(close_ids),
                     color=chosen_color,
@@ -1833,7 +1895,7 @@ class AppController:
                     id=self._new_profile_id(),
                     name=clean_name,
                     app_ids=tuple(ids),
-                    close_unselected=close_unselected,
+                    close_mode=close_mode,
                     order=order,
                     close_app_ids=tuple(close_ids),
                     color=chosen_color,
@@ -1876,7 +1938,7 @@ class AppController:
                 id=self._new_profile_id(),
                 name=_copy_profile_name(source.name, used),
                 app_ids=source.app_ids,
-                close_unselected=source.close_unselected,
+                close_mode=source.close_mode,
                 order=len(self.profiles),
                 close_app_ids=source.close_app_ids,
                 color=source.color,

@@ -86,11 +86,19 @@ MAX_APP_NAME_LENGTH = 200
 
 # Профили: именованные наборы приложений. Порядок в списке задаёт порядок
 # показа; поле order нормализуется в 0..N-1. app_ids (запуск) и close_app_ids
-# (закрытие) чистятся от нестроковых и повторяющихся значений, пересечение
-# решается в пользу запуска; несуществующие id убирает контроллер после
-# загрузки. Цвет профиля — только из палитры, иначе подставляется по позиции.
+# (закрытие/исключения) чистятся от нестроковых и повторяющихся значений,
+# пересечение решается в пользу запуска; несуществующие id убирает
+# контроллер после загрузки. Цвет профиля — только из палитры, иначе
+# подставляется по позиции.
 PROFILE_NAME_MAX_LENGTH = 80
 PROFILE_ID_MAX_LENGTH = 64
+PROFILE_CLOSE_MODES: tuple[str, ...] = (
+    "none",
+    "selected",
+    "all_others",
+    "all_except",
+)
+DEFAULT_PROFILE_CLOSE_MODE = "all_others"
 PROFILE_COLORS: tuple[str, ...] = (
     "#2e6bf5",
     "#8a5cf6",
@@ -108,7 +116,7 @@ PROFILE_DEFAULTS: dict[str, Any] = {
     "name": "",
     "app_ids": [],
     "close_app_ids": [],
-    "close_unselected": True,
+    "close_mode": DEFAULT_PROFILE_CLOSE_MODE,
     "color": PROFILE_COLORS[0],
     "order": 0,
 }
@@ -338,9 +346,19 @@ def normalize_profiles(value: Any) -> list[dict[str, Any]]:
                 ):
                     close_app_ids.append(app_id)
 
-        close_unselected = raw.get("close_unselected", True)
-        if type(close_unselected) is not bool:
-            close_unselected = True
+        raw_close_mode = raw.get("close_mode")
+        if raw_close_mode in PROFILE_CLOSE_MODES:
+            close_mode = raw_close_mode
+        else:
+            # Миграция прежнего флага: true → all_others, false → selected.
+            legacy = raw.get("close_unselected", True)
+            close_mode = (
+                "selected"
+                if legacy is False
+                else DEFAULT_PROFILE_CLOSE_MODE
+            )
+        if close_mode in ("none", "all_others"):
+            close_app_ids = []
 
         raw_color = raw.get("color")
         color = raw_color.strip().lower() if isinstance(raw_color, str) else ""
@@ -362,7 +380,7 @@ def normalize_profiles(value: Any) -> list[dict[str, Any]]:
                     "name": name,
                     "app_ids": app_ids,
                     "close_app_ids": close_app_ids,
-                    "close_unselected": close_unselected,
+                    "close_mode": close_mode,
                     "color": color,
                     "order": order,
                 },

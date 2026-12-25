@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -87,6 +88,7 @@ import perf
 from app_control import (
     AppInfo,
     OperationResult,
+    PlanOverview,
     ProcessSnapshot,
     RunningApplication,
     display_name,
@@ -95,7 +97,9 @@ from app_control import (
 from controller import (
     AppController,
     ControllerEvent,
+    DEFAULT_PROFILE_CLOSE_MODE,
     ManualAppError,
+    PROFILE_CLOSE_MODES,
     PROFILE_COLORS,
     Profile,
     StatusSnapshot,
@@ -311,6 +315,12 @@ PROFILE_TABLE_NAME = 1
 PROFILE_TABLE_PATH = 2
 PROFILE_TABLE_FILLER = 3
 PROFILE_TABLE_HEADERS = ("Выбор", "Приложение", "Путь", "")
+PROFILE_CLOSE_MODE_LABELS: tuple[tuple[str, str], ...] = (
+    ("all_others", "Все остальные приложения"),
+    ("selected", "Только выбранные приложения"),
+    ("all_except", "Всё, кроме выбранных приложений"),
+    ("none", "Ничего не закрывать"),
+)
 PROFILE_TABLE_ROW_HEIGHT = 28
 PROFILE_TABLE_CHECK_WIDTH = 84
 PROFILE_TABLE_MIN_CHECK_WIDTH = 64
@@ -2382,9 +2392,10 @@ class ProfileEditorDialog(CenteredDialog):
     """Компактный редактор профиля без пошагового мастера.
 
     Сверху — название и цвет в одной строке, ниже — две секции: что
-    открыть и что закрыть. Приложения выбираются в отдельном модальном
-    пикере, а здесь остаётся только краткая сводка. Диалог не содержит
-    бизнес-логики: он собирает значения и отдаёт их callback-у окна.
+    открыть и что закрыть (режим закрытия выбирается в выпадающем списке).
+    Приложения выбираются в отдельном модальном пикере, а здесь остаётся
+    список и точный предпросмотр плана. Диалог не содержит бизнес-логики:
+    он собирает значения и отдаёт их callback-у окна.
     """
 
     SUMMARY_LIMIT = 5
@@ -2397,8 +2408,12 @@ class ProfileEditorDialog(CenteredDialog):
         colors: Iterable[str] | None = None,
         default_color: str = "",
         on_save: Callable[
-            [str | None, str, list[str], list[str], bool, str],
+            [str | None, str, list[str], list[str], str, str],
             Profile | None,
+        ]
+        | None = None,
+        preview: Callable[
+            [list[str], list[str], str], PlanOverview | None
         ]
         | None = None,
         parent: QWidget | None = None,
@@ -2409,6 +2424,7 @@ class ProfileEditorDialog(CenteredDialog):
         self._icon_cache = icon_cache
         self.profile_id = profile.id if profile is not None else None
         self._on_save = on_save
+        self._preview = preview
         self._apps_by_id = {app.id: app for app in self.apps}
 
         palette = tuple(colors) if colors is not None else PROFILE_COLORS
@@ -2436,9 +2452,14 @@ class ProfileEditorDialog(CenteredDialog):
             )
             if app_id in valid_ids and app_id not in launch_set
         ]
-        self.close_unselected = (
-            True if profile is None else profile.close_unselected
+        mode = (
+            profile.close_mode
+            if profile is not None
+            else DEFAULT_PROFILE_CLOSE_MODE
         )
+        if mode not in PROFILE_CLOSE_MODES:
+            mode = DEFAULT_PROFILE_CLOSE_MODE
+        self.close_mode = mode
 
         heading = (
             "Редактирование профиля"
@@ -2540,24 +2561,26 @@ class ProfileEditorDialog(CenteredDialog):
 
         mode_row = QHBoxLayout()
         mode_row.setSpacing(6)
-        self.close_all_button = QPushButton("Все остальные")
-        self.close_all_button.setObjectName("profileModeChip")
-        self.close_all_button.setCheckable(True)
-        self.close_all_button.setAutoExclusive(True)
-        self.close_all_button.setFixedHeight(26)
-        self.close_all_button.clicked.connect(self._on_close_mode_clicked)
-        mode_row.addWidget(self.close_all_button)
-        self.close_selected_button = QPushButton("Только выбранные")
-        self.close_selected_button.setObjectName("profileModeChip")
-        self.close_selected_button.setCheckable(True)
-        self.close_selected_button.setAutoExclusive(True)
-        self.close_selected_button.setFixedHeight(26)
-        self.close_selected_button.clicked.connect(
-            self._on_close_mode_clicked
+        self.close_mode_combo = QComboBox()
+        self.close_mode_combo.setObjectName("profileModeCombo")
+        self.close_mode_combo.setFixedHeight(28)
+        self.close_mode_combo.setAccessibleName("Режим закрытия при запуске")
+        for value, label in PROFILE_CLOSE_MODE_LABELS:
+            self.close_mode_combo.addItem(label, value)
+        mode_index = self.close_mode_combo.findData(self.close_mode)
+        self.close_mode_combo.setCurrentIndex(max(mode_index, 0))
+        self.close_mode_combo.currentIndexChanged.connect(
+            self._on_close_mode_changed
         )
-        mode_row.addWidget(self.close_selected_button)
+        mode_row.addWidget(self.close_mode_combo)
         mode_row.addStretch(1)
         close_layout.addLayout(mode_row)
+
+        self.close_list_title = QLabel("")
+        self.close_list_title.setObjectName("profileAppHint")
+        self.close_list_title.setWordWrap(True)
+        self.close_list_title.setTextFormat(Qt.TextFormat.PlainText)
+        close_layout.addWidget(self.close_list_title)
 
         self.close_list_label = QLabel("")
         self.close_list_label.setObjectName("profileAppHint")
@@ -2568,6 +2591,13 @@ class ProfileEditorDialog(CenteredDialog):
         )
         close_layout.addWidget(self.close_list_label)
         main.addWidget(close_section)
+
+        self.preview_label = QLabel("")
+        self.preview_label.setObjectName("profilePreview")
+        self.preview_label.setWordWrap(True)
+        self.preview_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.preview_label.setVisible(False)
+        main.addWidget(self.preview_label)
 
         footer = QHBoxLayout()
         footer.setSpacing(8)
@@ -2584,8 +2614,6 @@ class ProfileEditorDialog(CenteredDialog):
 
         self._build_color_menu()
         self._select_color(initial_color)
-        self.close_all_button.setChecked(self.close_unselected)
-        self.close_selected_button.setChecked(not self.close_unselected)
         self._refresh_summary()
         self.adjustSize()
         self.name_edit.setFocus()
@@ -2653,7 +2681,11 @@ class ProfileEditorDialog(CenteredDialog):
     # ------------------------------------------------------- выбор приложений
 
     def _open_launch_picker(self) -> None:
-        excluded = [] if self.close_unselected else self.close_ids
+        excluded = (
+            self.close_ids
+            if self.close_mode in ("selected", "all_except")
+            else []
+        )
         picker = ProfileAppPickerDialog(
             self.apps,
             title="Приложения для запуска",
@@ -2673,11 +2705,15 @@ class ProfileEditorDialog(CenteredDialog):
         self._refresh_summary()
 
     def _open_close_picker(self) -> None:
-        if self.close_unselected:
+        if self.close_mode not in ("selected", "all_except"):
             return
+        if self.close_mode == "all_except":
+            title = "Приложения-исключения (не закрывать)"
+        else:
+            title = "Приложения для закрытия"
         picker = ProfileAppPickerDialog(
             self.apps,
-            title="Приложения для закрытия",
+            title=title,
             checked_ids=self.close_ids,
             excluded_ids=self.launch_ids,
             excluded_hint="Уже в списке запуска",
@@ -2689,14 +2725,15 @@ class ProfileEditorDialog(CenteredDialog):
         self.close_ids = picker.selected_ids()
         self._refresh_summary()
 
-    def _on_close_mode_clicked(self) -> None:
-        self.close_unselected = self.close_all_button.isChecked()
-        if not self.close_unselected:
+    def _on_close_mode_changed(self, *_args: Any) -> None:
+        mode = self.close_mode_combo.currentData()
+        if mode not in PROFILE_CLOSE_MODES:
+            mode = DEFAULT_PROFILE_CLOSE_MODE
+        self.close_mode = mode
+        if mode in ("selected", "all_except"):
             launch_set = set(self.launch_ids)
             self.close_ids = [
-                app_id
-                for app_id in self.close_ids
-                if app_id not in launch_set
+                app_id for app_id in self.close_ids if app_id not in launch_set
             ]
         self._refresh_summary()
 
@@ -2740,25 +2777,93 @@ class ProfileEditorDialog(CenteredDialog):
             self._names(self.launch_ids),
             "Ничего не выбрано",
         )
-        if self.close_unselected:
+        mode = self.close_mode
+        if mode == "none":
+            self.close_count_label.setText("—")
+        elif mode == "all_others":
             self.close_count_label.setText("все")
-            self.close_pick_button.setVisible(False)
-            self.close_list_label.setText(
-                "Все приложения, кроме отмеченных для запуска "
-                "(если это не запрещено правилами защиты)."
-            )
-            self.close_list_label.setToolTip("")
-            self._set_label_object(self.close_list_label, "profileAppHint")
         else:
             self.close_count_label.setText(str(len(self.close_ids)))
-            self.close_pick_button.setVisible(True)
+        close_list_visible = mode in ("selected", "all_except")
+        self.close_pick_button.setVisible(close_list_visible)
+        self.close_list_title.setVisible(close_list_visible)
+        if mode == "selected":
+            self.close_pick_button.setText("Выбрать приложения")
+            self.close_list_title.setText("Закрыть эти приложения:")
             self._set_app_list(
                 self.close_list_label,
                 self._names(self.close_ids),
                 "Ничего не выбрано",
             )
+        elif mode == "all_except":
+            self.close_pick_button.setText("Выбрать исключения")
+            self.close_list_title.setText("Не закрывать эти приложения:")
+            self._set_app_list(
+                self.close_list_label,
+                self._names(self.close_ids),
+                "Исключений нет — закроются все запущенные",
+            )
+        elif mode == "all_others":
+            self.close_list_title.setText("")
+            self.close_list_label.setText(
+                "Все запущенные приложения, кроме отмеченных для запуска "
+                "(системная защита остаётся в силе)."
+            )
+            self.close_list_label.setToolTip("")
+            self._set_label_object(self.close_list_label, "profileAppHint")
+        else:
+            self.close_list_title.setText("")
+            self.close_list_label.setText(
+                "При запуске профиля приложения не закрываются."
+            )
+            self.close_list_label.setToolTip("")
+            self._set_label_object(self.close_list_label, "profileAppHint")
+        self._refresh_preview()
         if self.isVisible():
             self.adjustSize()
+
+    def _preview_names(self, names: list[str]) -> str:
+        shown = names[: self.SUMMARY_LIMIT]
+        text = ", ".join(shown)
+        hidden = len(names) - len(shown)
+        if hidden > 0:
+            text += f" и ещё {hidden}"
+        return text
+
+    def _refresh_preview(self) -> None:
+        """Точный план по текущим запущенным приложениям (из контроллера)."""
+
+        if self._preview is None:
+            self.preview_label.setVisible(False)
+            return
+        try:
+            plan = self._preview(
+                list(self.launch_ids), list(self.close_ids), self.close_mode
+            )
+        except Exception:
+            LOG.exception("Ошибка предпросмотра профиля")
+            self.preview_label.setVisible(False)
+            return
+        if plan is None:
+            self.preview_label.setVisible(False)
+            return
+        open_names = [app.name for app in plan.to_launch]
+        close_names = [app.name for app in plan.to_close]
+        lines: list[str] = []
+        tooltip_lines: list[str] = []
+        if open_names:
+            lines.append(f"Откроется: {self._preview_names(open_names)}")
+            tooltip_lines.append("Откроется:\n" + "\n".join(open_names))
+        if close_names:
+            lines.append(f"Закроется: {self._preview_names(close_names)}")
+            tooltip_lines.append("Закроется:\n" + "\n".join(close_names))
+        if plan.missing:
+            lines.append("Нет в списке: " + ", ".join(plan.missing))
+        if not lines:
+            lines.append("Нечего запускать или закрывать")
+        self.preview_label.setText("\n".join(lines))
+        self.preview_label.setToolTip("\n".join(tooltip_lines))
+        self.preview_label.setVisible(True)
 
     # -------------------------------------------------------------- действия
 
@@ -2783,15 +2888,19 @@ class ProfileEditorDialog(CenteredDialog):
             return
         self._clear_error()
         name = self.name_edit.text().strip()
-        close_unselected = self.close_all_button.isChecked()
-        close_app_ids = [] if close_unselected else list(self.close_ids)
+        close_mode = self.close_mode
+        close_app_ids = (
+            list(self.close_ids)
+            if close_mode in ("selected", "all_except")
+            else []
+        )
         if self._on_save is not None:
             saved = self._on_save(
                 self.profile_id,
                 name,
                 list(self.launch_ids),
                 close_app_ids,
-                close_unselected,
+                close_mode,
                 self.selected_color,
             )
             if saved is None:
@@ -5403,11 +5512,27 @@ class App(QMainWindow):
     def _open_profile_editor(self, profile: Profile | None) -> None:
         profiles = self.controller.get_profiles()
         default_color = PROFILE_COLORS[len(profiles) % len(PROFILE_COLORS)]
+
+        def preview_profile(
+            launch_ids: list[str],
+            close_ids: list[str],
+            close_mode: str,
+        ) -> PlanOverview | None:
+            running = (
+                self._last_snapshot
+                if self._last_snapshot is not None
+                else ProcessSnapshot()
+            )
+            return self.controller.plan_draft_profile(
+                launch_ids, close_ids, close_mode, running
+            )
+
         dialog = ProfileEditorDialog(
             self.controller.apps,
             profile=profile,
             default_color=default_color,
             on_save=self._save_profile_from_editor,
+            preview=preview_profile,
             parent=self,
             icon_cache=self._icon_cache,
         )
@@ -5419,13 +5544,13 @@ class App(QMainWindow):
         name: str,
         app_ids: list[str],
         close_app_ids: list[str],
-        close_unselected: bool,
+        close_mode: str,
         color: str,
     ) -> Profile | None:
         profile = self.controller.save_profile(
             name,
             app_ids,
-            close_unselected,
+            close_mode,
             close_app_ids=close_app_ids,
             color=color,
             profile_id=profile_id,
@@ -5435,10 +5560,17 @@ class App(QMainWindow):
             return None
         self._sync_profiles()
         verb = "Сохранён" if profile_id else "Создан"
+        if profile.close_mode == "all_others":
+            closing = "все остальные"
+        elif profile.close_mode == "all_except":
+            closing = f"всё, кроме {len(profile.close_app_ids)}"
+        elif profile.close_mode == "selected":
+            closing = str(len(profile.close_app_ids))
+        else:
+            closing = "нет"
         self._log(
             f"{verb} профиль: {profile.name} "
-            f"(запуск: {len(profile.app_ids)}, "
-            f"закрытие: {len(profile.close_app_ids)})"
+            f"(запуск: {len(profile.app_ids)}, закрытие: {closing})"
         )
         return profile
 

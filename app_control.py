@@ -1532,6 +1532,7 @@ def close_app(
     graceful_timeout: float = DEFAULT_GRACEFUL_TIMEOUT,
     force_after_timeout: bool = False,
     close_tray_apps: bool = True,
+    allow_locked: bool = False,
 ) -> CloseOutcome:
     """Закрыть все процессы приложения, включая дочерние.
 
@@ -1545,6 +1546,8 @@ def close_app(
     Процессы без окон и оставшиеся хвосты завершаются принудительно.
     Процессы, на которые не хватило прав, добавляются в ``denied`` — их
     потом одним заходом закроет повышенный помощник.
+    ``allow_locked`` (только для профилей) снимает пользовательский замок,
+    но не системную защиту.
     """
 
     outcome = CloseOutcome()
@@ -1553,7 +1556,11 @@ def close_app(
         outcome.errors.append(f"{app.name}: процесс входит в защищённый список")
         return outcome
 
-    if app.is_protected or (app.process_names & NEVER_CLOSE_PROCESSES):
+    if (
+        app.protected
+        or (app.locked and not allow_locked)
+        or (app.process_names & NEVER_CLOSE_PROCESSES)
+    ):
         outcome.errors.append(f"{app.name}: приложение защищено от закрытия")
         return outcome
 
@@ -1757,12 +1764,17 @@ def plan_actions(
     return [], to_launch, skipped, []
 
 
-def _close_allowed(app: AppInfo) -> bool:
-    """Можно ли закрывать приложение: защита любого рода запрещает это."""
+def _close_allowed(app: AppInfo, *, ignore_lock: bool = False) -> bool:
+    """Можно ли закрывать приложение: защита любого рода запрещает это.
+
+    ``ignore_lock`` снимает только пользовательский замок (для профилей):
+    системная защита остаётся в силе.
+    """
 
     names = app.process_names
+    protected = app.protected if ignore_lock else app.is_protected
     return not (
-        app.is_protected
+        protected
         or names & NEVER_CLOSE_PROCESSES
         or names & PROTECTED_PROCESSES
         or names & SYSTEM_PROTECTED_EXECUTABLES
@@ -1853,12 +1865,15 @@ def plan_close_actions(
     selected_ids: Iterable[str],
     apps: Iterable[AppInfo],
     running: ProcessSnapshot | set[str] | None = None,
+    *,
+    ignore_lock: bool = False,
 ) -> tuple[list[AppInfo], list[AppInfo], list[AppInfo]]:
     """План режима СТОП: закрыть, не запущено и защищено.
 
     Закрываются только выбранные запущенные приложения. Невыбранные не
     трогаются, ничего не запускается. Группа (один exe с разными
     аргументами) закрывается один раз: процессы у вариантов общие.
+    ``ignore_lock`` снимает пользовательский замок (для профилей).
     """
 
     selected = set(selected_ids)
@@ -1882,7 +1897,9 @@ def plan_close_actions(
             not_running.extend(chosen)
             continue
 
-        closable = [app for app in chosen if _close_allowed(app)]
+        closable = [
+            app for app in chosen if _close_allowed(app, ignore_lock=ignore_lock)
+        ]
         if not closable:
             protected_skipped.extend(chosen)
             continue
@@ -1895,12 +1912,15 @@ def plan_stop_rows(
     selected_ids: Iterable[str],
     apps: Iterable[AppInfo],
     running: ProcessSnapshot | set[str] | None = None,
+    *,
+    ignore_lock: bool = False,
 ) -> StopOverview:
     """Собрать план СТОПа без выполнения.
 
     Закрываются только выбранные запущенные незащищённые приложения.
     Лаунчер, от которого зависит оставленное открытым приложение, не
     показывается закрытым — ровно как в ``apply_close_actions``.
+    ``ignore_lock`` снимает пользовательский замок (для профилей).
     """
 
     apps_list = list(apps)
@@ -1909,7 +1929,10 @@ def plan_stop_rows(
         snapshot = running_process_snapshot()
 
     to_close, not_running, protected_skipped = plan_close_actions(
-        selected_ids, apps_list, running=snapshot
+        selected_ids,
+        apps_list,
+        running=snapshot,
+        ignore_lock=ignore_lock,
     )
 
     closing_ids = {app.id for app in to_close}
@@ -1945,14 +1968,20 @@ def plan_stop_rows(
 def plan_profile_actions(
     app_ids: Iterable[str],
     close_ids: Iterable[str],
-    close_unselected: bool,
+    close_mode: str,
     apps: Iterable[AppInfo],
     running: ProcessSnapshot | set[str] | None = None,
 ) -> PlanOverview:
     """Собрать план запуска профиля: что откроется и что закроется.
 
-    Скрытые приложения участвуют, только если явно перечислены в профиле:
-    ``close_unselected`` не закрывает их. Защищённые не закрываются никогда.
+    ``close_mode``: ``none`` — ничего не закрывать; ``selected`` —
+    закрыть перечисленные в ``close_ids``; ``all_others`` — все запущенные
+    управляемые, кроме ``app_ids``; ``all_except`` — все запущенные
+    управляемые, кроме ``app_ids`` и исключений ``close_ids``.
+    Приложения из запуска не закрываются. Профиль игнорирует
+    пользовательский замок (``locked``), но уважает системную защиту.
+    Скрытые участвуют, если режим или список профиля их закрывает.
+    Неизвестный режим трактуется как ``none``.
     """
 
     apps_list = list(apps)
@@ -1977,19 +2006,26 @@ def plan_profile_actions(
         launch_set, apps_list, running=snapshot
     )
 
-    candidates = set(close_set)
-    if close_unselected:
-        for app in apps_list:
-            if (
-                app.id in launch_set
-                or app.id in close_set
-                or app.hidden
-                or not snapshot.matches(app, apps_list)
-            ):
-                continue
-            candidates.add(app.id)
+    candidates: set[str] = set()
+    if close_mode == "selected":
+        candidates = set(close_set)
+    elif close_mode == "all_others":
+        candidates = {
+            app.id
+            for app in apps_list
+            if app.id not in launch_set and snapshot.matches(app, apps_list)
+        }
+    elif close_mode == "all_except":
+        excluded = launch_set | close_set
+        candidates = {
+            app.id
+            for app in apps_list
+            if app.id not in excluded and snapshot.matches(app, apps_list)
+        }
 
-    stop_overview = plan_stop_rows(candidates, apps_list, running=snapshot)
+    stop_overview = plan_stop_rows(
+        candidates, apps_list, running=snapshot, ignore_lock=True
+    )
     to_close = stop_overview.to_close
 
     rows = [
@@ -2053,6 +2089,7 @@ def _close_apps(
     graceful_timeout: float,
     force_after_timeout: bool,
     close_tray_apps: bool,
+    allow_locked: bool = False,
 ) -> None:
     """Общий цикл закрытия для ПУСК и СТОП: одна ошибка не срывает прогон."""
 
@@ -2065,6 +2102,7 @@ def _close_apps(
                 graceful_timeout=graceful_timeout,
                 force_after_timeout=force_after_timeout,
                 close_tray_apps=close_tray_apps,
+                allow_locked=allow_locked,
             )
         except Exception as error:  # одна ошибка не должна срывать весь прогон
             result.errors.append(f"{app.name}: {error}")
@@ -2175,7 +2213,7 @@ def _launch_apps(
 def apply_profile_actions(
     app_ids: Iterable[str],
     close_ids: Iterable[str],
-    close_unselected: bool,
+    close_mode: str,
     apps: Iterable[AppInfo],
     dry_run: bool = False,
     running: ProcessSnapshot | set[str] | None = None,
@@ -2193,7 +2231,7 @@ def apply_profile_actions(
 
     apps_list = list(apps)
     overview = plan_profile_actions(
-        app_ids, close_ids, close_unselected, apps_list, running=running
+        app_ids, close_ids, close_mode, apps_list, running=running
     )
     to_close = overview.to_close
     to_launch = overview.to_launch
@@ -2225,6 +2263,7 @@ def apply_profile_actions(
         graceful_timeout=graceful_timeout,
         force_after_timeout=force_after_timeout,
         close_tray_apps=close_tray_apps,
+        allow_locked=True,
     )
 
     if denied_list:

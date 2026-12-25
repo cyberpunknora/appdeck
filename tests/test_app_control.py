@@ -129,6 +129,20 @@ class ProcessControlTest(unittest.TestCase):
             outcome.errors, ["Заблокированный: приложение защищено от закрытия"]
         )
 
+    def test_locked_app_is_allowed_for_profile(self) -> None:
+        app = make_app(
+            "Заблокированный профилем",
+            r"C:\Tools\no-such-locked-app.exe",
+            processes=("no-such-locked-app.exe",),
+            locked=True,
+        )
+
+        with mock.patch("app_control._matching_processes", return_value=[]):
+            outcome = close_app(app, allow_locked=True)
+
+        self.assertEqual(outcome.matched, 0)
+        self.assertEqual(outcome.errors, [])
+
     def test_locked_app_is_left_alone_by_start(self) -> None:
         locked = make_app(
             "Tool",
@@ -258,10 +272,12 @@ class ProcessControlTest(unittest.TestCase):
         self.assertEqual(result.planned_launch, [])
 
     def test_protected_app_close_is_refused(self) -> None:
-        outcome = close_app(OPENCODE)
-        self.assertEqual(outcome.matched, 0)
-        self.assertTrue(outcome.errors)
-        self.assertIn("защищено", outcome.errors[0])
+        for kwargs in ({}, {"allow_locked": True}):
+            with self.subTest(kwargs=kwargs):
+                outcome = close_app(OPENCODE, **kwargs)
+                self.assertEqual(outcome.matched, 0)
+                self.assertTrue(outcome.errors)
+                self.assertIn("защищено", outcome.errors[0])
 
     def test_never_close_guard_works_without_flag(self) -> None:
         unmarked = make_app(
@@ -269,9 +285,11 @@ class ProcessControlTest(unittest.TestCase):
             r"C:\Apps\OpenCode.exe",
             processes=("opencode.exe",),
         )
-        outcome = close_app(unmarked)
-        self.assertEqual(outcome.matched, 0)
-        self.assertTrue(outcome.errors)
+        for kwargs in ({}, {"allow_locked": True}):
+            with self.subTest(kwargs=kwargs):
+                outcome = close_app(unmarked, **kwargs)
+                self.assertEqual(outcome.matched, 0)
+                self.assertTrue(outcome.errors)
 
 
 RIOT_TARGET = r"C:\Riot Games\Riot Client\RiotClientServices.exe"
@@ -524,18 +542,22 @@ class LivePlanTest(unittest.TestCase):
 
 
 class ProfilePlanTest(unittest.TestCase):
-    def test_profile_launches_selected_and_closes_unselected_running(self) -> None:
-        hidden = AppInfo(
+    @staticmethod
+    def make_hidden() -> AppInfo:
+        return AppInfo(
             id="hidden",
             name="Скрытое",
             target=r"C:\Windows\System32\hidden.exe",
             processes=("hidden.exe",),
             hidden=True,
         )
+
+    def test_profile_all_others_closes_hidden_and_skips_protected(self) -> None:
+        hidden = self.make_hidden()
         overview = plan_profile_actions(
             [NOTEPAD.id],
             [],
-            True,
+            "all_others",
             [NOTEPAD, CALC, OPENCODE, hidden],
             running={
                 "notepad.exe",
@@ -547,25 +569,19 @@ class ProfilePlanTest(unittest.TestCase):
         self.assertEqual(overview.to_launch, [])
         self.assertEqual([app.name for app in overview.skipped], ["Блокнот"])
         self.assertEqual(
-            [app.name for app in overview.to_close], ["Калькулятор"]
+            [app.name for app in overview.to_close],
+            ["Калькулятор", "Скрытое"],
         )
         self.assertEqual(
             [app.name for app in overview.protected_skipped], ["OpenCode"]
         )
-        self.assertFalse(any(app.id == "hidden" for app in overview.to_close))
 
-    def test_profile_explicit_close_ids_and_hidden_included(self) -> None:
-        hidden = AppInfo(
-            id="hidden",
-            name="Скрытое",
-            target=r"C:\Windows\System32\hidden.exe",
-            processes=("hidden.exe",),
-            hidden=True,
-        )
+    def test_profile_selected_mode_closes_only_listed(self) -> None:
+        hidden = self.make_hidden()
         overview = plan_profile_actions(
             [NOTEPAD.id],
             [hidden.id],
-            False,
+            "selected",
             [NOTEPAD, CALC, hidden],
             running={"calculatorapp.exe", "hidden.exe"},
         )
@@ -575,11 +591,91 @@ class ProfilePlanTest(unittest.TestCase):
             [PLAN_CLOSE, PLAN_LAUNCH],
         )
 
+    def test_profile_none_mode_closes_nothing(self) -> None:
+        overview = plan_profile_actions(
+            [NOTEPAD.id],
+            [CALC.id],
+            "none",
+            [NOTEPAD, CALC],
+            running={"calculatorapp.exe"},
+        )
+        self.assertEqual(overview.to_close, [])
+        self.assertEqual(
+            [app.id for app in overview.to_launch], [NOTEPAD.id]
+        )
+
+    def test_profile_all_except_mode_keeps_launch_and_exceptions(self) -> None:
+        hidden = self.make_hidden()
+        overview = plan_profile_actions(
+            [NOTEPAD.id],
+            [CALC.id],
+            "all_except",
+            [NOTEPAD, CALC, OPENCODE, hidden],
+            running={
+                "notepad.exe",
+                "calculatorapp.exe",
+                "opencode.exe",
+                "hidden.exe",
+            },
+        )
+        self.assertEqual([app.id for app in overview.to_close], [hidden.id])
+        self.assertEqual(
+            [app.name for app in overview.protected_skipped], ["OpenCode"]
+        )
+
+    def test_profile_ignores_user_lock_but_honors_system_protection(self) -> None:
+        locked = make_app(
+            "Замок",
+            r"C:\Tools\locked.exe",
+            processes=("locked.exe",),
+            locked=True,
+        )
+        protected = make_app(
+            "Защита",
+            r"C:\Tools\protected.exe",
+            processes=("protected.exe",),
+            protected=True,
+        )
+        overview = plan_profile_actions(
+            [],
+            [],
+            "all_others",
+            [locked, protected],
+            running={"locked.exe", "protected.exe"},
+        )
+
+        self.assertEqual([app.id for app in overview.to_close], [locked.id])
+        self.assertEqual(
+            [app.id for app in overview.protected_skipped], [protected.id]
+        )
+        to_close, _not_running, skipped = plan_close_actions(
+            [locked.id], [locked], running={"locked.exe"}
+        )
+        self.assertEqual(to_close, [])
+        self.assertEqual([app.id for app in skipped], [locked.id])
+
+    def test_profile_locked_app_is_closed_even_if_in_launch_list(self) -> None:
+        locked = make_app(
+            "Замок",
+            r"C:\Tools\locked.exe",
+            processes=("locked.exe",),
+            locked=True,
+        )
+        overview = plan_profile_actions(
+            [locked.id],
+            [],
+            "all_others",
+            [locked, CALC],
+            running={"locked.exe", "calculatorapp.exe"},
+        )
+        self.assertEqual([app.id for app in overview.to_close], [CALC.id])
+        self.assertEqual(overview.to_launch, [])
+
     def test_profile_reports_missing_apps(self) -> None:
         overview = plan_profile_actions(
             [NOTEPAD.id, "gone-1"],
             ["gone-2"],
-            False,
+            "selected",
             [NOTEPAD],
             running=set(),
         )
@@ -588,11 +684,23 @@ class ProfilePlanTest(unittest.TestCase):
             [app.id for app in overview.to_launch], [NOTEPAD.id]
         )
 
+    def test_profile_unknown_mode_closes_nothing(self) -> None:
+        overview = plan_profile_actions(
+            [NOTEPAD.id],
+            [CALC.id],
+            "unknown",
+            [NOTEPAD, CALC],
+            running={"calculatorapp.exe"},
+        )
+        self.assertEqual(overview.to_close, [])
+
     def test_apply_profile_closes_before_launching(self) -> None:
         order: list[str] = []
+        allow_locked_values: list[bool] = []
 
-        def fake_close(app, **_kwargs):
+        def fake_close(app, **kwargs):
             order.append("close:" + app.id)
+            allow_locked_values.append(kwargs.get("allow_locked", False))
             return CloseOutcome(graceful_closed=True, matched=1)
 
         def fake_launch(app, **_kwargs):
@@ -606,12 +714,13 @@ class ProfilePlanTest(unittest.TestCase):
             result = apply_profile_actions(
                 [NOTEPAD.id],
                 [CALC.id],
-                False,
+                "selected",
                 [NOTEPAD, CALC],
                 running={"calculatorapp.exe"},
             )
 
         self.assertEqual(order, ["close:" + CALC.id, "launch:" + NOTEPAD.id])
+        self.assertEqual(allow_locked_values, [True])
         self.assertEqual(result.closed, ["Калькулятор"])
         self.assertEqual(result.launched, ["Блокнот"])
         self.assertFalse(result.close_only)
@@ -624,7 +733,7 @@ class ProfilePlanTest(unittest.TestCase):
             result = apply_profile_actions(
                 [NOTEPAD.id],
                 [],
-                True,
+                "all_others",
                 [NOTEPAD, CALC],
                 dry_run=True,
                 running={"calculatorapp.exe"},

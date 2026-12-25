@@ -2305,10 +2305,10 @@ class ProfileControllerTest(ControllerTestBase):
         self.assertEqual(profiles[0].app_ids, (NOTEPAD.id,))
         self.assertEqual(profiles[0].close_app_ids, (CALC.id,))
         self.assertEqual(profiles[0].color, "#0f7b0f")
-        self.assertIs(profiles[0].close_unselected, False)
+        self.assertEqual(profiles[0].close_mode, "selected")
         self.assertEqual(profiles[1].app_ids, ())
         self.assertEqual(profiles[1].close_app_ids, ())
-        self.assertIs(profiles[1].close_unselected, True)
+        self.assertEqual(profiles[1].close_mode, "all_others")
         events = drain(controller)
         profile_events = [e for e in events if e.kind == "profiles"]
         self.assertEqual(len(profile_events), 1)
@@ -2316,9 +2316,40 @@ class ProfileControllerTest(ControllerTestBase):
         stored = load_settings(self.settings_path)["profiles"]
         self.assertEqual(stored[0]["app_ids"], [NOTEPAD.id])
         self.assertEqual(stored[0]["close_app_ids"], [CALC.id])
+        self.assertEqual(stored[0]["close_mode"], "selected")
         self.assertEqual(stored[0]["color"], "#0f7b0f")
         self.assertEqual(stored[1]["app_ids"], [])
         self.assertEqual(stored[1]["close_app_ids"], [])
+        self.assertEqual(stored[1]["close_mode"], "all_others")
+        self.assertNotIn("close_unselected", stored[0])
+        self.assertNotIn("close_unselected", stored[1])
+
+    def test_profile_from_dict_migrates_legacy_close_unselected(self) -> None:
+        legacy_all = controller_module._profile_from_dict(
+            {
+                "id": "a",
+                "name": "A",
+                "close_unselected": True,
+                "close_app_ids": ["x"],
+            }
+        )
+        legacy_selected = controller_module._profile_from_dict(
+            {
+                "id": "b",
+                "name": "B",
+                "close_unselected": False,
+                "close_app_ids": ["x"],
+            }
+        )
+
+        self.assertEqual(legacy_all.close_mode, "all_others")
+        self.assertEqual(legacy_all.close_app_ids, ())
+        self.assertEqual(legacy_selected.close_mode, "selected")
+        self.assertEqual(legacy_selected.close_app_ids, ("x",))
+        self.assertEqual(
+            controller_module._profile_to_dict(legacy_selected)["close_mode"],
+            "selected",
+        )
 
     def test_profiles_without_changes_do_not_emit_profiles_event(self) -> None:
         save_settings(
@@ -2342,7 +2373,7 @@ class ProfileControllerTest(ControllerTestBase):
         created = controller.save_profile(
             "  Работа  ",
             [CALC.id, NOTEPAD.id, CALC.id, "gone", 5],
-            close_unselected=False,
+            close_mode="selected",
         )
 
         self.assertIsNotNone(created)
@@ -2350,7 +2381,7 @@ class ProfileControllerTest(ControllerTestBase):
         self.assertTrue(created.id.startswith("profile-"))
         self.assertEqual(created.name, "Работа")
         self.assertEqual(created.app_ids, (CALC.id, NOTEPAD.id))
-        self.assertIs(created.close_unselected, False)
+        self.assertEqual(created.close_mode, "selected")
         self.assertEqual(created.order, 0)
         self.assertEqual(controller.get_profiles(), [created])
         self.assertEqual(
@@ -2359,14 +2390,14 @@ class ProfileControllerTest(ControllerTestBase):
         restored = self.make_controller([NOTEPAD, CALC])
         self.assertEqual(restored.get_profiles(), [created])
 
-    def test_save_profile_defaults_close_unselected_to_true(self) -> None:
+    def test_save_profile_defaults_close_mode_to_all_others(self) -> None:
         controller = self.make_controller([NOTEPAD])
         controller.start()
 
         profile = controller.save_profile("Один", [NOTEPAD.id])
 
         assert profile is not None
-        self.assertIs(profile.close_unselected, True)
+        self.assertEqual(profile.close_mode, "all_others")
         self.assertEqual(profile.app_ids, (NOTEPAD.id,))
         self.assertEqual(profile.close_app_ids, ())
         self.assertEqual(profile.color, PROFILE_COLORS[0])
@@ -2379,12 +2410,14 @@ class ProfileControllerTest(ControllerTestBase):
         profile = controller.save_profile(
             "Работа",
             [NOTEPAD.id],
+            close_mode="selected",
             close_app_ids=[CALC.id, NOTEPAD.id, CALC.id, "gone", 3],
             color="#8A5CF6",
         )
 
         assert profile is not None
         self.assertEqual(profile.app_ids, (NOTEPAD.id,))
+        self.assertEqual(profile.close_mode, "selected")
         self.assertEqual(profile.close_app_ids, (CALC.id,))
         self.assertEqual(profile.color, "#8a5cf6")
         self.assertEqual(
@@ -2393,6 +2426,47 @@ class ProfileControllerTest(ControllerTestBase):
         stored = load_settings(self.settings_path)["profiles"][0]
         self.assertEqual(stored["close_app_ids"], [CALC.id])
         self.assertEqual(stored["color"], "#8a5cf6")
+
+    def test_save_profile_keeps_close_list_only_for_selected_and_except(
+        self,
+    ) -> None:
+        controller = self.make_controller([NOTEPAD, CALC])
+        controller.start()
+
+        none_profile = controller.save_profile(
+            "Ничего",
+            [NOTEPAD.id],
+            "none",
+            close_app_ids=[CALC.id],
+        )
+        all_others = controller.save_profile(
+            "Остальные",
+            [NOTEPAD.id],
+            "all_others",
+            close_app_ids=[CALC.id],
+        )
+        all_except = controller.save_profile(
+            "Все кроме",
+            [NOTEPAD.id],
+            "all_except",
+            close_app_ids=[CALC.id, NOTEPAD.id],
+        )
+        selected = controller.save_profile(
+            "Выбранные",
+            [NOTEPAD.id],
+            "selected",
+            close_app_ids=[CALC.id],
+        )
+
+        assert None not in (none_profile, all_others, all_except, selected)
+        assert none_profile is not None
+        assert all_others is not None
+        assert all_except is not None
+        assert selected is not None
+        self.assertEqual(none_profile.close_app_ids, ())
+        self.assertEqual(all_others.close_app_ids, ())
+        self.assertEqual(all_except.close_app_ids, (CALC.id,))
+        self.assertEqual(selected.close_app_ids, (CALC.id,))
 
     def test_save_profile_updates_existing_in_place(self) -> None:
         controller = self.make_controller([NOTEPAD, CALC])
@@ -2405,7 +2479,8 @@ class ProfileControllerTest(ControllerTestBase):
         updated = controller.save_profile(
             "Дела",
             [CALC.id],
-            close_unselected=False,
+            close_mode="selected",
+            close_app_ids=[NOTEPAD.id],
             profile_id=first.id,
         )
 
@@ -2414,7 +2489,8 @@ class ProfileControllerTest(ControllerTestBase):
         self.assertEqual(updated.order, first.order)
         self.assertEqual(updated.name, "Дела")
         self.assertEqual(updated.app_ids, (CALC.id,))
-        self.assertIs(updated.close_unselected, False)
+        self.assertEqual(updated.close_mode, "selected")
+        self.assertEqual(updated.close_app_ids, (NOTEPAD.id,))
         self.assertEqual(
             [item.id for item in controller.get_profiles()],
             [first.id, second.id],
@@ -2426,6 +2502,9 @@ class ProfileControllerTest(ControllerTestBase):
 
         self.assertIsNone(controller.save_profile("   ", [NOTEPAD.id]))
         self.assertIsNone(controller.save_profile("Имя", [NOTEPAD.id], 1))
+        self.assertIsNone(
+            controller.save_profile("Имя", [NOTEPAD.id], "bad")
+        )
         self.assertIsNone(
             controller.save_profile(
                 "Имя", [NOTEPAD.id], color="#ffffff"
@@ -2478,7 +2557,7 @@ class ProfileControllerTest(ControllerTestBase):
         source = controller.save_profile(
             "Работа",
             [NOTEPAD.id],
-            close_unselected=False,
+            close_mode="selected",
             close_app_ids=[CALC.id],
             color="#c19c00",
         )
@@ -2497,7 +2576,8 @@ class ProfileControllerTest(ControllerTestBase):
         self.assertEqual(first_copy.app_ids, source.app_ids)
         self.assertEqual(first_copy.close_app_ids, source.close_app_ids)
         self.assertEqual(first_copy.color, source.color)
-        self.assertIs(first_copy.close_unselected, False)
+        self.assertEqual(first_copy.close_mode, "selected")
+        self.assertEqual(first_copy.close_mode, source.close_mode)
         self.assertEqual(
             [item.order for item in controller.get_profiles()], [0, 1, 2]
         )
@@ -2527,12 +2607,12 @@ class ProfileRunTest(ControllerTestBase):
     def test_run_profile_applies_selection_and_passes_scenario(self) -> None:
         calls: list[tuple] = []
 
-        def fake_apply(launch_ids, close_ids, close_unselected, apps, **kwargs):
+        def fake_apply(launch_ids, close_ids, close_mode, apps, **kwargs):
             calls.append(
                 (
                     tuple(launch_ids),
                     tuple(close_ids),
-                    close_unselected,
+                    close_mode,
                     apps,
                     kwargs,
                 )
@@ -2547,7 +2627,7 @@ class ProfileRunTest(ControllerTestBase):
         profile = controller.save_profile(
             "Работа",
             [NOTEPAD.id],
-            close_unselected=False,
+            close_mode="selected",
             close_app_ids=[CALC.id],
         )
         assert profile is not None
@@ -2558,7 +2638,7 @@ class ProfileRunTest(ControllerTestBase):
         self.assertEqual(controller.selected_ids, {CALC.id})
         self.assertEqual(calls[0][0], (NOTEPAD.id,))
         self.assertEqual(calls[0][1], (CALC.id,))
-        self.assertIs(calls[0][2], False)
+        self.assertEqual(calls[0][2], "selected")
         self.assertEqual(calls[0][3], [NOTEPAD, CALC])
         self.assertEqual(
             calls[0][4],
@@ -2595,7 +2675,7 @@ class ProfileRunTest(ControllerTestBase):
         )
         controller.start()
         profile = controller.save_profile(
-            "Работа", [hidden.id], close_unselected=False
+            "Работа", [hidden.id], close_mode="selected"
         )
         assert profile is not None
         drain(controller)
@@ -2625,7 +2705,7 @@ class ProfileRunTest(ControllerTestBase):
         self.assertIn("error", [event.kind for event in events])
         self.assertFalse(controller.busy)
 
-    def test_empty_profile_does_not_run_or_close_unselected(self) -> None:
+    def test_empty_profile_with_none_mode_does_not_run(self) -> None:
         calls: list[tuple] = []
 
         def fake_apply(*args, **kwargs):
@@ -2636,7 +2716,7 @@ class ProfileRunTest(ControllerTestBase):
             [NOTEPAD, CALC], apply_profile=fake_apply
         )
         controller.start()
-        profile = controller.save_profile("Пустой", [], close_unselected=True)
+        profile = controller.save_profile("Пустой", [], close_mode="none")
         assert profile is not None
         drain(controller)
 
@@ -2644,10 +2724,71 @@ class ProfileRunTest(ControllerTestBase):
         self.assertEqual(calls, [])
         self.assertFalse(controller.busy)
 
+    def test_empty_profile_with_all_others_or_all_except_runs(self) -> None:
+        calls: list[tuple] = []
+
+        def fake_apply(launch_ids, close_ids, close_mode, apps, **_kwargs):
+            calls.append(
+                (tuple(launch_ids), tuple(close_ids), close_mode, apps)
+            )
+            return OperationResult()
+
+        controller = self.make_controller(
+            [NOTEPAD, CALC], apply_profile=fake_apply
+        )
+        controller.start()
+        all_others = controller.save_profile(
+            "Все остальные", [], close_mode="all_others"
+        )
+        all_except = controller.save_profile(
+            "Все кроме", [], close_mode="all_except"
+        )
+        assert all_others is not None and all_except is not None
+        drain(controller)
+
+        self.assertTrue(controller.run_profile(all_others.id))
+        self.assertTrue(controller.run_profile(all_except.id))
+        self.assertEqual(
+            [(call[0], call[1], call[2]) for call in calls],
+            [
+                ((), (), "all_others"),
+                ((), (), "all_except"),
+            ],
+        )
+
+    def test_selected_mode_is_actionable_only_with_close_list(self) -> None:
+        calls: list[tuple] = []
+
+        def fake_apply(launch_ids, close_ids, close_mode, apps, **_kwargs):
+            calls.append((tuple(launch_ids), tuple(close_ids), close_mode))
+            return OperationResult()
+
+        controller = self.make_controller(
+            [NOTEPAD, CALC], apply_profile=fake_apply
+        )
+        controller.start()
+        empty = controller.save_profile(
+            "Пустой выбор", [], close_mode="selected"
+        )
+        with_close = controller.save_profile(
+            "Закрыть калькулятор",
+            [],
+            close_mode="selected",
+            close_app_ids=[CALC.id],
+        )
+        assert empty is not None and with_close is not None
+        drain(controller)
+
+        self.assertFalse(controller.run_profile(empty.id))
+        self.assertTrue(controller.run_profile(with_close.id))
+        self.assertEqual(calls, [((), (CALC.id,), "selected")])
+
     def test_missing_only_profile_does_not_run(self) -> None:
         controller = self.make_controller([NOTEPAD])
         controller.start()
-        profile = controller.save_profile("Чужой", ["gone"])
+        profile = controller.save_profile(
+            "Чужой", ["gone"], close_mode="none"
+        )
         assert profile is not None
         drain(controller)
 

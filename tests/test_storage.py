@@ -613,8 +613,8 @@ class ProfileStorageTest(unittest.TestCase):
                     "id": "study",
                     "name": "Учёба",
                     "app_ids": ["word"],
-                    "close_app_ids": ["calc"],
-                    "close_unselected": True,
+                    "close_app_ids": [],
+                    "close_mode": "all_others",
                     "color": "#2e6bf5",
                     "order": 0,
                 },
@@ -623,7 +623,7 @@ class ProfileStorageTest(unittest.TestCase):
                     "name": "Работа",
                     "app_ids": ["chrome", "notepad"],
                     "close_app_ids": ["calc"],
-                    "close_unselected": False,
+                    "close_mode": "selected",
                     "color": "#c42b1c",
                     "order": 1,
                 },
@@ -681,18 +681,92 @@ class ProfileStorageTest(unittest.TestCase):
         self.assertEqual(profiles[1]["name"], "Профиль")
         self.assertEqual(len(profiles[2]["name"]), PROFILE_NAME_MAX_LENGTH)
 
-    def test_close_unselected_defaults_to_true_on_bad_type(self) -> None:
+    def test_legacy_close_unselected_migrates_to_close_mode(self) -> None:
         profiles = normalize_profiles(
             [
-                {"id": "a", "name": "A", "close_unselected": "нет"},
+                {
+                    "id": "a",
+                    "name": "A",
+                    "close_unselected": "нет",
+                    "close_app_ids": ["one"],
+                },
                 {"id": "b", "name": "B", "close_unselected": 0},
-                {"id": "c", "name": "C", "close_unselected": False},
+                {
+                    "id": "c",
+                    "name": "C",
+                    "close_unselected": False,
+                    "close_app_ids": ["two"],
+                },
+                {
+                    "id": "d",
+                    "name": "D",
+                    "close_unselected": True,
+                    "close_app_ids": ["three"],
+                },
             ]
         )
 
-        self.assertIs(profiles[0]["close_unselected"], True)
-        self.assertIs(profiles[1]["close_unselected"], True)
-        self.assertIs(profiles[2]["close_unselected"], False)
+        self.assertEqual(profiles[0]["close_mode"], "all_others")
+        self.assertEqual(profiles[0]["close_app_ids"], [])
+        self.assertEqual(profiles[1]["close_mode"], "all_others")
+        self.assertEqual(profiles[2]["close_mode"], "selected")
+        self.assertEqual(profiles[2]["close_app_ids"], ["two"])
+        self.assertEqual(profiles[3]["close_mode"], "all_others")
+        self.assertEqual(profiles[3]["close_app_ids"], [])
+        for profile in profiles:
+            self.assertNotIn("close_unselected", profile)
+
+    def test_close_mode_values_and_bad_mode_fallback(self) -> None:
+        profiles = normalize_profiles(
+            [
+                {"id": "a", "name": "A", "close_mode": "none",
+                 "close_app_ids": ["one"]},
+                {"id": "b", "name": "B", "close_mode": "selected",
+                 "close_app_ids": ["two"]},
+                {"id": "c", "name": "C", "close_mode": "all_others",
+                 "close_app_ids": ["three"]},
+                {"id": "d", "name": "D", "close_mode": "all_except",
+                 "close_app_ids": ["four"]},
+                {"id": "e", "name": "E", "close_mode": "bad",
+                 "close_unselected": False, "close_app_ids": ["five"]},
+                {"id": "f", "name": "F", "close_mode": 5},
+            ]
+        )
+
+        modes = {profile["id"]: profile["close_mode"] for profile in profiles}
+        self.assertEqual(
+            modes,
+            {
+                "a": "none",
+                "b": "selected",
+                "c": "all_others",
+                "d": "all_except",
+                "e": "selected",
+                "f": "all_others",
+            },
+        )
+        ids = {profile["id"]: profile["close_app_ids"] for profile in profiles}
+        self.assertEqual(ids["a"], [])
+        self.assertEqual(ids["b"], ["two"])
+        self.assertEqual(ids["c"], [])
+        self.assertEqual(ids["d"], ["four"])
+        self.assertEqual(ids["e"], ["five"])
+        self.assertEqual(ids["f"], [])
+
+    def test_close_ids_still_exclude_launch_ids(self) -> None:
+        profiles = normalize_profiles(
+            [
+                {
+                    "id": "a",
+                    "name": "A",
+                    "app_ids": ["one"],
+                    "close_app_ids": ["one", "two"],
+                    "close_mode": "selected",
+                }
+            ]
+        )
+
+        self.assertEqual(profiles[0]["close_app_ids"], ["two"])
 
     def test_order_is_sorted_and_reindexed(self) -> None:
         profiles = normalize_profiles(

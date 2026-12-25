@@ -59,7 +59,9 @@ from app_control import (  # noqa: E402
 from controller import (  # noqa: E402
     AppController,
     ControllerEvent,
+    DEFAULT_PROFILE_CLOSE_MODE,
     ManualAppError,
+    PROFILE_CLOSE_MODES,
     PROFILE_COLORS,
     Profile,
     StatusSnapshot,
@@ -410,6 +412,17 @@ class FakeController:
             return None
         return self.profile_plan if self.profile_plan is not None else PlanOverview()
 
+    def plan_draft_profile(
+        self,
+        _app_ids: Iterable[str],
+        _close_ids: Iterable[str],
+        _close_mode: str,
+        _running: object = None,
+    ) -> PlanOverview:
+        if self.profile_plan is not None:
+            return self.profile_plan
+        return PlanOverview()
+
     def run_profile(self, profile_id: str) -> bool:
         if self.busy:
             return False
@@ -418,7 +431,15 @@ class FakeController:
         )
         if profile is None:
             return False
-        if not profile.app_ids and not profile.close_app_ids:
+        known = {app.id for app in self.apps}
+        launch_ids = [item for item in profile.app_ids if item in known]
+        close_ids = [item for item in profile.close_app_ids if item in known]
+        actionable = bool(launch_ids)
+        if not actionable and profile.close_mode in ("all_others", "all_except"):
+            actionable = True
+        if not actionable and profile.close_mode == "selected":
+            actionable = bool(close_ids)
+        if not actionable:
             return False
         self.profile_runs.append(profile_id)
         return True
@@ -552,7 +573,7 @@ class FakeController:
         self,
         name: str,
         app_ids: Iterable[str],
-        close_unselected: bool = True,
+        close_mode: str = DEFAULT_PROFILE_CLOSE_MODE,
         *,
         close_app_ids: Iterable[str] = (),
         color: str = "",
@@ -561,7 +582,7 @@ class FakeController:
         clean = name.strip()
         if not clean:
             return None
-        if type(close_unselected) is not bool:
+        if close_mode not in PROFILE_CLOSE_MODES:
             return None
         if color and color not in PROFILE_COLORS:
             return None
@@ -571,6 +592,8 @@ class FakeController:
             for item in dict.fromkeys(str(item) for item in close_app_ids)
             if item not in ids
         )
+        if close_mode in ("none", "all_others"):
+            close_ids = ()
         if profile_id is not None:
             for index, item in enumerate(self.profiles):
                 if item.id == profile_id:
@@ -579,7 +602,7 @@ class FakeController:
                         name=clean,
                         app_ids=ids,
                         close_app_ids=close_ids,
-                        close_unselected=close_unselected,
+                        close_mode=close_mode,
                         color=color or item.color,
                     )
                     self.profiles[index] = updated
@@ -590,7 +613,7 @@ class FakeController:
             id=self._new_profile_id(),
             name=clean,
             app_ids=ids,
-            close_unselected=close_unselected,
+            close_mode=close_mode,
             order=order,
             close_app_ids=close_ids,
             color=color or PROFILE_COLORS[order % len(PROFILE_COLORS)],
@@ -619,7 +642,7 @@ class FakeController:
             id=self._new_profile_id(),
             name=f"{source.name} (копия)",
             app_ids=source.app_ids,
-            close_unselected=source.close_unselected,
+            close_mode=source.close_mode,
             order=len(self.profiles),
             close_app_ids=source.close_app_ids,
             color=source.color,
@@ -6093,10 +6116,10 @@ class ProfileCapsuleTest(unittest.TestCase):
     def test_filled_state_shows_profile_chips_and_add_button(self) -> None:
         self.controller.profiles = [
             Profile(
-                "p1", "Работа", ("one",), True, 0, color="#c42b1c"
+                "p1", "Работа", ("one",), "all_others", 0, color="#c42b1c"
             ),
             Profile(
-                "p2", "Учёба", ("two",), False, 1, color="#0f7b0f"
+                "p2", "Учёба", ("two",), "selected", 1, color="#0f7b0f"
             ),
         ]
 
@@ -6158,8 +6181,8 @@ class ProfileCapsuleTest(unittest.TestCase):
 
         self.assertEqual(self.controller.profile_runs, [])
 
-    def test_clicking_empty_profile_logs_and_does_not_run(self) -> None:
-        self.controller.profiles = [Profile("p1", "Пустой", ())]
+    def test_clicking_empty_none_profile_logs_and_does_not_run(self) -> None:
+        self.controller.profiles = [Profile("p1", "Пустой", (), "none")]
         self.window._sync_profiles()
 
         with patch.object(self.window, "_log") as log:
@@ -6169,6 +6192,14 @@ class ProfileCapsuleTest(unittest.TestCase):
         self.assertTrue(
             any("нечего запускать" in str(call.args[0]) for call in log.call_args_list)
         )
+
+    def test_clicking_empty_all_others_profile_runs(self) -> None:
+        self.controller.profiles = [Profile("p1", "Пустой", (), "all_others")]
+        self.window._sync_profiles()
+
+        self.window.profile_buttons["p1"].click()
+
+        self.assertEqual(self.controller.profile_runs, ["p1"])
 
     def test_profile_missing_apps_logged_before_run(self) -> None:
         self.controller.profiles = [Profile("p1", "Работа", ("one",))]
@@ -6195,15 +6226,15 @@ class ProfileCapsuleTest(unittest.TestCase):
             "Работа",
             ["one"],
             ["two"],
-            False,
+            "selected",
             "#8a5cf6",
         )
         assert created is not None
         self.assertEqual(list(self.window.profile_buttons), [created.id])
         self.assertEqual(created.app_ids, ("one",))
         self.assertEqual(created.close_app_ids, ("two",))
+        self.assertEqual(created.close_mode, "selected")
         self.assertEqual(created.color, "#8a5cf6")
-        self.assertIs(created.close_unselected, False)
         self.assertIn(
             "8a5cf6",
             self.window.profile_buttons[created.id].dot.styleSheet(),
@@ -6214,18 +6245,40 @@ class ProfileCapsuleTest(unittest.TestCase):
             "Дела",
             ["two"],
             ["one"],
-            True,
+            "all_except",
             "#0f7b8a",
         )
         assert updated is not None
         self.assertEqual(list(self.window.profile_buttons), [created.id])
         self.assertEqual(updated.app_ids, ("two",))
+        self.assertEqual(updated.close_mode, "all_except")
         self.assertEqual(updated.close_app_ids, ("one",))
         self.assertEqual(updated.color, "#0f7b8a")
         self.assertEqual(
             self.window.profile_buttons[updated.id].caption_label.text(),
             "Дела",
         )
+
+    def test_profile_editor_receives_live_preview_callback(self) -> None:
+        captured: list[dict[str, Any]] = []
+
+        class Editor:
+            def __init__(self, apps: Any, **kwargs: Any) -> None:
+                captured.append({"apps": apps, **kwargs})
+
+            def exec(self) -> int:
+                return 0
+
+        with patch("gui_qt.ProfileEditorDialog", Editor):
+            self.window._open_profile_editor(None)
+
+        self.assertEqual(len(captured), 1)
+        preview = captured[0]["preview"]
+        self.controller.profile_plan = PlanOverview(
+            to_launch=[APPS[0]], to_close=[APPS[1]], missing=["gone"]
+        )
+        plan = preview(["one"], ["two"], "all_except")
+        self.assertIs(plan, self.controller.profile_plan)
 
     def test_context_menu_has_rename_duplicate_delete(self) -> None:
         profile = Profile("p1", "Работа", ("one",))
@@ -6263,7 +6316,7 @@ class ProfileCapsuleTest(unittest.TestCase):
                 "p1",
                 "Работа",
                 ("one",),
-                False,
+                "selected",
                 0,
                 close_app_ids=("two",),
                 color="#c19c00",
@@ -6843,12 +6896,14 @@ class ProfileEditorDialogTest(unittest.TestCase):
         apps: list[AppInfo] | None = None,
         on_save: Any = None,
         default_color: str = "",
+        preview: Any = None,
     ) -> ProfileEditorDialog:
         return ProfileEditorDialog(
             apps if apps is not None else APPS,
             profile=profile,
             default_color=default_color,
             on_save=on_save,
+            preview=preview,
         )
 
     def test_new_profile_dialog_defaults(self) -> None:
@@ -6864,11 +6919,27 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 "close_model",
                 "launch_table",
                 "close_table",
+                "close_all_button",
+                "close_selected_button",
             ):
                 self.assertFalse(hasattr(dialog, removed), removed)
             self.assertEqual(dialog.launch_ids, [])
             self.assertEqual(dialog.close_ids, [])
-            self.assertTrue(dialog.close_unselected)
+            self.assertEqual(dialog.close_mode, "all_others")
+            self.assertEqual(
+                [
+                    dialog.close_mode_combo.itemData(index)
+                    for index in range(dialog.close_mode_combo.count())
+                ],
+                ["all_others", "selected", "all_except", "none"],
+            )
+            self.assertEqual(
+                dialog.close_mode_combo.currentData(), "all_others"
+            )
+            self.assertEqual(
+                dialog.close_mode_combo.accessibleName(),
+                "Режим закрытия при запуске",
+            )
             self.assertEqual(len(dialog.color_buttons), 10)
             self.assertEqual(dialog.selected_color, PROFILE_COLORS[0])
             self.assertTrue(
@@ -6885,9 +6956,12 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 dialog.color_menu.objectName(), "profileColorMenu"
             )
             self.assertIsNone(dialog.profile_id)
-            self.assertTrue(dialog.close_all_button.isChecked())
-            self.assertFalse(dialog.close_selected_button.isChecked())
             self.assertTrue(dialog.close_pick_button.isHidden())
+            self.assertTrue(dialog.close_list_title.isHidden())
+            self.assertTrue(dialog.preview_label.isHidden())
+            self.assertEqual(
+                dialog.preview_label.objectName(), "profilePreview"
+            )
             self.assertFalse(dialog.cancel_button.isHidden())
             self.assertFalse(dialog.save_button.isHidden())
             self.assertTrue(dialog.error_label.isHidden())
@@ -6900,7 +6974,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             )
             self.assertEqual(dialog.close_count_label.text(), "все")
             self.assertIn(
-                "Все приложения", dialog.close_list_label.text()
+                "Все запущенные приложения", dialog.close_list_label.text()
             )
             self.assertEqual(
                 dialog.close_list_label.objectName(), "profileAppHint"
@@ -6915,7 +6989,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             "p1",
             "Работа",
             ("two",),
-            False,
+            "selected",
             0,
             close_app_ids=("one",),
             color="#c19c00",
@@ -6930,27 +7004,66 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertTrue(dialog.color_buttons["#c19c00"].isChecked())
             self.assertEqual(dialog.launch_ids, ["two"])
             self.assertEqual(dialog.close_ids, ["one"])
-            self.assertFalse(dialog.close_all_button.isChecked())
-            self.assertTrue(dialog.close_selected_button.isChecked())
+            self.assertEqual(dialog.close_mode, "selected")
+            self.assertEqual(
+                dialog.close_mode_combo.currentData(), "selected"
+            )
             self.assertFalse(dialog.close_pick_button.isHidden())
+            self.assertEqual(
+                dialog.close_pick_button.text(), "Выбрать приложения"
+            )
+            self.assertFalse(dialog.close_list_title.isHidden())
+            self.assertEqual(
+                dialog.close_list_title.text(), "Закрыть эти приложения:"
+            )
             self.assertEqual(dialog.launch_count_label.text(), "1")
             self.assertIn("Chrome", dialog.launch_list_label.text())
             self.assertEqual(dialog.close_count_label.text(), "1")
             self.assertIn("Блокнот", dialog.close_list_label.text())
 
-            dialog.close_all_button.click()
-            self.assertTrue(dialog.close_unselected)
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("all_others")
+            )
+            self.assertEqual(dialog.close_mode, "all_others")
             self.assertTrue(dialog.close_pick_button.isHidden())
+            self.assertTrue(dialog.close_list_title.isHidden())
             self.assertEqual(dialog.close_count_label.text(), "все")
             self.assertIn(
-                "Все приложения", dialog.close_list_label.text()
+                "Все запущенные приложения", dialog.close_list_label.text()
             )
 
-            dialog.close_selected_button.click()
-            self.assertFalse(dialog.close_unselected)
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("all_except")
+            )
+            self.assertEqual(dialog.close_mode, "all_except")
             self.assertFalse(dialog.close_pick_button.isHidden())
+            self.assertEqual(
+                dialog.close_pick_button.text(), "Выбрать исключения"
+            )
+            self.assertEqual(
+                dialog.close_list_title.text(),
+                "Не закрывать эти приложения:",
+            )
             self.assertEqual(dialog.close_ids, ["one"])
             self.assertEqual(dialog.close_count_label.text(), "1")
+            self.assertIn("Блокнот", dialog.close_list_label.text())
+
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("none")
+            )
+            self.assertEqual(dialog.close_mode, "none")
+            self.assertTrue(dialog.close_pick_button.isHidden())
+            self.assertTrue(dialog.close_list_title.isHidden())
+            self.assertEqual(dialog.close_count_label.text(), "—")
+            self.assertIn(
+                "не закрываются", dialog.close_list_label.text()
+            )
+
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("selected")
+            )
+            self.assertEqual(dialog.close_mode, "selected")
+            self.assertEqual(dialog.close_ids, ["one"])
             self.assertIn("Блокнот", dialog.close_list_label.text())
         finally:
             dialog.deleteLater()
@@ -7006,7 +7119,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             name,
             app_ids,
             close_app_ids,
-            close_unselected,
+            close_mode,
             color,
         ):
             calls.append(
@@ -7015,7 +7128,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
                     name,
                     app_ids,
                     close_app_ids,
-                    close_unselected,
+                    close_mode,
                     color,
                 )
             )
@@ -7023,7 +7136,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 "p1",
                 name,
                 tuple(app_ids),
-                close_unselected,
+                close_mode,
                 0,
                 tuple(close_app_ids),
                 color,
@@ -7044,7 +7157,9 @@ class ProfileEditorDialogTest(unittest.TestCase):
             dialog.name_edit.setText("  Работа  ")
             dialog.launch_ids = ["one"]
             dialog.close_ids = ["two"]
-            dialog.close_selected_button.click()
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("all_except")
+            )
             dialog._refresh_summary()
             dialog.color_buttons[chosen].click()
             dialog._on_save_clicked()
@@ -7056,7 +7171,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
                         "Работа",
                         ["one"],
                         ["two"],
-                        False,
+                        "all_except",
                         chosen,
                     )
                 ],
@@ -7077,7 +7192,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             name,
             app_ids,
             close_app_ids,
-            close_unselected,
+            close_mode,
             color,
         ):
             calls.append(
@@ -7086,7 +7201,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
                     name,
                     app_ids,
                     close_app_ids,
-                    close_unselected,
+                    close_mode,
                     color,
                 )
             )
@@ -7094,7 +7209,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
                 "p1",
                 name,
                 tuple(app_ids),
-                close_unselected,
+                close_mode,
                 0,
                 tuple(close_app_ids),
                 color,
@@ -7106,7 +7221,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             dialog.launch_ids = ["one"]
             dialog.close_ids = ["two"]
             dialog._refresh_summary()
-            self.assertTrue(dialog.close_all_button.isChecked())
+            self.assertEqual(dialog.close_mode, "all_others")
             dialog._on_save_clicked()
             self.assertEqual(
                 calls,
@@ -7116,7 +7231,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
                         "Работа",
                         ["one"],
                         [],
-                        True,
+                        "all_others",
                         PROFILE_COLORS[0],
                     )
                 ],
@@ -7167,20 +7282,139 @@ class ProfileEditorDialogTest(unittest.TestCase):
         try:
             dialog.launch_ids = ["one"]
             dialog.close_ids = ["one", "two"]
-            dialog.close_selected_button.click()
-            self.assertFalse(dialog.close_unselected)
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("selected")
+            )
+            self.assertEqual(dialog.close_mode, "selected")
             self.assertEqual(dialog.close_ids, ["two"])
             self.assertEqual(dialog.close_count_label.text(), "1")
             self.assertIn("Chrome", dialog.close_list_label.text())
             self.assertNotIn("Блокнот", dialog.close_list_label.text())
+            self.assertEqual(
+                dialog.close_list_title.text(), "Закрыть эти приложения:"
+            )
 
-            dialog.close_all_button.click()
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("all_others")
+            )
+            self.assertEqual(dialog.close_mode, "all_others")
             self.assertEqual(dialog.close_ids, ["two"])
             self.assertEqual(dialog.close_count_label.text(), "все")
 
-            dialog.close_selected_button.click()
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("all_except")
+            )
+            self.assertEqual(dialog.close_mode, "all_except")
+            self.assertEqual(dialog.close_ids, ["two"])
+            self.assertEqual(
+                dialog.close_list_title.text(),
+                "Не закрывать эти приложения:",
+            )
+            self.assertIn("Chrome", dialog.close_list_label.text())
+
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("none")
+            )
+            self.assertEqual(dialog.close_mode, "none")
+            self.assertEqual(dialog.close_ids, ["two"])
+            self.assertEqual(dialog.close_count_label.text(), "—")
+            self.assertTrue(dialog.close_pick_button.isHidden())
+
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("selected")
+            )
+            self.assertEqual(dialog.close_mode, "selected")
             self.assertEqual(dialog.close_ids, ["two"])
             self.assertIn("Chrome", dialog.close_list_label.text())
+        finally:
+            dialog.deleteLater()
+
+    def test_preview_shows_exact_plan_and_updates_with_mode(self) -> None:
+        calls: list[tuple[list[str], list[str], str]] = []
+        plan_box: dict[str, PlanOverview | None] = {
+            "plan": PlanOverview(
+                to_launch=[APPS[0]],
+                to_close=[APPS[1]],
+                missing=["gone"],
+            )
+        }
+
+        def preview(
+            launch_ids: list[str],
+            close_ids: list[str],
+            close_mode: str,
+        ) -> PlanOverview | None:
+            calls.append((list(launch_ids), list(close_ids), close_mode))
+            return plan_box["plan"]
+
+        profile = Profile(
+            "p1", "Работа", ("one",), "selected", 0, close_app_ids=("two",)
+        )
+        dialog = self.make_dialog(profile, preview=preview)
+        try:
+            self.assertEqual(calls[-1], (["one"], ["two"], "selected"))
+            self.assertFalse(dialog.preview_label.isHidden())
+            text = dialog.preview_label.text()
+            self.assertIn("Откроется: Блокнот", text)
+            self.assertIn("Закроется: Chrome", text)
+            self.assertIn("Нет в списке: gone", text)
+            tooltip = dialog.preview_label.toolTip()
+            self.assertIn("Откроется:\nБлокнот", tooltip)
+            self.assertIn("Закроется:\nChrome", tooltip)
+
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("all_except")
+            )
+            self.assertEqual(calls[-1], (["one"], ["two"], "all_except"))
+
+            plan_box["plan"] = None
+            dialog._refresh_summary()
+            self.assertTrue(dialog.preview_label.isHidden())
+
+            plan_box["plan"] = PlanOverview()
+            dialog._refresh_summary()
+            self.assertFalse(dialog.preview_label.isHidden())
+            self.assertEqual(
+                dialog.preview_label.text(),
+                "Нечего запускать или закрывать",
+            )
+
+            plan_box["plan"] = PlanOverview(to_close=[APPS[1]])
+            dialog.launch_ids = []
+            dialog.close_ids = []
+            dialog._refresh_summary()
+            self.assertEqual(calls[-1], ([], [], "all_except"))
+            self.assertEqual(
+                dialog.preview_label.text(), "Закроется: Chrome"
+            )
+        finally:
+            dialog.deleteLater()
+
+    def test_preview_truncates_long_lists(self) -> None:
+        apps = [
+            AppInfo(
+                id=f"app-{number}",
+                name=f"Приложение {number}",
+                target=EXISTING_TARGET,
+            )
+            for number in range(8)
+        ]
+        dialog = self.make_dialog(
+            apps=apps,
+            preview=lambda *_args: PlanOverview(
+                to_launch=apps, to_close=list(reversed(apps))
+            ),
+        )
+        try:
+            text = dialog.preview_label.text()
+            launch_line, close_line = text.splitlines()
+            self.assertEqual(launch_line.count(","), 4)
+            self.assertIn("Приложение 0", launch_line)
+            self.assertIn("и ещё 3", launch_line)
+            self.assertIn("Приложение 7", close_line)
+            tooltip = dialog.preview_label.toolTip()
+            self.assertIn("Приложение 7", tooltip)
+            self.assertIn("Приложение 0", tooltip)
         finally:
             dialog.deleteLater()
 
@@ -7210,7 +7444,9 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertEqual(dialog.launch_count_label.text(), "1")
             self.assertIn("Блокнот", dialog.launch_list_label.text())
 
-            dialog.close_selected_button.click()
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("selected")
+            )
             Picker, created = self.make_fake_picker(["two"])
             with patch("gui_qt.ProfileAppPickerDialog", Picker):
                 dialog._open_close_picker()
@@ -7237,6 +7473,23 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertIn(
                 "Ничего не выбрано", dialog.close_list_label.text()
             )
+
+            Picker, created = self.make_fake_picker(["one"])
+            dialog.close_mode_combo.setCurrentIndex(
+                dialog.close_mode_combo.findData("all_except")
+            )
+            with patch("gui_qt.ProfileAppPickerDialog", Picker):
+                dialog._open_close_picker()
+            self.assertEqual(
+                created[0].title, "Приложения-исключения (не закрывать)"
+            )
+            self.assertEqual(created[0].excluded_ids, ["two"])
+            self.assertEqual(dialog.close_ids, ["one"])
+            self.assertEqual(
+                dialog.close_list_title.text(),
+                "Не закрывать эти приложения:",
+            )
+            self.assertIn("Блокнот", dialog.close_list_label.text())
 
             Picker, created = self.make_fake_picker(
                 ["one"], QDialog.DialogCode.Rejected
