@@ -149,6 +149,9 @@ class FakeController:
         self.busy = False
         self.events: queue.Queue[Any] = queue.Queue()
         self.settings: dict[str, Any] = {"warning_shown": True}
+        self.security: dict[str, Any] = {
+            "allow_close_system_protected": False
+        }
         self.saved = 0
         self.manual_adds: list[tuple[str, str]] = []
         self.running: list[RunningApplication] = []
@@ -230,7 +233,7 @@ class FakeController:
         targets = [
             app
             for app in self.apps
-            if app.id in ids and not (key == "locked" and app.protected)
+            if app.id in ids and not (key == "locked" and app.system_protected)
         ]
         if not targets:
             return None
@@ -509,6 +512,16 @@ class FakeController:
                 else selected_ids
             ),
         )
+
+    def security_settings(self) -> dict[str, Any]:
+        return dict(self.security)
+
+    def set_security_setting(self, key: str, value: Any) -> bool:
+        if key not in self.security or type(value) is not bool:
+            return False
+        self.security[key] = value
+        self.saved += 1
+        return True
 
     def set_ui_setting(self, key: str, value: Any) -> bool:
         if key in (
@@ -2083,6 +2096,76 @@ class GuiQtTest(unittest.TestCase):
         self.addCleanup(dialog.deleteLater)
 
         self.assertFalse(hasattr(dialog, "context_actions_checkbox"))
+
+    def test_security_toggle_requires_confirmation(self) -> None:
+        dialog = SettingsDialog(
+            {},
+            self.window,
+            security={"allow_close_system_protected": False},
+        )
+        self.addCleanup(dialog.deleteLater)
+        emitted: list[tuple[str, bool]] = []
+        dialog.security_setting_changed.connect(
+            lambda key, value: emitted.append((key, value))
+        )
+
+        with patch(
+            "gui_qt.QMessageBox.warning",
+            return_value=QMessageBox.StandardButton.Cancel,
+        ) as ask:
+            dialog.allow_protected_close_checkbox.setChecked(True)
+        ask.assert_called_once()
+        self.assertFalse(dialog.allow_protected_close_checkbox.isChecked())
+        self.assertEqual(emitted, [])
+
+        with patch(
+            "gui_qt.QMessageBox.warning",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            dialog.allow_protected_close_checkbox.setChecked(True)
+        self.assertTrue(dialog.allow_protected_close_checkbox.isChecked())
+        self.assertEqual(
+            emitted, [("allow_close_system_protected", True)]
+        )
+
+        dialog.allow_protected_close_checkbox.setChecked(False)
+        self.assertEqual(
+            emitted,
+            [
+                ("allow_close_system_protected", True),
+                ("allow_close_system_protected", False),
+            ],
+        )
+
+    def test_security_setting_handler_updates_summary_notice(self) -> None:
+        self.window.show()
+        self.window._apply_filter()
+        self.window._details_open = True
+        self.window._select_details_tab("summary")
+        self.window._apply_details_state()
+        self.application.processEvents()
+        self.window._plan_signature = None
+        self.window._update_plan_panel()
+        self.application.processEvents()
+        self.assertFalse(
+            self.window.summary_box._notice_label.isVisible()
+        )
+
+        self.window._on_security_setting_changed(
+            "allow_close_system_protected", True
+        )
+        self.assertTrue(
+            self.controller.security_settings()["allow_close_system_protected"]
+        )
+        self.window._update_plan_panel()
+        self.application.processEvents()
+        self.assertTrue(
+            self.window.summary_box._notice_label.isVisible()
+        )
+        self.assertIn(
+            "защита",
+            self.window.summary_box._notice_label.text().casefold(),
+        )
 
     def test_row_menu_matches_more_column_actions(self) -> None:
         self.window._apply_filter()

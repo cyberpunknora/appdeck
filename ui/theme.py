@@ -477,6 +477,15 @@ QSS = """
         font-style: italic;
         padding: 0;
     }
+    QLabel#summaryNotice {
+        color: %(yellow)s;
+        background: %(surface_alt)s;
+        border: 1px solid %(border)s;
+        border-radius: 6px;
+        font-size: 9pt;
+        padding: 6px 8px;
+        margin-bottom: 6px;
+    }
     QLabel#summaryEmptyState {
         color: %(yellow)s;
         font-size: 10.5pt;

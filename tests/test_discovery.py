@@ -180,14 +180,12 @@ class DiscoveryHelpersTest(unittest.TestCase):
         }
         self.assertEqual(_manual_apps(config, set()), [])
 
-    def test_never_close_names_include_opencode(self) -> None:
-        names = _never_close_names({})
-        self.assertIn("opencode.exe", names)
+    def test_never_close_names_are_empty_by_default(self) -> None:
+        self.assertEqual(_never_close_names({}), set())
 
     def test_never_close_names_from_config(self) -> None:
         names = _never_close_names({"never_close_processes": ["MyGame.exe"]})
-        self.assertIn("mygame.exe", names)
-        self.assertIn("opencode.exe", names)
+        self.assertEqual(names, {"mygame.exe"})
 
     def test_manual_app_can_be_protected(self) -> None:
         config = {
@@ -197,9 +195,10 @@ class DiscoveryHelpersTest(unittest.TestCase):
                     "target": r"C:\Apps\OpenCode.exe",
                     "processes": ["OpenCode.exe"],
                 }
-            ]
+            ],
+            "never_close_processes": ["opencode.exe"],
         }
-        apps = _manual_apps(config, _never_close_names({}))
+        apps = _manual_apps(config, _never_close_names(config))
         self.assertEqual(len(apps), 1)
         self.assertTrue(apps[0].protected)
 

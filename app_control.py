@@ -34,10 +34,6 @@ PROTECTED_PROCESSES = {
     "pythonw.exe",
 }
 
-# Эти приложения показываются в списке и могут быть запущены,
-# но закрывать их запрещено. Закрытие OpenCode убило бы текущую сессию агента.
-NEVER_CLOSE_PROCESSES = {"opencode.exe"}
-
 # «Чистые» UWP-приложения (Mail, Калькулятор, Фотографии) живут в окне
 # Windows.UI.Core.CoreWindow. WM_CLOSE из другого процесса такое окно не
 # закрывает: жизненным циклом управляет оболочка. Ждать его бессмысленно,
@@ -84,10 +80,12 @@ class AppInfo:
     ``name`` — эффективное имя (пользовательское, если есть);
     ``original_name`` — имя из автопоиска или apps.json; ``custom_name`` —
     пользовательское имя или пустая строка. ``protected`` — базовая защита
-    (защищённые утилиты и never_close_processes), ``locked`` —
+    (защищённые утилиты и never_close_processes), ``allow_protected_close`` —
+    настройка, разрешающая закрывать такую базовую защиту, ``locked`` —
     пользовательский замок, ``system`` — компонент Windows (System32,
     SysWOW64 или защищённое имя). Расположение в System32 само по себе
-    защитой не является: Блокнот можно закрыть, cmd.exe — нельзя.
+    защитой не является: Блокнот можно закрыть, cmd.exe — нельзя без
+    явного разрешения в настройках.
     """
 
     id: str
@@ -98,6 +96,7 @@ class AppInfo:
     working_directory: str = ""
     source: str = "start_menu"
     protected: bool = False
+    allow_protected_close: bool = False
     system: bool = False
     favorite: bool = False
     hidden: bool = False
@@ -112,10 +111,16 @@ class AppInfo:
             object.__setattr__(self, "original_name", self.name)
 
     @property
-    def is_protected(self) -> bool:
-        """Эффективная защита: базовая защита или пользовательский замок."""
+    def system_protected(self) -> bool:
+        """Системная защита от закрытия действует (не снята настройкой)."""
 
-        return bool(self.protected or self.locked)
+        return bool(self.protected and not self.allow_protected_close)
+
+    @property
+    def is_protected(self) -> bool:
+        """Эффективная защита: системная (если действует) или замок."""
+
+        return bool(self.system_protected or self.locked)
 
     @property
     def process_names(self) -> set[str]:
@@ -391,14 +396,9 @@ class CloseOutcome:
 
 
 def _protected_pids() -> set[int]:
-    """PID самого приложения и его родителей нельзя завершать."""
+    """PID самого приложения нельзя завершать: он всегда защищён."""
 
-    pids = {os.getpid()}
-    try:
-        pids.update(parent.pid for parent in psutil.Process(os.getpid()).parents())
-    except psutil.Error:
-        pass
-    return pids
+    return {os.getpid()}
 
 
 def _create_time(process: psutil.Process) -> float:
@@ -1547,7 +1547,10 @@ def close_app(
     Процессы, на которые не хватило прав, добавляются в ``denied`` — их
     потом одним заходом закроет повышенный помощник.
     ``allow_locked`` (только для профилей) снимает пользовательский замок,
-    но не системную защиту.
+    но не системную защиту. ``allow_protected_close`` в ``AppInfo`` —
+    явное разрешение настройки закрывать системные утилиты и
+    never_close_processes; собственный PID и ``PROTECTED_PROCESSES``
+    не снимаются никогда.
     """
 
     outcome = CloseOutcome()
@@ -1557,9 +1560,12 @@ def close_app(
         return outcome
 
     if (
-        app.protected
+        app.system_protected
         or (app.locked and not allow_locked)
-        or (app.process_names & NEVER_CLOSE_PROCESSES)
+        or (
+            not app.allow_protected_close
+            and app.process_names & SYSTEM_PROTECTED_EXECUTABLES
+        )
     ):
         outcome.errors.append(f"{app.name}: приложение защищено от закрытия")
         return outcome
@@ -1765,20 +1771,22 @@ def plan_actions(
 
 
 def _close_allowed(app: AppInfo, *, ignore_lock: bool = False) -> bool:
-    """Можно ли закрывать приложение: защита любого рода запрещает это.
+    """Можно ли закрывать приложение: действующая защита запрещает это.
 
     ``ignore_lock`` снимает только пользовательский замок (для профилей):
-    системная защита остаётся в силе.
+    системная защита остаётся в силе, если не разрешена настройкой.
     """
 
     names = app.process_names
-    protected = app.protected if ignore_lock else app.is_protected
-    return not (
-        protected
-        or names & NEVER_CLOSE_PROCESSES
-        or names & PROTECTED_PROCESSES
-        or names & SYSTEM_PROTECTED_EXECUTABLES
-    )
+    if names & PROTECTED_PROCESSES:
+        return False
+    if app.system_protected:
+        return False
+    if app.locked and not ignore_lock:
+        return False
+    if not app.allow_protected_close and names & SYSTEM_PROTECTED_EXECUTABLES:
+        return False
+    return True
 
 
 @dataclass
@@ -1979,7 +1987,8 @@ def plan_profile_actions(
     управляемые, кроме ``app_ids``; ``all_except`` — все запущенные
     управляемые, кроме ``app_ids`` и исключений ``close_ids``.
     Приложения из запуска не закрываются. Профиль игнорирует
-    пользовательский замок (``locked``), но уважает системную защиту.
+    пользовательский замок (``locked``), но уважает действующую системную
+    защиту (кроме явно разрешённой настройкой ``allow_protected_close``).
     Скрытые участвуют, если режим или список профиля их закрывает.
     Неизвестный режим трактуется как ``none``.
     """

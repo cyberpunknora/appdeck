@@ -273,6 +273,10 @@ PLAN_UPDATE_DELAY_MS = 275
 PLAN_EMPTY_SELECTION_WARNING = (
     "Ничего не выбрано: запускать нечего."
 )
+SECURITY_SUMMARY_NOTICE = (
+    "Защита ослаблена настройкой: разрешено закрывать системные "
+    "утилиты, консоли и never_close_processes."
+)
 BOTTOM_BAR_HEIGHT = 36
 DETAILS_POPUP_HEIGHT = 200
 DETAILS_POPUP_GAP = 10
@@ -943,11 +947,17 @@ class SettingsDialog(CenteredDialog):
     """
 
     setting_changed = Signal(str, bool)
+    security_setting_changed = Signal(str, bool)
 
     def __init__(
-        self, settings: dict[str, Any], parent: QWidget | None = None
+        self,
+        settings: dict[str, Any],
+        parent: QWidget | None = None,
+        *,
+        security: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(parent)
+        self._suppress_security_toggle = False
         self.setWindowTitle("Настройки")
         self.setModal(True)
         self.resize(520, 360)
@@ -979,6 +989,24 @@ class SettingsDialog(CenteredDialog):
         )
         main.addWidget(self.show_checkboxes_checkbox)
 
+        self.allow_protected_close_checkbox = QCheckBox(
+            "Разрешить закрывать защищённые системные утилиты "
+            "и never_close_processes"
+        )
+        self.allow_protected_close_checkbox.setChecked(
+            bool((security or {}).get("allow_close_system_protected", False))
+        )
+        self.allow_protected_close_checkbox.setToolTip(
+            "Снимает системную защиту от закрытия для консолей и "
+            "административных утилит, а также для процессов из "
+            "never_close_processes (включая OpenCode). Собственный процесс "
+            "утилиты и PROTECTED_PROCESSES остаются защищены."
+        )
+        self.allow_protected_close_checkbox.toggled.connect(
+            self._on_allow_protected_close_toggled
+        )
+        main.addWidget(self.allow_protected_close_checkbox)
+
         hint = QLabel(
             "Журнал и проверка живут в нижней панели и не теряются: "
             "после раскрытия видны события текущего сеанса. Строку можно "
@@ -1008,6 +1036,34 @@ class SettingsDialog(CenteredDialog):
 
     def _on_show_checkboxes_toggled(self, checked: bool) -> None:
         self.setting_changed.emit("show_checkboxes", checked)
+
+    def _on_allow_protected_close_toggled(self, checked: bool) -> None:
+        if self._suppress_security_toggle:
+            return
+        if checked:
+            answer = QMessageBox.warning(
+                self,
+                "Настройки безопасности",
+                "Разрешить закрывать системные утилиты и консоли "
+                "(cmd.exe, powershell.exe и другие) и процессы из "
+                "never_close_processes, включая OpenCode?\n\n"
+                "Это ослабляет защиту: такие приложения можно будет "
+                "закрыть кнопкой СТОП, профилем или закрытием строки. "
+                "Собственный процесс утилиты и PROTECTED_PROCESSES "
+                "остаются защищены.\n\nВключить разрешение?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                self._suppress_security_toggle = True
+                try:
+                    self.allow_protected_close_checkbox.setChecked(False)
+                finally:
+                    self._suppress_security_toggle = False
+                return
+        self.security_setting_changed.emit(
+            "allow_close_system_protected", checked
+        )
 
 
 class ProfileAppsModel(QAbstractTableModel):
@@ -6007,8 +6063,14 @@ class App(QMainWindow):
         empty_selection = preview.start.empty_selection
         open_apps = [] if empty_selection else preview.start.to_launch
         close_apps = [] if empty_selection else preview.stop.to_close
+        security_enabled = bool(
+            self.controller.security_settings().get(
+                "allow_close_system_protected", False
+            )
+        )
         signature = (
             empty_selection,
+            security_enabled,
             tuple((app.id, app.name) for app in open_apps),
             tuple((app.id, app.name) for app in close_apps),
         )
@@ -6057,6 +6119,14 @@ class App(QMainWindow):
                 for app in apps
             ]
 
+        security_enabled = bool(
+            self.controller.security_settings().get(
+                "allow_close_system_protected", False
+            )
+        )
+        self.summary_box.set_notice(
+            SECURITY_SUMMARY_NOTICE if security_enabled else ""
+        )
         open_entries = entries(open_list)
         close_entries = entries(close_list)
         self.summary_box.set_plan(
@@ -6873,9 +6943,23 @@ class App(QMainWindow):
     # -------------------------------------------------------------- настройки
 
     def _on_settings(self) -> None:
-        dialog = SettingsDialog(self.controller.ui_settings(), self)
+        dialog = SettingsDialog(
+            self.controller.ui_settings(),
+            self,
+            security=self.controller.security_settings(),
+        )
         dialog.setting_changed.connect(self._on_setting_changed)
+        dialog.security_setting_changed.connect(
+            self._on_security_setting_changed
+        )
         dialog.exec()
+
+    def _on_security_setting_changed(self, key: str, value: bool) -> None:
+        if not self.controller.set_security_setting(key, value):
+            self._log(f"Не удалось сохранить настройку безопасности «{key}»")
+            return
+        self._plan_signature = None
+        self._schedule_plan_update()
 
     def _on_setting_changed(self, key: str, value: bool) -> None:
         if not self.controller.set_ui_setting(key, value):

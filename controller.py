@@ -29,7 +29,6 @@ import storage
 from app_control import (
     ALREADY_RUNNING,
     DEFAULT_GRACEFUL_TIMEOUT,
-    NEVER_CLOSE_PROCESSES,
     PROTECTED_PROCESSES,
     AppInfo,
     CloseOutcome,
@@ -67,6 +66,11 @@ LOG = logging.getLogger(__name__)
 PROFILE_COLORS = storage.PROFILE_COLORS
 PROFILE_CLOSE_MODES = storage.PROFILE_CLOSE_MODES
 DEFAULT_PROFILE_CLOSE_MODE = storage.DEFAULT_PROFILE_CLOSE_MODE
+SECURITY_ENABLED_NOTICE = (
+    "Разрешено закрывать системные утилиты, консоли и "
+    "never_close_processes из apps.json — действующая "
+    "защита снята настройкой"
+)
 
 DiscoverFunc = Callable[[bool], list[AppInfo]]
 ApplyFunc = Callable[..., OperationResult]
@@ -637,6 +641,8 @@ class AppController:
 
             self._persist_settings()
             self._emit("log", f"Загружено приложений: {len(self.apps)}")
+            if self._allow_protected_close():
+                self._emit("log", SECURITY_ENABLED_NOTICE)
             self._emit("apps", list(self.apps))
             if profiles_changed:
                 self._emit("profiles", list(self.profiles))
@@ -919,8 +925,8 @@ class AppController:
 
         Возвращает снимок прежних состояний и галочек для отмены. ``None`` —
         неизвестный статус, неверный тип, занятость или пустой список.
-        ``locked`` меняется только у приложений без системной защиты:
-        снять её нельзя, поэтому такие записи пропускаются.
+        ``locked`` меняется только у приложений без действующей системной
+        защиты: её нельзя снять замком, поэтому такие записи пропускаются.
         """
 
         if key not in storage.APP_STATUS_FIELDS:
@@ -938,7 +944,7 @@ class AppController:
                 targets = [
                     app_id
                     for app_id in targets
-                    if not by_id[app_id].protected
+                    if not by_id[app_id].system_protected
                 ]
             if not targets:
                 return None
@@ -1083,6 +1089,7 @@ class AppController:
             locked=bool(state["locked"]),
             run_as_admin=bool(state["run_as_admin"]),
             protected=bool(app.protected),
+            allow_protected_close=self._allow_protected_close(),
         )
 
     def _remerge_apps(self) -> None:
@@ -1337,16 +1344,23 @@ class AppController:
             added.append(application.name)
         return added, errors
 
+    def _allow_protected_close(self) -> bool:
+        """Действует ли настройка, разрешающая закрывать protected."""
+
+        raw = self.settings.get("security")
+        if not isinstance(raw, dict):
+            return False
+        return raw.get("allow_close_system_protected", False) is True
+
     def _never_close_names(self) -> set[str]:
         """Процессы из apps.json, которые показываем, но не закрываем."""
 
         config = storage.load_apps_config(self.apps_path)
-        names = {
+        return {
             str(value).strip().casefold()
             for value in config.get("never_close_processes", [])
             if str(value).strip()
         }
-        return NEVER_CLOSE_PROCESSES | names
 
     def remove_manual_app(self, app_id: str) -> bool:
         """Удалить ручную запись, снять галочку и закрыть запущенный процесс.
@@ -2037,6 +2051,45 @@ class AppController:
             ui[key] = value
             self.settings["ui"] = ui
         return self._persist_settings()
+
+    def security_settings(self) -> dict[str, Any]:
+        """Настройки безопасности с безопасными умолчаниями."""
+
+        with self._lock:
+            return storage.normalize_security(self.settings.get("security"))
+
+    def set_security_setting(self, key: str, value: Any) -> bool:
+        """Изменить настройку безопасности, пересобрать список и сохранить.
+
+        При включении разрешения закрывать защищённые приложения запись
+        о смене попадает в журнал. False — неизвестный ключ, неверный тип
+        или запись settings.json не удалась.
+        """
+
+        if key not in storage.SECURITY_DEFAULTS:
+            return False
+        if type(value) is not type(storage.SECURITY_DEFAULTS[key]):
+            return False
+
+        with self._lock:
+            raw = self.settings.get("security")
+            security = dict(raw) if isinstance(raw, dict) else {}
+            security[key] = value
+            self.settings["security"] = security
+            self._remerge_apps()
+
+        saved = self._persist_settings()
+        self._emit("apps", list(self.apps))
+        if key == "allow_close_system_protected":
+            if value:
+                message = SECURITY_ENABLED_NOTICE
+            else:
+                message = (
+                    "Системная защита от закрытия включена: защищённые "
+                    "приложения и never_close_processes снова не закрываются"
+                )
+            self._emit("log", message)
+        return saved
 
     def needs_warning(self) -> bool:
         """Показывать ли предупреждение о закрытии невыбранных приложений."""

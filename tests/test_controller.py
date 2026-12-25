@@ -753,13 +753,14 @@ class ManualAppTest(ControllerTestBase):
 
         self.assertEqual(controller.apps, [])
 
-    def test_never_close_app_is_added_as_protected(self) -> None:
+    def test_opencode_is_added_without_builtin_protection(self) -> None:
         exe = self.make_exe("opencode.exe")
         controller = self.make_controller()
 
         self.assertTrue(controller.add_manual_app("OpenCode", str(exe)))
 
-        self.assertTrue(controller.apps[0].protected)
+        self.assertFalse(controller.apps[0].protected)
+        self.assertFalse(controller.apps[0].is_protected)
 
     def test_system_executable_is_added_as_protected(self) -> None:
         exe = self.make_exe("cmd.exe")
@@ -775,8 +776,11 @@ class ManualAppTest(ControllerTestBase):
         controller = self.make_controller()
 
         controller.add_manual_app("Инструмент", str(exe))
-
         self.assertTrue(controller.apps[0].protected)
+
+        controller.set_security_setting("allow_close_system_protected", True)
+        self.assertTrue(controller.apps[0].allow_protected_close)
+        self.assertFalse(controller.apps[0].is_protected)
 
     def test_add_is_refused_while_busy(self) -> None:
         exe = self.make_exe()
@@ -1841,6 +1845,135 @@ class AppStateTest(ControllerTestBase):
 
         self.assertEqual(len(controller.apps), 1)
         self.assertEqual(controller.apps[0].name, "Блокнот")
+
+
+class SecuritySettingsTest(ControllerTestBase):
+    def make_console(self) -> AppInfo:
+        return AppInfo(
+            id="cmd",
+            name="Командная строка",
+            target=r"C:\Windows\System32\cmd.exe",
+            processes=("cmd.exe",),
+            protected=True,
+            system=True,
+        )
+
+    @staticmethod
+    def app_by_id(controller: AppController, app_id: str) -> AppInfo:
+        return next(app for app in controller.apps if app.id == app_id)
+
+    def test_defaults_and_validation(self) -> None:
+        controller = self.make_controller()
+
+        self.assertEqual(
+            controller.security_settings(),
+            {"allow_close_system_protected": False},
+        )
+        self.assertFalse(controller.set_security_setting("unknown", True))
+        self.assertFalse(
+            controller.set_security_setting(
+                "allow_close_system_protected", 1
+            )
+        )
+
+    def test_toggle_remerges_persists_and_logs(self) -> None:
+        console = self.make_console()
+        locked = AppInfo(
+            id="locked",
+            name="Замок",
+            target=r"C:\Tools\locked.exe",
+            processes=("locked.exe",),
+            locked=True,
+        )
+        controller = self.make_controller(apps=[console, locked], snapshot=lambda: ProcessSnapshot())
+        controller.load_apps()
+        drain(controller)
+        controller.set_app_status("locked", "locked", True)
+
+        self.assertTrue(self.app_by_id(controller, "cmd").system_protected)
+        self.assertTrue(controller.set_security_setting(
+            "allow_close_system_protected", True
+        ))
+        self.assertEqual(
+            load_settings(self.settings_path)["security"],
+            {"allow_close_system_protected": True},
+        )
+        allowed = self.app_by_id(controller, "cmd")
+        self.assertTrue(allowed.protected)
+        self.assertTrue(allowed.allow_protected_close)
+        self.assertFalse(allowed.system_protected)
+        self.assertFalse(allowed.is_protected)
+        self.assertTrue(self.app_by_id(controller, "locked").is_protected)
+
+        events = drain(controller)
+        self.assertIn(
+            "Разрешено закрывать системные утилиты",
+            "\n".join(
+                str(event.payload) for event in events if event.kind == "log"
+            ),
+        )
+        self.assertIn("apps", [event.kind for event in events])
+
+        self.assertTrue(controller.set_security_setting(
+            "allow_close_system_protected", False
+        ))
+        restored = self.app_by_id(controller, "cmd")
+        self.assertFalse(restored.allow_protected_close)
+        self.assertTrue(restored.system_protected)
+        self.assertTrue(restored.is_protected)
+
+    def test_enabled_setting_warns_on_startup(self) -> None:
+        save_settings(
+            self.settings_path,
+            {"security": {"allow_close_system_protected": True}},
+        )
+        controller = self.make_controller(apps=[self.make_console()])
+
+        controller.load_apps()
+
+        logs = [
+            str(event.payload)
+            for event in drain(controller)
+            if event.kind == "log"
+        ]
+        self.assertTrue(
+            any("защита снята настройкой" in line for line in logs),
+            logs,
+        )
+
+    def test_lock_status_allowed_for_system_protected_when_enabled(self) -> None:
+        console = self.make_console()
+        controller = self.make_controller(apps=[console], snapshot=lambda: ProcessSnapshot())
+        controller.load_apps()
+        drain(controller)
+
+        blocked = controller.set_apps_status(["cmd"], "locked", True)
+        self.assertIsNone(blocked)
+
+        controller.set_security_setting("allow_close_system_protected", True)
+        drain(controller)
+        allowed = controller.set_apps_status(["cmd"], "locked", True)
+        self.assertIsNotNone(allowed)
+        self.assertTrue(self.app_by_id(controller, "cmd").locked)
+
+    def test_profile_plan_uses_enabled_setting(self) -> None:
+        console = self.make_console()
+        snapshot = ProcessSnapshot(names={"cmd.exe"})
+        controller = self.make_controller(
+            apps=[console], snapshot=lambda: snapshot
+        )
+        controller.load_apps()
+        drain(controller)
+
+        before = controller.plan_draft_profile([], [], "all_others", snapshot)
+        self.assertEqual(before.to_close, [])
+        self.assertEqual(
+            [app.id for app in before.protected_skipped], ["cmd"]
+        )
+
+        controller.set_security_setting("allow_close_system_protected", True)
+        after = controller.plan_draft_profile([], [], "all_others", snapshot)
+        self.assertEqual([app.id for app in after.to_close], ["cmd"])
 
 
 class BatchStatusTest(ControllerTestBase):

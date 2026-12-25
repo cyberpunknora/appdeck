@@ -267,7 +267,7 @@ is_system_component(name, target, ...)     # путь или защищённо�
 add_manual_app(...)      # через storage
 ```
 
-`CACHE_VERSION = 13`; при изменении `AppInfo` или правил защиты версия
+`CACHE_VERSION = 14`; при изменении `AppInfo` или правил защиты версия
 повышается, старый кэш игнорируется. `system` и `protected` вычисляются при
 поиске и кэшируются, пользовательские статусы в кэш не попадают.
 `AppInfo.icon_path` хранит путь к иконке из `IconLocation` ярлыка
@@ -339,7 +339,8 @@ class AppInfo:
     processes: tuple[str, ...] = ()
     working_directory: str = ""
     source: str = "start_menu"
-    protected: bool = False   # защищённая утилита или never_close
+    protected: bool = False   # защищённая утилита или never_close (базово)
+    allow_protected_close: bool = False  # настройка разрешает закрытие базовой защиты
     system: bool = False      # System32, SysWOW64 или защищённое имя
     favorite: bool = False
     hidden: bool = False
@@ -349,14 +350,20 @@ class AppInfo:
     original_name: str = ""   # имя автопоиска; name — эффективное
 ```
 
-`is_protected` — свойство: `protected or locked`. `system` — только признак
-компонента Windows: расположение в `System32` само по себе защитой не
-является (Блокнот закрывается, `cmd.exe` — нет). `protected` вычисляется по
-`is_system_protected` и `never_close_processes`. Защита монотонна:
-`protected` из GUI не выставляется, `locked` только добавляет защиту.
-`close_app` и `plan_close_actions` проверяют `is_protected`.
-`plan_actions` (СТАРТ) только планирует запуск выбранных: закрытие
-невыбранных удалено, поэтому его `to_close` и `protected_skipped` пусты.
+`system_protected` — свойство: `protected and not allow_protected_close`
+(действующая системная защита). `is_protected` — свойство:
+`system_protected or locked`. `system` — только признак компонента Windows:
+расположение в `System32` само по себе защитой не является (Блокнот
+закрывается, `cmd.exe` по умолчанию нет). `protected` вычисляется по
+`is_system_protected` и `never_close_processes` из `apps.json`.
+`allow_protected_close` — признак включённой настройки
+`security.allow_close_system_protected` (по умолчанию `false`), который
+контроллер проставляет при пересборке `AppInfo`. `close_app` и
+`plan_close_actions` учитывают `system_protected`, `PROTECTED_PROCESSES`
+остаются запрещены всегда; собственный PID всегда исключается, защита
+родительских PID убрана. `plan_actions` (СТАРТ) только планирует запуск
+выбранных: закрытие невыбранных удалено, поэтому его `to_close` и
+`protected_skipped` пусты.
 
 Ключевые функции:
 
@@ -452,7 +459,7 @@ has_listed_ancestor(pid, paths, own_exe="") -> bool       # потомок пр�
 ```
 
 - Процессы: абсолютные `.exe` вне `C:\Windows` и `WindowsApps`, без
-  защищённых, своего PID/родителей и служб. Исключение —
+  защищённых, своего PID и служб. Исключение —
   `SYSTEM_PROTECTED_EXECUTABLES` (`cmd.exe`, `powershell.exe`,
   `windowsterminal.exe` и подобные): показываются и импортируются как
   защищённые.
@@ -565,7 +572,9 @@ GUI: кнопка активна, если среди выбранных ест�
       → plan_close_actions(selected, apps, snapshot)
           выбираются только выбранные запущенные; невыбранные не трогаются
           группа (один exe с разными аргументами) закрывается один раз
-      → защищённые, консоли и never_close_processes пропускаются
+      → защищённые (по умолчанию; при `security.allow_close_system_protected`
+        защита системных утилит/`never_close_processes` снята, но
+        `PROTECTED_PROCESSES` и собственный PID по-прежнему пропускаются)
       → лаунчер не закрывается, если от него зависит оставленное открытым
         приложение (заметка в результате)
       → для to_close: общий с СТАРТ цикл close_app(app, denied)
@@ -807,11 +816,14 @@ ShellExecuteW(
 Инварианты, которые нельзя нарушать:
 
 1. Закрываются только приложения из управляемого списка.
-2. Собственный PID, родители и OpenCode не закрываются никогда.
+2. Собственный PID и `PROTECTED_PROCESSES` не закрываются никогда. Защита
+   родительских PID убрана.
 3. `PROTECTED_PROCESSES` не попадают в список и не запускаются.
-4. `never_close_processes` видны, запускаются, но не закрываются. Консоли
-   (`cmd.exe`, `powershell.exe`, `pwsh.exe`, `windowsterminal.exe`) системно
-   защищены так же: закрытие терминала убило бы запущенные в нём процессы.
+4. `never_close_processes` (только из `apps.json`, без встроенного OpenCode)
+   видны и запускаются, но по умолчанию не закрываются. Консоли
+   (`cmd.exe`, `powershell.exe`, `pwsh.exe`, `windowsterminal.exe`) входят в
+   `SYSTEM_PROTECTED_EXECUTABLES` и тоже защищены по умолчанию: закрытие
+   терминала убило бы запущенные в нём процессы.
 5. Родственные процессы ищутся только в папке приложения и только с тем же
    префиксом имени. Нельзя переходить к «закрыть всё из папки».
 6. Elevated-помощник принимает только PID + create_time + имя. Никаких
@@ -828,6 +840,12 @@ ShellExecuteW(
     а добавленные системные утилиты получают `protected=True`.
 12. Дубль не создаётся: проверяются вложенные папки одного exe и родственные
     процессы; потомки уже управляемых приложений в список не попадают.
+13. `settings.json` → `security.allow_close_system_protected` (по умолчанию
+    `false`) — единственный способ разрешить закрытие
+    `SYSTEM_PROTECTED_EXECUTABLES` и `never_close_processes`. Включение
+    требует подтверждения в настройках, пишется предупреждением в журнал и
+    «Сводку»; профили подчиняются той же настройке, но по-прежнему
+    игнорируют пользовательский `locked`.
 
 ---
 
@@ -935,11 +953,20 @@ tooltip, а текущий возраст — подписью «Обновле�
 
 - Кнопка-шестерёнка (`assets/icons/settings.svg`, `QToolButton` 36×36)
   открывает `SettingsDialog`: «Показывать колонку „Путь“», «Показывать
-  колонку с галочками».
+  колонку с галочками», «Разрешить закрывать защищённые системные утилиты,
+  консоли и never_close_processes».
 - Изменения живые: диалог только испускает `setting_changed`, окно вызывает
   `controller.set_ui_setting()`, скрывает/показывает колонку пути и колонку
   «✓». Кнопка «•••» встроена в ячейку названия, поэтому отдельной
   настройки для неё нет.
+- Опасная настройка `security.allow_close_system_protected` (по умолчанию
+  `false`) переключается отдельным сигналом `security_setting_changed`:
+  включение требует подтверждения `QMessageBox.warning` (кнопки Yes/Cancel;
+  Cancel возвращает чекбокс), затем `controller.set_security_setting()`
+  пересобирает список, сохраняет `settings.json`, пишет предупреждение в
+  журнал и сбрасывает подпись плана. Пока настройка включена, «Сводка»
+  показывает строку-предупреждение `summaryNotice`. `PROTECTED_PROCESSES` и
+  собственный PID остаются защищены всегда.
 - `settings.json` → `ui.show_path` (`false`), `ui.show_checkboxes`
   (`true`), `ui.column_widths`
   (`{"check": 100, "status": 166, "name": 338, "path": 318}` — запасные
@@ -949,7 +976,8 @@ tooltip, а текущий возраст — подписью «Обновле�
   `ui.filters_open` (`true` — плашка чипов открыта),
   `ui.active_filter` (`"all"`), `ui.sort` (`{"key": "name",
   "descending": true}`), `ui.geometry` (base64 от `saveGeometry()`, по
-  умолчанию пусто), `schema_version = 3`.
+  умолчанию пусто), `security.allow_close_system_protected` (`false`),
+  `schema_version = 3`.
   `storage.normalize_settings()` заполняет умолчания, проверяет типы
   и сохраняет незнакомые ключи; `schema_version` не понижается.
   Устаревшая настройка `ui.actions_in_context_menu` удаляется при
@@ -1508,8 +1536,11 @@ tooltip, а текущий возраст — подписью «Обновле�
   `storage.py`, дублируется в `controller`), `order`. Пересечение
   `app_ids`/`close_app_ids` решается в пользу запуска; приложения из
   `app_ids` профиль не закрывает. Профиль игнорирует пользовательский
-  `locked` (замок — только для главной таблицы), но уважает системную
-  `protected` и защищённые списки процессов. Галочки и фильтры главной
+  `locked` (замок — только для главной таблицы), уважает действующую
+  системную защиту (`system_protected`) и защищённые списки процессов;
+  при включённой настройке `security.allow_close_system_protected`
+  системные утилиты и `never_close_processes` закрываются и профилем.
+  Галочки и фильтры главной
   таблицы на профиль не влияют; скрытые приложения участвуют, если режим
   или список профиля их закрывает. Старый `close_unselected` мигрирует:
   `true` → `all_others`, `false` → `selected` (в storage и контроллере).
@@ -1589,7 +1620,8 @@ tooltip, а текущий возраст — подписью «Обновле�
   перечитывание сохраняет отметки (`running_app_key`).
 - Запуск профиля идёт через общий `run_profile`/`apply_profile_actions`:
   правила закрытия, защиты и UAC не дублируются; `locked` профилю не указ,
-  системная защита остаётся.
+  системная защита остаётся, пока её не разрешит настройка
+  `security.allow_close_system_protected`.
 
 ### Этапы
 

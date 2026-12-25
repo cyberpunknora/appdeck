@@ -2,6 +2,14 @@
 
 Действующие решения и причины. Полные правила — `AGENTS.md`, детали — `docs/ARCHITECTURE.md`. Отменённые решения — в конце, помечены «устарело».
 
+## 2026-12-25 — S2: защита настраиваемая, жёсткие костыли убраны
+
+- **Неснимаемая защита**: только собственный PID (`_protected_pids` возвращает `{os.getpid()}`; родители больше не защищены) и `PROTECTED_PROCESSES` (критические процессы Windows, не показываются в списке). Жёсткий `NEVER_CLOSE_PROCESSES={"opencode.exe"}` удалён.
+- **Настройка**: `security.allow_close_system_protected` в `settings.json` (по умолчанию `false`), `SECURITY_DEFAULTS`/`normalize_security()` в `storage.py`; `controller.security_settings()`/`set_security_setting()`. При `true` разрешено закрывать `SYSTEM_PROTECTED_EXECUTABLES` и `never_close_processes` из `apps.json`; при `false` они защищены как раньше. Исключение: `PROTECTED_PROCESSES` и свой PID неснимаемы всегда.
+- **Модель**: `AppInfo.allow_protected_close` (bool, вычисляется контроллером из настройки), `system_protected = protected and not allow_protected_close`, `is_protected = system_protected or locked`. `close_app`, `_close_allowed`, `plan_close_actions`, `plan_stop_rows`, `plan_profile_actions` уважают `system_protected`; `locked` — отдельный пользовательский замок, который главная таблица/СТОП уважают, а профиль игнорирует. Смена настройки пересобирает `apps` (`_apply_app_state`) и пересчитывает план; `CACHE_VERSION=14`.
+- **UI**: чекбокс в `SettingsDialog` с подтверждением `QMessageBox.warning` при включении; сигнал `security_setting_changed` → `_on_security_setting_changed`; при включённой настройке «Сводка» показывает `SECURITY_SUMMARY_NOTICE`, контроллер пишет предупреждение в журнал (`SECURITY_ENABLED_NOTICE`) при старте/включении. Тексты предупреждают, что защита ослаблена, но свой PID и `PROTECTED_PROCESSES` остаются защищены.
+- **Проверка**: обновлены `tests/test_app_control.py`, `tests/test_controller.py` (`SecuritySettingsTest`), `tests/test_discovery.py`, `tests/test_storage.py`, `tests/test_gui_qt.py`; `README.md`, `docs/ARCHITECTURE.md`, `docs/UI.md`; `AGENTS.md` обновлён точечно (пользовательские разделы не откатывать).
+
 ## 2026-12-25 — S1 реализована: `close_mode` и пустое действие профиля
 
 - **Модель**: `Profile.close_mode` вместо `close_unselected`; значения `none`, `selected`, `all_others`, `all_except`. `close_app_ids` имеет смысл только для `selected` (что закрыть) и `all_except` (исключения); для `none`/`all_others` очищается в storage и контроллере. Пересечение с `app_ids` решается в пользу запуска; приложения запуска не закрываются никогда.

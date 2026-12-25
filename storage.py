@@ -60,6 +60,14 @@ UI_DEFAULTS: dict[str, Any] = {
     "geometry": "",
 }
 
+# Настройки безопасности. По умолчанию системная защита и список
+# never_close_processes из apps.json действуют; разрешение можно включить
+# только явно — тогда их можно закрывать (кроме собственного PID и
+# PROTECTED_PROCESSES).
+SECURITY_DEFAULTS: dict[str, Any] = {
+    "allow_close_system_protected": False,
+}
+
 # Допустимые значения ui.active_filter: ключ чипа.
 FILTER_KEYS: tuple[str, ...] = (
     "all",
@@ -440,11 +448,22 @@ def normalize_sort(value: Any) -> dict[str, Any]:
     return sort
 
 
+def normalize_security(value: Any) -> dict[str, Any]:
+    """Настройки безопасности: известные булевы поля, мусор — умалчивание."""
+
+    result = dict(value) if isinstance(value, dict) else {}
+    for key, default in SECURITY_DEFAULTS.items():
+        item = result.get(key, default)
+        result[key] = item if type(item) is type(default) else default
+    return result
+
+
 def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     """Привести настройки к текущей схеме, не теряя незнакомые ключи.
 
     Секция ``ui`` получает недостающие умолчания, значения неверного типа
-    заменяются умолчаниями. ``app_state`` нормализуется по приложениям.
+    заменяются умолчаниями. ``app_state`` нормализуется по приложениям;
+    ``security`` получает безопасное умолчание запрета закрытия защищённых.
     Ключи, которых эта версия ещё не знает, сохраняются: файл может быть
     записан более новой версией приложения. ``schema_version`` не понижается.
     """
@@ -518,6 +537,7 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         normalized.get("app_state")
     )
     normalized["profiles"] = normalize_profiles(normalized.get("profiles"))
+    normalized["security"] = normalize_security(normalized.get("security"))
 
     version = normalized.get("schema_version")
     if (

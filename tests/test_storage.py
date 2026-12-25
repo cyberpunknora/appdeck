@@ -18,6 +18,7 @@ from storage import (
     MIN_COLUMN_WIDTH,
     PROFILE_COLORS,
     PROFILE_NAME_MAX_LENGTH,
+    SECURITY_DEFAULTS,
     SETTINGS_SCHEMA_VERSION,
     StorageError,
     UI_DEFAULTS,
@@ -106,6 +107,27 @@ class NormalizeSettingsTest(StorageTestBase):
         normalized = normalize_settings({"ui": {"show_path": "нет"}})
 
         self.assertIs(normalized["ui"]["show_path"], False)
+
+    def test_security_section_defaults_and_ignores_wrong_type(self) -> None:
+        self.assertEqual(
+            normalize_settings({})["security"], dict(SECURITY_DEFAULTS)
+        )
+        self.assertEqual(
+            normalize_settings({"security": "off"})["security"],
+            dict(SECURITY_DEFAULTS),
+        )
+        self.assertIs(
+            normalize_settings(
+                {"security": {"allow_close_system_protected": 1}}
+            )["security"]["allow_close_system_protected"],
+            False,
+        )
+        self.assertIs(
+            normalize_settings(
+                {"security": {"allow_close_system_protected": True}}
+            )["security"]["allow_close_system_protected"],
+            True,
+        )
 
     def test_unknown_ui_keys_are_kept(self) -> None:
         normalized = normalize_settings(

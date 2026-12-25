@@ -472,6 +472,13 @@ class SummaryPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
+        self._notice_label = QLabel("")
+        self._notice_label.setObjectName("summaryNotice")
+        self._notice_label.setWordWrap(True)
+        self._notice_label.setVisible(False)
+        layout.addWidget(self._notice_label)
+        self._notice_text = ""
+
         self.empty_label = QLabel(empty_selection_text)
         self.empty_label.setObjectName("summaryEmptyState")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -500,6 +507,16 @@ class SummaryPanel(QWidget):
         layout.addWidget(self.columns, 1)
         self._empty: bool | None = None
         self.set_empty(True)
+
+    def set_notice(self, text: str) -> None:
+        """Показать предупреждение о снятой настройкой защите над планом."""
+
+        notice = text.strip()
+        if notice == self._notice_text:
+            return
+        self._notice_text = notice
+        self._notice_label.setText(notice)
+        self._notice_label.setVisible(bool(notice))
 
     def set_empty(self, empty: bool) -> None:
         if self._empty == empty:

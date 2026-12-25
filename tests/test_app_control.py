@@ -117,6 +117,31 @@ class ProcessControlTest(unittest.TestCase):
             ).is_protected
         )
 
+    def test_allow_protected_close_disables_system_protection_only(self) -> None:
+        allowed = make_app(
+            "Разрешённый",
+            r"C:\Tools\cmd.exe",
+            processes=("cmd.exe",),
+            protected=True,
+        )
+        allowed = AppInfo(
+            **{**allowed.__dict__, "allow_protected_close": True}
+        )
+        self.assertTrue(allowed.protected)
+        self.assertFalse(allowed.system_protected)
+        self.assertFalse(allowed.is_protected)
+
+        locked = AppInfo(
+            id="locked-allowed",
+            name="Замок",
+            target=r"C:\Tools\tool.exe",
+            protected=True,
+            locked=True,
+            allow_protected_close=True,
+        )
+        self.assertEqual(locked.is_protected, True)
+        self.assertEqual(locked.system_protected, False)
+
     def test_locked_app_is_refused_by_close(self) -> None:
         app = make_app(
             "Заблокированный", r"C:\Tools\tool.exe", locked=True
@@ -285,11 +310,125 @@ class ProcessControlTest(unittest.TestCase):
             r"C:\Apps\OpenCode.exe",
             processes=("opencode.exe",),
         )
-        for kwargs in ({}, {"allow_locked": True}):
-            with self.subTest(kwargs=kwargs):
-                outcome = close_app(unmarked, **kwargs)
-                self.assertEqual(outcome.matched, 0)
-                self.assertTrue(outcome.errors)
+        unmarked = AppInfo(
+            **{**unmarked.__dict__, "allow_protected_close": True}
+        )
+        with mock.patch("app_control._matching_processes", return_value=[]):
+            outcome = close_app(unmarked)
+
+        self.assertEqual(outcome.matched, 0)
+        self.assertEqual(outcome.errors, [])
+
+    def test_allow_protected_close_refuses_protected_process_list(self) -> None:
+        explorer = make_app(
+            "Explorer",
+            r"C:\Windows\explorer.exe",
+            processes=("explorer.exe",),
+            protected=True,
+        )
+        explorer = AppInfo(
+            **{**explorer.__dict__, "allow_protected_close": True}
+        )
+
+        outcome = close_app(explorer)
+
+        self.assertEqual(outcome.matched, 0)
+        self.assertIn("защищённый список", outcome.errors[0])
+
+    def test_allow_protected_close_refuses_locked_and_own_pid(self) -> None:
+        locked = AppInfo(
+            id="locked",
+            name="Замок",
+            target=r"C:\Tools\locked.exe",
+            processes=("locked.exe",),
+            locked=True,
+            allow_protected_close=True,
+        )
+        outcome = close_app(locked)
+        self.assertEqual(outcome.matched, 0)
+        self.assertIn("защищено", outcome.errors[0])
+
+        allowed = make_app(
+            "Блокнот",
+            r"C:\Tools\notepad.exe",
+            processes=("notepad.exe",),
+            protected=True,
+        )
+        allowed = AppInfo(
+            **{**allowed.__dict__, "allow_protected_close": True}
+        )
+        own_pid = os.getpid()
+        process = mock.Mock(pid=own_pid)
+        process.children.return_value = []
+        with mock.patch(
+            "app_control._matching_processes", return_value=[process]
+        ), mock.patch("app_control._visible_window_handles", return_value=[]):
+            outcome = close_app(allowed)
+        self.assertEqual(outcome.matched, 0)
+        self.assertEqual(outcome.errors, [])
+
+    def test_allow_protected_close_permits_console_and_never_close(self) -> None:
+        console = AppInfo(
+            id="cmd",
+            name="Командная строка",
+            target=r"C:\Tools\cmd.exe",
+            processes=("cmd.exe",),
+            protected=True,
+            allow_protected_close=True,
+        )
+        process = mock.Mock(pid=123)
+        process.children.return_value = []
+        with mock.patch(
+            "app_control._matching_processes", return_value=[process]
+        ), mock.patch(
+            "app_control._protected_pids", return_value=set()
+        ), mock.patch(
+            "app_control._visible_window_handles", return_value=[]
+        ), mock.patch(
+            "app_control._process_alive", return_value=True
+        ), mock.patch(
+            "app_control._force_terminate", return_value=[]
+        ) as force_terminate:
+            outcome = close_app(console)
+
+        self.assertEqual(outcome.errors, [])
+        self.assertEqual(outcome.matched, 1)
+        force_terminate.assert_called_once()
+
+    def test_protected_pids_keep_only_own_process(self) -> None:
+        from app_control import _protected_pids
+
+        self.assertEqual(_protected_pids(), {os.getpid()})
+
+    def test_plan_close_honors_allow_protected_close(self) -> None:
+        console = AppInfo(
+            id="cmd",
+            name="Командная строка",
+            target=r"C:\Tools\cmd.exe",
+            processes=("cmd.exe",),
+            protected=True,
+            allow_protected_close=True,
+        )
+        overview = plan_profile_actions(
+            [],
+            [],
+            "all_others",
+            [console],
+            running={"cmd.exe"},
+        )
+        self.assertEqual([app.id for app in overview.to_close], ["cmd"])
+
+        locked = AppInfo(
+            id="locked",
+            name="Замок",
+            target=r"C:\Tools\locked.exe",
+            processes=("locked.exe",),
+            locked=True,
+        )
+        overview = plan_profile_actions(
+            [], [], "all_others", [locked], running={"locked.exe"}
+        )
+        self.assertEqual([app.id for app in overview.to_close], ["locked"])
 
 
 RIOT_TARGET = r"C:\Riot Games\Riot Client\RiotClientServices.exe"

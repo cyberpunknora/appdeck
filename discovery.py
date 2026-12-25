@@ -21,7 +21,6 @@ except ImportError:  # не Windows — реестр просто пропуск
     winreg = None
 
 from app_control import (
-    NEVER_CLOSE_PROCESSES,
     PROTECTED_PROCESSES,
     SYSTEM_PROTECTED_EXECUTABLES,
     AppInfo,
@@ -39,7 +38,7 @@ except ImportError:  # pywin32 ещё не установлен
 BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
-CACHE_VERSION = 13
+CACHE_VERSION = 14
 
 LOG = logging.getLogger(__name__)
 
@@ -190,14 +189,13 @@ def load_manual_config(path: Path | None = None) -> dict[str, Any]:
 
 
 def _never_close_names(config: dict[str, Any]) -> set[str]:
-    """Процессы, которые показываем, но никогда не закрываем."""
+    """Процессы из apps.json, которые показываем, но по умолчанию не закрываем."""
 
-    names = {
+    return {
         str(value).strip().casefold()
         for value in config.get("never_close_processes", [])
         if str(value).strip()
     }
-    return NEVER_CLOSE_PROCESSES | names
 
 
 def is_system_protected(
