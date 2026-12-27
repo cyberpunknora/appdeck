@@ -26,6 +26,7 @@ from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
     QModelIndex,
+    QObject,
     QParallelAnimationGroup,
     QPoint,
     QPropertyAnimation,
@@ -121,10 +122,12 @@ from ui.widgets import (
     FilterChip,
     FilterChipScroll,
     FilterClearChip,
+    FocusCursorLineEdit,
     IconPlaque,
     PLAQUE_HEIGHT,
     PROFILE_CHIP_HEIGHT,
     ProfileChip,
+    SearchField,
     SummaryPanel,
     round_icon_button,
 )
@@ -142,6 +145,10 @@ ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
 SEARCH_FIELD_WIDTH = 380
 COMMAND_BUTTON_HEIGHT = 34
 COMMAND_PLAQUE_HEIGHT = COMMAND_BUTTON_HEIGHT + 6
+DIALOG_BUTTON_HEIGHT = COMMAND_BUTTON_HEIGHT
+DIALOG_CONTENT_MARGINS = (16, 16, 16, 12)
+DIALOG_CONTENT_SPACING = 10
+DIALOG_FOOTER_SPACING = 8
 CHECK_COLUMN_WIDTH = COLUMN_WIDTH_DEFAULTS["check"]
 
 # Ключи ui.dialog_sizes (значения-умолчания — в storage через controller).
@@ -186,8 +193,7 @@ CELL_TOOLTIPS = {
 }
 
 SORT_HINT = (
-    "клик по заголовку — сортировка; повторный клик меняет направление; "
-    "третий клик или ПКМ — сбросить к сортировке по приложению"
+    "клик по заголовку — сортировка; повторный клик меняет направление"
 )
 
 HEADER_TOOLTIPS = {
@@ -802,14 +808,164 @@ def dialog_normal_size(dialog: QDialog) -> tuple[int, int]:
     return width, height
 
 
+def build_dialog_layout(
+    dialog: QDialog, *, spacing: int = DIALOG_CONTENT_SPACING
+) -> QVBoxLayout:
+    """Общий каркас содержимого диалога: поля и шаг одинаковы везде."""
+
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(*DIALOG_CONTENT_MARGINS)
+    layout.setSpacing(spacing)
+    return layout
+
+
+def build_dialog_footer(
+    layout: QVBoxLayout, leading: Iterable[QWidget] = ()
+) -> QHBoxLayout:
+    """Общий футер диалога: кнопки действий справа, ведущие — слева."""
+
+    footer = QHBoxLayout()
+    footer.setSpacing(DIALOG_FOOTER_SPACING)
+    for widget in leading:
+        footer.addWidget(widget)
+    footer.addStretch(1)
+    layout.addLayout(footer)
+    return footer
+
+
+def dialog_button(
+    text: str,
+    *,
+    primary: bool = False,
+    icon: QIcon | None = None,
+    tooltip: str = "",
+    object_name: str = "",
+) -> QPushButton:
+    """Кнопка диалога единой высоты с курсором-пальцем."""
+
+    button = QPushButton(text)
+    if object_name:
+        button.setObjectName(object_name)
+    elif primary:
+        button.setObjectName("primary")
+    if icon is not None:
+        button.setIcon(icon)
+        button.setIconSize(QSize(14, 14))
+    if tooltip:
+        button.setToolTip(tooltip)
+    button.setFixedHeight(DIALOG_BUTTON_HEIGHT)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    return button
+
+
+def apply_pointing_cursors(root: QWidget) -> None:
+    """Курсор-палец на кнопках, капсулах-переключателях и комбобоксах."""
+
+    for widget in root.findChildren(QWidget):
+        if isinstance(widget, (QPushButton, QToolButton, QComboBox)) and not (
+            isinstance(widget, QCheckBox)
+        ):
+            widget.setCursor(Qt.CursorShape.PointingHandCursor)
+
+
+CHECK_HEADER_ICON_SIZE = 15
+
+
+@lru_cache(maxsize=1)
+def check_header_icon() -> QIcon:
+    """Нейтральная иконка чекбокса для заголовка колонки «Выбор»."""
+
+    return icons.icon("checkbox", ICON_MUTED, CHECK_HEADER_ICON_SIZE)
+
+
+class CenteredCheckHeader(QHeaderView):
+    """Заголовок, который рисует иконку чекбокса ровно по центру колонки."""
+
+    def __init__(
+        self,
+        orientation: Qt.Orientation = Qt.Orientation.Horizontal,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(orientation, parent)
+        self.check_column = 0
+
+    def paintSection(
+        self, painter: QPainter, rect: QRect, logicalIndex: int
+    ) -> None:
+        super().paintSection(painter, rect, logicalIndex)
+        if logicalIndex != self.check_column or self.isSectionHidden(
+            logicalIndex
+        ):
+            return
+        pixmap = icons.pixmap("checkbox", ICON_MUTED, CHECK_HEADER_ICON_SIZE)
+        ratio = pixmap.devicePixelRatio() or 1.0
+        width = pixmap.width() / ratio
+        height = pixmap.height() / ratio
+        painter.save()
+        painter.drawPixmap(
+            QPoint(
+                rect.left() + round((rect.width() - width) / 2),
+                rect.top() + round((rect.height() - height) / 2),
+            ),
+            pixmap,
+        )
+        painter.restore()
+
+
 class CenteredDialog(QDialog):
     """Модальный диалог, который при первом показе центрируется на экране."""
+
+    initial_focus_widget: QWidget | None = None
 
     def showEvent(self, event: Any) -> None:
         if not getattr(self, "_centered_once", False):
             self._centered_once = True
             center_dialog_on_screen(self)
         super().showEvent(event)
+        if (
+            not getattr(self, "_initial_focus_done", False)
+            and self.initial_focus_widget is not None
+        ):
+            self._initial_focus_done = True
+            self.initial_focus_widget.setFocus(
+                Qt.FocusReason.OtherFocusReason
+            )
+
+
+class SearchFocusDismisser(QObject):
+    """Клик мимо поля поиска в диалоге снимает с него фокус в пользу таблицы."""
+
+    def __init__(
+        self,
+        root: QWidget,
+        search_field: SearchField,
+        table: QTableView,
+    ) -> None:
+        super().__init__(root)
+        self.root = root
+        self.search_field = search_field
+        self.table = table
+        application = QApplication.instance()
+        if application is not None:
+            application.installEventFilter(self)
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:
+        if (
+            event.type() == QEvent.Type.MouseButtonPress
+            and isinstance(watched, QWidget)
+            and self.root.isVisible()
+            and self.search_field.edit.hasFocus()
+            and (
+                watched is self.root
+                or self.root.isAncestorOf(watched)
+            )
+            and not (
+                watched is self.search_field
+                or self.search_field.isAncestorOf(watched)
+            )
+        ):
+            self.table.setFocus()
+        return False
 
 
 class RunningAppsDialog(CenteredDialog):
@@ -834,6 +990,8 @@ class RunningAppsDialog(CenteredDialog):
         icon_cache: AppIconCache | None = None,
         column_widths: dict[str, int] | None = None,
         on_column_widths: Callable[[dict[str, int]], None] | None = None,
+        show_path: bool = False,
+        show_checkboxes: bool = True,
     ) -> None:
         super().__init__(parent)
         self.load = load
@@ -846,9 +1004,7 @@ class RunningAppsDialog(CenteredDialog):
         self.resize(width, height)
         self.setMinimumSize(560, 400)
 
-        main = QVBoxLayout(self)
-        main.setContentsMargins(16, 16, 16, 12)
-        main.setSpacing(10)
+        main = build_dialog_layout(self)
 
         hint = QLabel(
             "Процессы и приложения с открытыми окнами. Отметьте нужные "
@@ -859,20 +1015,18 @@ class RunningAppsDialog(CenteredDialog):
         main.addWidget(hint)
 
         toolbar = QHBoxLayout()
-        toolbar.setSpacing(8)
-        self.search_edit = QLineEdit()
-        self.search_edit.setObjectName("runningSearchEdit")
-        self.search_edit.setPlaceholderText("Поиск запущенных приложений…")
-        self.search_edit.setClearButtonEnabled(True)
-        toolbar.addWidget(self.search_edit, 1)
+        toolbar.setSpacing(DIALOG_FOOTER_SPACING)
+        self.search_field = SearchField("Поиск запущенных приложений…")
+        self.search_edit = self.search_field.edit
+        toolbar.addWidget(self.search_field, 1)
 
         self.count_label = QLabel("Выбрано: 0")
         self.count_label.setObjectName("profileCount")
         toolbar.addWidget(self.count_label)
 
-        self.clear_selection_button = QPushButton("Снять выбор")
-        self.clear_selection_button.setObjectName("ghostPill")
-        self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.clear_selection_button = dialog_button(
+            "Снять выбор", object_name="ghostPill"
+        )
         self.clear_selection_button.setEnabled(False)
         self.clear_selection_button.clicked.connect(
             self._on_clear_selection
@@ -885,29 +1039,28 @@ class RunningAppsDialog(CenteredDialog):
             icon_cache=icon_cache,
             column_widths=column_widths,
             on_column_widths=on_column_widths,
+            show_path=show_path,
+            show_checkboxes=show_checkboxes,
         )
         self.table.setModel(self.model)
         self.table.rows_dragged.connect(self._on_rows_dragged)
         self.finished.connect(lambda _result: self.table.flush_column_widths())
         main.addWidget(self.table, 1)
 
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
-        footer.addStretch(1)
-        self.refresh_button = QPushButton("Обновить список")
-        self.refresh_button.setIcon(icons.icon("refresh", ICON_TEXT, 14))
-        self.refresh_button.setIconSize(QSize(14, 14))
+        footer = build_dialog_footer(main)
+        self.refresh_button = dialog_button(
+            "Обновить список",
+            icon=icons.icon("refresh", ICON_TEXT, 14),
+        )
         self.refresh_button.clicked.connect(self.reload)
         footer.addWidget(self.refresh_button)
-        self.cancel_button = QPushButton("Отмена")
+        self.cancel_button = dialog_button("Отмена")
         self.cancel_button.clicked.connect(self.reject)
         footer.addWidget(self.cancel_button)
-        self.add_button = QPushButton("Добавить")
-        self.add_button.setObjectName("primary")
+        self.add_button = dialog_button("Добавить", primary=True)
         self.add_button.setDefault(True)
         self.add_button.clicked.connect(self._add_selected)
         footer.addWidget(self.add_button)
-        main.addLayout(footer)
 
         self.reload_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
         self.reload_shortcut.activated.connect(self.reload)
@@ -915,8 +1068,12 @@ class RunningAppsDialog(CenteredDialog):
         self.search_edit.textChanged.connect(self.model.set_filter)
         self.model.check_changed.connect(self._on_check_changed)
 
+        apply_pointing_cursors(self)
+        self.initial_focus_widget = self.table
+        self._search_focus_dismisser = SearchFocusDismisser(
+            self, self.search_field, self.table
+        )
         self.reload()
-        self.search_edit.setFocus()
 
     def reload(self) -> bool:
         """Перечитать список процессов и окон, не закрывая диалог.
@@ -1015,9 +1172,7 @@ class SettingsDialog(CenteredDialog):
         self.resize(width, height)
         self.setMinimumSize(460, 320)
 
-        main = QVBoxLayout(self)
-        main.setContentsMargins(16, 16, 16, 12)
-        main.setSpacing(8)
+        main = build_dialog_layout(self, spacing=8)
 
         heading = QLabel("Интерфейс")
         heading.setObjectName("settingsHeading")
@@ -1076,21 +1231,19 @@ class SettingsDialog(CenteredDialog):
 
         main.addStretch(1)
 
-        footer = QHBoxLayout()
-        self.reset_ui_button = QPushButton(
-            "Сбросить оформление к умолчаниям"
-        )
-        self.reset_ui_button.setToolTip(
-            "Вернуть ширины колонок, размер окна, расположение фильтров "
-            "и размеры диалогов к значениям по умолчанию"
+        self.reset_ui_button = dialog_button(
+            "Сбросить оформление к умолчаниям",
+            tooltip=(
+                "Вернуть ширины колонок, размер окна, расположение фильтров "
+                "и размеры диалогов к значениям по умолчанию"
+            ),
         )
         self.reset_ui_button.clicked.connect(self._on_reset_ui_clicked)
-        footer.addWidget(self.reset_ui_button)
-        footer.addStretch(1)
-        self.close_button = QPushButton("Закрыть")
+        footer = build_dialog_footer(main, leading=(self.reset_ui_button,))
+        self.close_button = dialog_button("Закрыть")
         self.close_button.clicked.connect(self.accept)
         footer.addWidget(self.close_button)
-        main.addLayout(footer)
+        apply_pointing_cursors(self)
 
     def sync_ui_settings(self, settings: dict[str, Any]) -> None:
         """Обновить флажки после сброса оформления без сигналов."""
@@ -1364,12 +1517,17 @@ class ProfileAppsModel(QAbstractTableModel):
         orientation: Qt.Orientation,
         role: int = Qt.ItemDataRole.DisplayRole,
     ) -> Any:
-        if (
-            orientation == Qt.Orientation.Horizontal
-            and 0 <= section < len(PROFILE_TABLE_HEADERS)
-            and role == Qt.ItemDataRole.DisplayRole
+        if orientation == Qt.Orientation.Horizontal and 0 <= section < len(
+            PROFILE_TABLE_HEADERS
         ):
-            return PROFILE_TABLE_HEADERS[section]
+            if section == PROFILE_TABLE_CHECK:
+                if role == Qt.ItemDataRole.DisplayRole:
+                    return ""
+                if role == Qt.ItemDataRole.TextAlignmentRole:
+                    return int(Qt.AlignmentFlag.AlignCenter)
+                return None
+            if role == Qt.ItemDataRole.DisplayRole:
+                return PROFILE_TABLE_HEADERS[section]
         return None
 
     def data(
@@ -1703,6 +1861,8 @@ class CheckableTable(QTableView):
     default_sort: dict[str, Any] = {"key": "name", "descending": True}
     delegate_factory: type[ProfileAppsDelegate] = ProfileAppsDelegate
     check_column_width = CHECK_COLUMN_WIDTH
+    check_column = PROFILE_TABLE_CHECK
+    path_column: int | None = PROFILE_TABLE_PATH
 
     def __init__(
         self,
@@ -1711,6 +1871,8 @@ class CheckableTable(QTableView):
         icon_cache: AppIconCache | None = None,
         column_widths: dict[str, int] | None = None,
         on_column_widths: Callable[[dict[str, int]], None] | None = None,
+        show_path: bool = False,
+        show_checkboxes: bool = True,
     ) -> None:
         super().__init__(parent)
         self._saved_column_widths = (
@@ -1723,6 +1885,7 @@ class CheckableTable(QTableView):
         self._column_save_timer.timeout.connect(self._save_column_widths)
         self.setObjectName(self.object_name)
         self.setMouseTracking(True)
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setAlternatingRowColors(False)
@@ -1745,9 +1908,14 @@ class CheckableTable(QTableView):
         self._drag_scroll_timer.setInterval(DRAG_SCROLL_INTERVAL_MS)
         self._drag_scroll_timer.timeout.connect(self._auto_scroll_step)
         self._fitting_columns = False
+        self._visibility_changing = False
         self._columns_user_resized = False
         self._shown_fit_done = False
-        header = self.horizontalHeader()
+        self._show_path = bool(show_path)
+        self._show_checkboxes = bool(show_checkboxes)
+        header = CenteredCheckHeader(Qt.Orientation.Horizontal, self)
+        header.check_column = self.check_column
+        self.setHorizontalHeader(header)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(False)
         header.setSectionsClickable(True)
@@ -1786,9 +1954,41 @@ class CheckableTable(QTableView):
             header.setSectionResizeMode(
                 header.count() - 1, QHeaderView.ResizeMode.Stretch
             )
+        self.set_column_visibility(
+            show_path=self._show_path,
+            show_checkboxes=self._show_checkboxes,
+        )
         self._update_sort_indicator()
         self._update_empty()
         self.fit_columns_to_contents()
+
+    def set_column_visibility(
+        self,
+        *,
+        show_path: bool | None = None,
+        show_checkboxes: bool | None = None,
+    ) -> None:
+        """Скрыть/показать «Выбор» и «Путь», не меняя индексы модели."""
+
+        if show_path is not None:
+            self._show_path = bool(show_path)
+        if show_checkboxes is not None:
+            self._show_checkboxes = bool(show_checkboxes)
+        header = self.horizontalHeader()
+        if header.count() == 0:
+            return
+        self._visibility_changing = True
+        try:
+            if 0 <= self.check_column < header.count():
+                header.setSectionHidden(
+                    self.check_column, not self._show_checkboxes
+                )
+            if self.path_column is not None and 0 <= self.path_column < header.count():
+                header.setSectionHidden(
+                    self.path_column, not self._show_path
+                )
+        finally:
+            self._visibility_changing = False
 
     def schedule_icon_prewarm(self) -> None:
         """Запустить idle-прогрев иконок видимых строк (если окно видно)."""
@@ -1817,8 +2017,10 @@ class CheckableTable(QTableView):
             self._finish_drag()
         self._update_empty()
         self._update_sort_indicator()
+        scroll = self.horizontalScrollBar().value()
         if not self._columns_user_resized:
             self.fit_columns_to_contents()
+        self.horizontalScrollBar().setValue(scroll)
         self.schedule_icon_prewarm()
 
     def fit_columns_to_contents(self) -> None:
@@ -1830,7 +2032,7 @@ class CheckableTable(QTableView):
         self._fitting_columns = True
         try:
             fit_columns_to_contents(self)
-            # «Выбор» по умолчанию — единая узкая колонка под будущий чекбокс
+            # «Выбор» по умолчанию — единая узкая колонка под чекбокс
             # в заголовке; остальные колонки подгоняются по содержимому.
             self.setColumnWidth(PROFILE_TABLE_CHECK, self.check_column_width)
             widths = self._saved_column_widths
@@ -1881,7 +2083,11 @@ class CheckableTable(QTableView):
     def _on_column_resized(
         self, column: int, _old_size: int, _new_size: int
     ) -> None:
-        if self._fitting_columns or column == self._filler_column():
+        if (
+            self._fitting_columns
+            or self._visibility_changing
+            or column == self._filler_column()
+        ):
             return
         self._columns_user_resized = True
         if self._on_column_widths is not None and hasattr(
@@ -1892,7 +2098,11 @@ class CheckableTable(QTableView):
     def _on_section_handle_double_clicked(self, column: int) -> None:
         """Двойной клик по границе в заголовке — колонка по длине строк."""
 
-        if self._fitting_columns or column == self._filler_column():
+        if (
+            self._fitting_columns
+            or self._visibility_changing
+            or column == self._filler_column()
+        ):
             return
         self._fitting_columns = True
         try:
@@ -2106,6 +2316,8 @@ class ProfileAppsTable(CheckableTable):
     object_name = "profileAppsTable"
     sort_column_keys = PROFILE_SORT_COLUMN_KEYS
     default_sort = PROFILE_SORT_DEFAULTS
+    check_column = PROFILE_TABLE_CHECK
+    path_column = PROFILE_TABLE_PATH
 
 
 class RunningAppsModel(QAbstractTableModel):
@@ -2358,12 +2570,17 @@ class RunningAppsModel(QAbstractTableModel):
         orientation: Qt.Orientation,
         role: int = Qt.ItemDataRole.DisplayRole,
     ) -> Any:
-        if (
-            orientation == Qt.Orientation.Horizontal
-            and 0 <= section < len(RUNNING_TABLE_HEADERS)
-            and role == Qt.ItemDataRole.DisplayRole
+        if orientation == Qt.Orientation.Horizontal and 0 <= section < len(
+            RUNNING_TABLE_HEADERS
         ):
-            return RUNNING_TABLE_HEADERS[section]
+            if section == RUNNING_TABLE_CHECK:
+                if role == Qt.ItemDataRole.DisplayRole:
+                    return ""
+                if role == Qt.ItemDataRole.TextAlignmentRole:
+                    return int(Qt.AlignmentFlag.AlignCenter)
+                return None
+            if role == Qt.ItemDataRole.DisplayRole:
+                return RUNNING_TABLE_HEADERS[section]
         return None
 
     def data(
@@ -2476,6 +2693,8 @@ class RunningAppsTable(CheckableTable):
     sort_column_keys = RUNNING_SORT_COLUMN_KEYS
     default_sort = RUNNING_SORT_DEFAULTS
     delegate_factory = RunningAppsDelegate
+    check_column = RUNNING_TABLE_CHECK
+    path_column = RUNNING_TABLE_PATH
 
 
 class ProfileAppPickerDialog(CenteredDialog):
@@ -2499,6 +2718,8 @@ class ProfileAppPickerDialog(CenteredDialog):
         icon_cache: AppIconCache | None = None,
         column_widths: dict[str, int] | None = None,
         on_column_widths: Callable[[dict[str, int]], None] | None = None,
+        show_path: bool = False,
+        show_checkboxes: bool = True,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -2507,25 +2728,21 @@ class ProfileAppPickerDialog(CenteredDialog):
         self.resize(width, height)
         self.setMinimumSize(600, 420)
 
-        main = QVBoxLayout(self)
-        main.setContentsMargins(16, 16, 16, 12)
-        main.setSpacing(10)
+        main = build_dialog_layout(self)
 
         toolbar = QHBoxLayout()
-        toolbar.setSpacing(8)
-        self.search_edit = QLineEdit()
-        self.search_edit.setObjectName("profileSearchEdit")
-        self.search_edit.setPlaceholderText("Поиск приложений…")
-        self.search_edit.setClearButtonEnabled(True)
-        toolbar.addWidget(self.search_edit, 1)
+        toolbar.setSpacing(DIALOG_FOOTER_SPACING)
+        self.search_field = SearchField("Поиск приложений…")
+        self.search_edit = self.search_field.edit
+        toolbar.addWidget(self.search_field, 1)
 
         self.count_label = QLabel("Выбрано: 0")
         self.count_label.setObjectName("profileCount")
         toolbar.addWidget(self.count_label)
 
-        self.clear_selection_button = QPushButton("Снять выбор")
-        self.clear_selection_button.setObjectName("ghostPill")
-        self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.clear_selection_button = dialog_button(
+            "Снять выбор", object_name="ghostPill"
+        )
         self.clear_selection_button.clicked.connect(
             self._on_clear_selection
         )
@@ -2543,29 +2760,31 @@ class ProfileAppPickerDialog(CenteredDialog):
             icon_cache=icon_cache,
             column_widths=column_widths,
             on_column_widths=on_column_widths,
+            show_path=show_path,
+            show_checkboxes=show_checkboxes,
         )
         self.table.setModel(self.model)
         self.table.rows_dragged.connect(self._on_rows_dragged)
         self.finished.connect(lambda _result: self.table.flush_column_widths())
         main.addWidget(self.table, 1)
 
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
-        footer.addStretch(1)
-        self.cancel_button = QPushButton("Отмена")
+        footer = build_dialog_footer(main)
+        self.cancel_button = dialog_button("Отмена")
         self.cancel_button.clicked.connect(self.reject)
         footer.addWidget(self.cancel_button)
-        self.save_button = QPushButton("Сохранить")
-        self.save_button.setObjectName("primary")
+        self.save_button = dialog_button("Сохранить", primary=True)
         self.save_button.setDefault(True)
         self.save_button.clicked.connect(self.accept)
         footer.addWidget(self.save_button)
-        main.addLayout(footer)
 
         self.search_edit.textChanged.connect(self.model.set_filter)
         self.model.check_changed.connect(self._on_check_changed)
+        apply_pointing_cursors(self)
+        self.initial_focus_widget = self.table
+        self._search_focus_dismisser = SearchFocusDismisser(
+            self, self.search_field, self.table
+        )
         self._update_count()
-        self.search_edit.setFocus()
 
     def selected_ids(self) -> list[str]:
         return list(self.model.checked_ids())
@@ -2626,10 +2845,14 @@ class ProfileEditorDialog(CenteredDialog):
         on_dialog_size: Callable[[str, int, int], None] | None = None,
         column_widths: dict[str, int] | None = None,
         on_column_widths: Callable[[dict[str, int]], None] | None = None,
+        show_path: bool = False,
+        show_checkboxes: bool = True,
     ) -> None:
         super().__init__(parent)
         self.apps = list(apps)
         self._icon_cache = icon_cache
+        self._show_path = bool(show_path)
+        self._show_checkboxes = bool(show_checkboxes)
         self._dialog_sizes = (
             dict(dialog_sizes) if isinstance(dialog_sizes, dict) else {}
         )
@@ -2688,9 +2911,7 @@ class ProfileEditorDialog(CenteredDialog):
         self.resize(width, height)
         self.setMinimumSize(540, 400)
 
-        main = QVBoxLayout(self)
-        main.setContentsMargins(16, 16, 16, 12)
-        main.setSpacing(12)
+        main = build_dialog_layout(self, spacing=12)
 
         identity = QHBoxLayout()
         identity.setSpacing(10)
@@ -2704,12 +2925,12 @@ class ProfileEditorDialog(CenteredDialog):
             self.color_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
 
-        self.name_edit = QLineEdit(profile.name if profile else "")
+        self.name_edit = FocusCursorLineEdit(profile.name if profile else "")
         self.name_edit.setObjectName("profileNameEdit")
         self.name_edit.setMaxLength(PROFILE_NAME_MAX_LENGTH)
         self.name_edit.setPlaceholderText("Название профиля")
         self.name_edit.setAccessibleName("Название профиля")
-        self.name_edit.setFixedHeight(30)
+        self.name_edit.setFixedHeight(DIALOG_BUTTON_HEIGHT)
         self.name_edit.textChanged.connect(self._clear_error)
         self.name_edit.returnPressed.connect(self._on_save_clicked)
         identity.addWidget(self.name_edit, 1)
@@ -2734,9 +2955,9 @@ class ProfileEditorDialog(CenteredDialog):
         self.launch_count_label.setObjectName("profileSectionBadge")
         launch_header.addWidget(self.launch_count_label)
         launch_header.addStretch(1)
-        self.launch_pick_button = QPushButton("Выбрать приложения")
-        self.launch_pick_button.setObjectName("profilePickButton")
-        self.launch_pick_button.setFixedHeight(30)
+        self.launch_pick_button = dialog_button(
+            "Выбрать приложения", object_name="profilePickButton"
+        )
         self.launch_pick_button.clicked.connect(self._open_launch_picker)
         launch_header.addWidget(self.launch_pick_button)
         launch_layout.addLayout(launch_header)
@@ -2769,9 +2990,9 @@ class ProfileEditorDialog(CenteredDialog):
         self.close_count_label.setObjectName("profileSectionBadge")
         close_header.addWidget(self.close_count_label)
         close_header.addStretch(1)
-        self.close_pick_button = QPushButton("Выбрать приложения")
-        self.close_pick_button.setObjectName("profilePickButton")
-        self.close_pick_button.setFixedHeight(30)
+        self.close_pick_button = dialog_button(
+            "Выбрать приложения", object_name="profilePickButton"
+        )
         self.close_pick_button.clicked.connect(self._open_close_picker)
         close_header.addWidget(self.close_pick_button)
         close_layout.addLayout(close_header)
@@ -2780,7 +3001,7 @@ class ProfileEditorDialog(CenteredDialog):
         mode_row.setSpacing(6)
         self.close_mode_combo = QComboBox()
         self.close_mode_combo.setObjectName("profileModeCombo")
-        self.close_mode_combo.setFixedHeight(28)
+        self.close_mode_combo.setFixedHeight(DIALOG_BUTTON_HEIGHT)
         self.close_mode_combo.setAccessibleName("Режим закрытия при запуске")
         for value, label in PROFILE_CLOSE_MODE_LABELS:
             self.close_mode_combo.addItem(label, value)
@@ -2816,22 +3037,19 @@ class ProfileEditorDialog(CenteredDialog):
         self.preview_label.setVisible(False)
         main.addWidget(self.preview_label)
 
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
-        footer.addStretch(1)
-        self.cancel_button = QPushButton("Отмена")
+        footer = build_dialog_footer(main)
+        self.cancel_button = dialog_button("Отмена")
         self.cancel_button.clicked.connect(self.reject)
         footer.addWidget(self.cancel_button)
-        self.save_button = QPushButton("Сохранить")
-        self.save_button.setObjectName("primary")
+        self.save_button = dialog_button("Сохранить", primary=True)
         self.save_button.setDefault(True)
         self.save_button.clicked.connect(self._on_save_clicked)
         footer.addWidget(self.save_button)
-        main.addLayout(footer)
 
         self._build_color_menu()
         self._select_color(initial_color)
         self._refresh_summary()
+        apply_pointing_cursors(self)
         self.name_edit.setFocus()
 
     # ---------------------------------------------------------- цвет профиля
@@ -2917,6 +3135,8 @@ class ProfileEditorDialog(CenteredDialog):
             icon_cache=self._icon_cache,
             column_widths=self._small_column_widths,
             on_column_widths=self._handle_small_column_widths,
+            show_path=self._show_path,
+            show_checkboxes=self._show_checkboxes,
         )
         apply_dialog_size(picker, self._dialog_sizes, DIALOG_PROFILE_PICKER)
         result = picker.exec()
@@ -2947,6 +3167,8 @@ class ProfileEditorDialog(CenteredDialog):
             icon_cache=self._icon_cache,
             column_widths=self._small_column_widths,
             on_column_widths=self._handle_small_column_widths,
+            show_path=self._show_path,
+            show_checkboxes=self._show_checkboxes,
         )
         apply_dialog_size(picker, self._dialog_sizes, DIALOG_PROFILE_PICKER)
         result = picker.exec()
@@ -3381,6 +3603,14 @@ class AppTableModel(QAbstractTableModel):
             orientation == Qt.Orientation.Horizontal
             and 0 <= section < len(HEADERS)
         ):
+            if section == COLUMN_CHECK:
+                if role == Qt.ItemDataRole.DisplayRole:
+                    return ""
+                if role == Qt.ItemDataRole.TextAlignmentRole:
+                    return int(Qt.AlignmentFlag.AlignCenter)
+                if role == Qt.ItemDataRole.ToolTipRole:
+                    return HEADER_TOOLTIPS.get(section)
+                return None
             if role == Qt.ItemDataRole.DisplayRole:
                 return HEADERS[section]
             if role == Qt.ItemDataRole.ToolTipRole:
@@ -3941,6 +4171,10 @@ class AppTableView(QTableView):
     ) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
+        header = CenteredCheckHeader(Qt.Orientation.Horizontal, self)
+        header.check_column = COLUMN_CHECK
+        self.setHorizontalHeader(header)
         self.app_delegate = AppItemDelegate(self, icon_cache=icon_cache)
         self.setItemDelegate(self.app_delegate)
         self._icon_prewarm_timer = QTimer(self)
@@ -4169,6 +4403,17 @@ class AppTableView(QTableView):
             app.id, self.viewport().mapToGlobal(position), "row"
         )
 
+    def _set_current_keep_scroll(self, index: QModelIndex) -> None:
+        """Сделать строку текущей, не сдвигая горизонтальную и вертикальную прокрутку."""
+
+        horizontal = self.horizontalScrollBar().value()
+        vertical = self.verticalScrollBar().value()
+        self.setCurrentIndex(index)
+        if self.horizontalScrollBar().value() != horizontal:
+            self.horizontalScrollBar().setValue(horizontal)
+        if self.verticalScrollBar().value() != vertical:
+            self.verticalScrollBar().setValue(vertical)
+
     def _begin_row_toggle(
         self, index: QModelIndex, app: AppInfo, position: QPoint
     ) -> None:
@@ -4178,10 +4423,7 @@ class AppTableView(QTableView):
         # setCurrentIndex() прокручивает таблицу к строке, и место под
         # курсором «уезжает»: при протяжке это сбивает выбор. Возвращаем
         # прокрутку на место — строка и так видна, по ней только что нажали.
-        scroll = self.verticalScrollBar().value()
-        self.setCurrentIndex(index)
-        if self.verticalScrollBar().value() != scroll:
-            self.verticalScrollBar().setValue(scroll)
+        self._set_current_keep_scroll(index)
         self._anchor_id = app.id
         self._drag_active = True
         self._drag_moved = False
@@ -4227,7 +4469,7 @@ class AppTableView(QTableView):
                 pending.append(app.id)
         if pending:
             self.rows_range_toggled.emit(pending, target)
-        self.setCurrentIndex(index)
+        self._set_current_keep_scroll(index)
         return True
 
     def mousePressEvent(self, event: Any) -> None:
@@ -4248,7 +4490,7 @@ class AppTableView(QTableView):
                 # Кнопка «⋯» открывает меню строки и не трогает галочку.
                 if index.data(BUSY_ROLE):
                     return
-                self.setCurrentIndex(index)
+                self._set_current_keep_scroll(index)
                 self.row_menu_requested.emit(
                     app.id,
                     self.viewport().mapToGlobal(position),
@@ -4352,6 +4594,7 @@ class App(QMainWindow):
         self.setMinimumSize(MAIN_WINDOW_MIN_WIDTH, MAIN_WINDOW_MIN_HEIGHT)
 
         self._build_ui()
+        apply_pointing_cursors(self)
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(SEARCH_DEBOUNCE_MS)
@@ -4361,6 +4604,7 @@ class App(QMainWindow):
         self._counts_timer.setInterval(0)
         self._counts_timer.timeout.connect(self._update_counts)
         self._sync_profiles()
+        apply_pointing_cursors(self)
         application = QApplication.instance()
         if application is not None:
             # Клик мимо поиска снимает с него фокус: обычные QLabel/QFrame
@@ -4427,44 +4671,22 @@ class App(QMainWindow):
         top.addWidget(IconPlaque([self.history_back, self.history_forward]))
         top.addStretch(1)
 
-        # Поле поиска — капсула: лупа слева, внутри неё прозрачное поле ввода,
-        # крестик очистки справа. Кнопка «+» — отдельная круглая кнопка слева
-        # от капсулы; клик в любом месте капсулы (включая лупу и зазоры)
-        # переводит фокус в поле ввода.
-        self.search_field = QFrame()
-        self.search_field.setObjectName("searchField")
-        self.search_field.setProperty("focused", False)
+        # Поле поиска — общая капсула SearchField: лупа слева, поле ввода,
+        # своя SVG-кнопка очистки. Кнопка «+» — отдельная круглая кнопка
+        # слева от капсулы.
+        self.search_field = SearchField(
+            "Поиск: имя, путь, процесс…",
+            (
+                "Поиск по имени, исходному имени, пути и процессам.\n"
+                "Операторы: is:running, is:favorite, is:hidden, is:system.\n"
+                "Ctrl+F — перейти к поиску, Esc — очистить."
+            ),
+        )
         self.search_field.setFixedSize(SEARCH_FIELD_WIDTH, PLAQUE_HEIGHT)
-        self.search_field.setCursor(Qt.CursorShape.IBeamCursor)
-        search_layout = QHBoxLayout(self.search_field)
-        search_layout.setContentsMargins(10, 0, 4, 0)
-        search_layout.setSpacing(4)
-
-        self.search_icon = QLabel()
-        self.search_icon.setObjectName("searchIcon")
-        self.search_icon.setFixedSize(16, 16)
-        self.search_icon.setPixmap(icons.pixmap("search", ICON_MUTED, 14))
-        self.search_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.search_icon.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
-        )
-        search_layout.addWidget(
-            self.search_icon, 0, Qt.AlignmentFlag.AlignVCenter
-        )
-
-        self.search_edit = QLineEdit()
-        self.search_edit.setObjectName("searchInput")
-        self.search_edit.setPlaceholderText("Поиск: имя, путь, процесс…")
-        self.search_edit.setToolTip(
-            "Поиск по имени, исходному имени, пути и процессам.\n"
-            "Операторы: is:running, is:favorite, is:hidden, is:system.\n"
-            "Ctrl+F — перейти к поиску, Esc — очистить."
-        )
-        self.search_edit.setClearButtonEnabled(True)
+        self.search_icon = self.search_field.icon_label
+        self.search_edit = self.search_field.edit
         self.search_edit.textChanged.connect(self._on_search)
         self.search_edit.installEventFilter(self)
-        search_layout.addWidget(self.search_edit, 1)
-        self.search_field.installEventFilter(self)
         top.addWidget(self.search_field)
 
         self.add_button = round_icon_button(
@@ -5430,16 +5652,6 @@ class App(QMainWindow):
             elif event_type == QEvent.Type.Leave:
                 self.table.app_delegate.set_hover(-1, None)
 
-        search_field = getattr(self, "search_field", None)
-        if (
-            search_field is not None
-            and watched is search_field
-            and event.type() == QEvent.Type.MouseButtonPress
-            and event.button() == Qt.MouseButton.LeftButton
-        ):
-            self._focus_search_field()
-            return True
-
         search_edit = getattr(self, "search_edit", None)
         if search_edit is not None and watched is search_edit:
             if (
@@ -5450,10 +5662,6 @@ class App(QMainWindow):
                     self.search_edit.clear()
                 self.table.setFocus()
                 return True
-            if event.type() == QEvent.Type.FocusIn:
-                self._set_search_focus(True)
-            elif event.type() == QEvent.Type.FocusOut:
-                self._set_search_focus(False)
 
         if (
             event.type() == QEvent.Type.MouseButtonPress
@@ -5689,6 +5897,7 @@ class App(QMainWindow):
             add_button.clicked.connect(self._on_create_profile)
             self.profiles_layout.addWidget(add_button)
             self.profile_add_button = add_button
+        apply_pointing_cursors(self.profiles_plaque)
         self.profiles_plaque.updateGeometry()
 
     def _on_create_profile(self) -> None:
@@ -5762,6 +5971,7 @@ class App(QMainWindow):
                 launch_ids, close_ids, close_mode, running
             )
 
+        settings = self.controller.ui_settings()
         dialog = ProfileEditorDialog(
             self.controller.apps,
             profile=profile,
@@ -5774,6 +5984,8 @@ class App(QMainWindow):
             on_dialog_size=self._save_dialog_size,
             column_widths=self._small_column_widths(),
             on_column_widths=self._save_small_column_widths,
+            show_path=bool(settings.get("show_path", False)),
+            show_checkboxes=bool(settings.get("show_checkboxes", True)),
         )
         apply_dialog_size(
             dialog, self._ui_dialog_sizes(), DIALOG_PROFILE_EDITOR
@@ -5922,6 +6134,7 @@ class App(QMainWindow):
             self._refresh_running()
         current = self._current_app()
         scroll = self.table.verticalScrollBar().value()
+        horizontal = self.table.horizontalScrollBar().value()
         query = self.search_edit.text()
         if hasattr(self, "_search_timer"):
             self._search_timer.stop()
@@ -5959,7 +6172,7 @@ class App(QMainWindow):
         if not same_rows:
             self.model.set_apps(apps)
             self.table.schedule_icon_prewarm()
-            self._restore_current_and_scroll(current, scroll)
+            self._restore_current_and_scroll(current, scroll, horizontal)
             if fit_columns or (
                 was_empty and apps and self._columns_fit_pending
             ):
@@ -5973,10 +6186,15 @@ class App(QMainWindow):
         perf.measure("filter", started, detail=f"{len(apps)} visible")
 
     def _restore_current_and_scroll(
-        self, current: AppInfo | None, scroll: int
+        self,
+        current: AppInfo | None,
+        scroll: int,
+        horizontal: int | None = None,
     ) -> None:
-        """Вернуть текущую строку по id и позицию прокрутки после сортировки."""
+        """Вернуть текущую строку по id и позиции прокрутки после сортировки."""
 
+        if horizontal is None:
+            horizontal = self.table.horizontalScrollBar().value()
         if current is not None:
             row = self.model.app_row(current.id)
             if row is not None:
@@ -5986,6 +6204,8 @@ class App(QMainWindow):
             else:
                 self.table.setCurrentIndex(QModelIndex())
         self.table.verticalScrollBar().setValue(scroll)
+        if self.table.horizontalScrollBar().value() != horizontal:
+            self.table.horizontalScrollBar().setValue(horizontal)
 
     def _update_empty_state(self) -> None:
         """Заглушка, когда таблица пуста, поиск или фильтр ничего не нашли."""
@@ -7027,6 +7247,7 @@ class App(QMainWindow):
                 )
             return errors
 
+        settings = self.controller.ui_settings()
         dialog = RunningAppsDialog(
             self,
             self.controller.running_applications,
@@ -7035,6 +7256,8 @@ class App(QMainWindow):
             icon_cache=self._icon_cache,
             column_widths=self._small_column_widths(),
             on_column_widths=self._save_small_column_widths,
+            show_path=bool(settings.get("show_path", False)),
+            show_checkboxes=bool(settings.get("show_checkboxes", True)),
         )
         apply_dialog_size(
             dialog, self._ui_dialog_sizes(), DIALOG_RUNNING_APPS

@@ -2,6 +2,17 @@
 
 Действующие решения и причины. Полные правила — `AGENTS.md`, детали — `docs/ARCHITECTURE.md`. Отменённые решения — в конце, помечены «устарело».
 
+## 2026-12-27 — S4a: общий поиск, видимость колонок, курсоры, прокрутка, каркас диалогов
+
+- **`SearchField`** (`ui/widgets.py`): единая капсула `QFrame#searchField` с `QLabel#searchIcon`, `QLineEdit#searchInput` и собственной `QToolButton#searchClearButton` (SVG `x`, видна при непустом тексте). `setClearButtonEnabled(False)` — системный крестик не используется. Виджет сам следит за `focused` и фокусирует ввод по клику в капсулу. Используется в главном окне, `ProfileAppPickerDialog` и `RunningAppsDialog`; атрибуты `search_field`/`search_edit` сохранены для совместимости.
+- **Видимость колонок**: `CheckableTable.set_column_visibility(show_path, show_checkboxes)` скрывает колонки во view (`QHeaderView.setSectionHidden`), индексы модели не меняются; в таблицах выбора «Путь» по умолчанию скрыт. `App` передаёт настройки в `RunningAppsDialog` и `ProfileEditorDialog`, редактор — в `ProfileAppPickerDialog`. Флаг `_visibility_changing` не даёт скрытию сработать как ручному ресайзу.
+- **Заголовок «Выбор»**: во всех трёх моделях `DisplayRole` пуст, `DecorationRole` — нейтральная контурная иконка `checkbox.svg` (`ICON_MUTED`); сортировка и tooltip сохранены.
+- **Курсоры**: `apply_pointing_cursors()` ставит `PointingHand` на `QPushButton`/`QToolButton`/`QComboBox` (в главном окне, диалогах, капсулах); viewport таблиц и капсула поиска — `PointingHand`; `QLineEdit` — `IBeam`.
+- **Горизонтальная прокрутка**: `AppTableView._set_current_keep_scroll()` сохраняет обе полосы вокруг `setCurrentIndex`; `_apply_filter`/`_restore_current_and_scroll` возвращают и горизонтальную позицию; `CheckableTable._on_model_reset` сохраняет её вокруг подгонки колонок. Причина сдвига — прокрутка `QTableView.scrollTo` к текущему индексу/изменение ширин.
+- **Каркас диалогов**: `build_dialog_layout`, `build_dialog_footer`, `dialog_button` (единая высота `DIALOG_BUTTON_HEIGHT = 34`, курсор-палец) применены к настройкам, редактору, пикеру и окну запущенных; поля названия/режима редактора тоже 34 px, кнопка цвета остаётся 30 px.
+- **Проверка**: `py_compile`, `S4aComponentsTest` (12), целевые и классовые GUI-тесты; доки `docs/UI.md`, `docs/ARCHITECTURE.md`, `README.md`; память обновлена.
+- **Follow-up S4a (2026-12-27)**: `FocusCursorLineEdit` — палец при наведении, `IBeam` только у поля в фокусе (поиск, имя профиля); в пикере/окне запущенных начальный фокус на таблице (`CenteredDialog.initial_focus_widget`), поиск не активируется сам; `SearchFocusDismisser` снимает фокус с поиска при клике в любом другом месте диалога и отдаёт его таблице; `CenteredCheckHeader` рисует иконку чекбокса ровно по центру заголовка «Выбор» (иконка убрана из `DecorationRole` модели, рисует заголовок).
+
 ## 2026-12-27 — S3: умолчания оформления, `dialog_sizes`, схема 8
 
 - **Умолчания**: окно 1280×720, ширины колонок 50/120/320/600, `column_widths_custom=true`; `show_path=false`, `filters_open=false`, `details_open=false`; лимиты сторон диалогов 200…4000 px. В таблицах выбора колонка «Выбор» — 50 px (`CHECK_COLUMN_WIDTH`); малые таблицы по умолчанию получают стандартные ширины `SMALL_COLUMN_WIDTH_DEFAULTS` (50/200/440, «Окно» 240) с перетаскиванием и подгонкой по двойному клику. **Единый источник правды** — `storage.py` (окно, колонки, диалоги, малые таблицы); `controller.py` реэкспортирует константы, `gui_qt.py` импортирует их оттуда (инвариант: gui_qt не импортирует storage).

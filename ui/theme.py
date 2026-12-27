@@ -230,6 +230,21 @@ QSS = """
         selection-background-color: %(accent_soft)s;
         selection-color: %(text)s;
     }
+    QToolButton#searchClearButton {
+        background: transparent;
+        border: none;
+        border-radius: 12px;
+        padding: 0;
+    }
+    QToolButton#searchClearButton:hover {
+        background: %(surface_hover)s;
+    }
+    QToolButton#searchClearButton:pressed {
+        background: %(surface_pressed)s;
+    }
+    QToolButton#searchClearButton:disabled {
+        background: transparent;
+    }
     QToolButton#searchAddButton {
         background: transparent;
         border: none;

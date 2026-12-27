@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPushButton,
     QStyleOptionViewItem,
 )
 
@@ -76,6 +77,7 @@ from gui_qt import (  # noqa: E402
     APP_ICON_SIZE,
     APP_ICON_SLOT,
     APP_ROLE,
+    ASSETS_DIR,
     BOTTOM_BAR_HEIGHT,
     BUSY_ROLE,
     CHECK_BOX_SIZE,
@@ -86,6 +88,7 @@ from gui_qt import (  # noqa: E402
     COLUMN_STATUS,
     COMMAND_BUTTON_HEIGHT,
     COMMAND_PLAQUE_HEIGHT,
+    DIALOG_BUTTON_HEIGHT,
     DETAILS_HEAD_HEIGHT,
     DETAILS_POPUP_GAP,
     DETAILS_POPUP_HEIGHT,
@@ -101,6 +104,7 @@ from gui_qt import (  # noqa: E402
     POPUP_ANIMATION_MS,
     PROFILE_TABLE_CHECK,
     PROFILE_TABLE_FILLER,
+    PROFILE_TABLE_HEADERS,
     PROFILE_TABLE_NAME,
     PROFILE_TABLE_PATH,
     RUNNING_ROLE,
@@ -119,6 +123,7 @@ from gui_qt import (  # noqa: E402
     App,
     AppTableModel,
     AppTableView,
+    CenteredCheckHeader,
     HISTORY_LIMIT,
     ProfileAppPickerDialog,
     ProfileEditorDialog,
@@ -141,7 +146,11 @@ from gui_qt import (  # noqa: E402
 from ui import theme  # noqa: E402
 from ui.widgets import PROFILE_CHIP_HEIGHT, ProfileChip as ProfileChipWidget  # noqa: E402
 from ui.app_icons import AppIconCache  # noqa: E402
-from ui.widgets import PLAQUE_HEIGHT, ROUND_BUTTON_SIZE  # noqa: E402
+from ui.widgets import (  # noqa: E402
+    PLAQUE_HEIGHT,
+    ROUND_BUTTON_SIZE,
+    SearchField,
+)
 
 
 class FakeController:
@@ -1557,10 +1566,15 @@ class GuiQtTest(unittest.TestCase):
         top = self.window.centralWidget().layout().itemAt(0).layout()
         self.assertIsNot(self.window.add_button.parent(), field)
         self.assertIs(self.window.refresh_button.parent(), self.window.bottom_bar)
+        self.assertIsInstance(self.window.search_field, SearchField)
         self.assertEqual(self.window.search_icon.objectName(), "searchIcon")
         self.assertFalse(self.window.search_icon.pixmap().isNull())
         self.assertEqual(self.window.search_edit.objectName(), "searchInput")
-        self.assertTrue(self.window.search_edit.isClearButtonEnabled())
+        self.assertFalse(self.window.search_edit.isClearButtonEnabled())
+        self.assertEqual(
+            self.window.search_field.clear_button.objectName(),
+            "searchClearButton",
+        )
         self.assertLess(
             layout.indexOf(self.window.search_icon),
             layout.indexOf(self.window.search_edit),
@@ -1569,11 +1583,15 @@ class GuiQtTest(unittest.TestCase):
             layout.indexOf(self.window.search_edit),
             -1,
         )
+        self.assertGreater(
+            layout.indexOf(self.window.search_field.clear_button),
+            layout.indexOf(self.window.search_edit),
+        )
         self.assertLess(
             top.indexOf(self.window.add_button),
             top.indexOf(self.window.search_field),
         )
-        self.assertEqual(layout.count(), 2)
+        self.assertEqual(layout.count(), 3)
         self.assertNotIn(self.window.add_button, [
             layout.itemAt(i).widget() for i in range(layout.count())
         ])
@@ -2159,11 +2177,24 @@ class GuiQtTest(unittest.TestCase):
         model = self.window.model
 
         expected = {
-            COLUMN_CHECK: "Выбор",
             COLUMN_STATUS: "Состояние",
             COLUMN_NAME: "Приложение",
             COLUMN_PATH: "Путь",
         }
+        self.assertEqual(
+            model.headerData(COLUMN_CHECK, Qt.Orientation.Horizontal), ""
+        )
+        self.assertIsInstance(
+            self.window.table.horizontalHeader(), CenteredCheckHeader
+        )
+        self.assertIn(
+            "Выбор",
+            model.headerData(
+                COLUMN_CHECK,
+                Qt.Orientation.Horizontal,
+                Qt.ItemDataRole.ToolTipRole,
+            ),
+        )
         for column, title in expected.items():
             with self.subTest(column=column):
                 self.assertEqual(
@@ -5888,7 +5919,10 @@ class RunningAppsDialogTest(unittest.TestCase):
                     )
                     for column in range(dialog.model.columnCount())
                 ],
-                list(RUNNING_TABLE_HEADERS),
+                [""] + list(RUNNING_TABLE_HEADERS[1:]),
+            )
+            self.assertIsInstance(
+                dialog.table.horizontalHeader(), CenteredCheckHeader
             )
             self.assertEqual(
                 dialog.table.columnWidth(RUNNING_TABLE_CHECK),
@@ -6613,6 +6647,8 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
         excluded_ids: Iterable[str] = (),
         excluded_hint: str = "",
         title: str = "Приложения для запуска",
+        show_path: bool = False,
+        show_checkboxes: bool = True,
     ) -> ProfileAppPickerDialog:
         return ProfileAppPickerDialog(
             apps if apps is not None else APPS,
@@ -6620,6 +6656,8 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
             checked_ids=checked_ids,
             excluded_ids=excluded_ids,
             excluded_hint=excluded_hint,
+            show_path=show_path,
+            show_checkboxes=show_checkboxes,
         )
 
     def test_defaults_search_and_clear(self) -> None:
@@ -6860,7 +6898,7 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
                 target=r"C:\Windows\System32\calc.exe",
             ),
         ]
-        picker = self.make_picker(apps)
+        picker = self.make_picker(apps, show_path=True)
         try:
             picker.resize(760, 520)
             picker.show()
@@ -6910,7 +6948,7 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
             picker.deleteLater()
 
     def test_last_real_column_has_body_separator_before_filler(self) -> None:
-        picker = self.make_picker()
+        picker = self.make_picker(show_path=True)
         try:
             picker.resize(760, 520)
             picker.show()
@@ -7117,11 +7155,15 @@ class FakeProfilePicker:
         icon_cache: Any = None,
         column_widths: dict[str, int] | None = None,
         on_column_widths: Any = None,
+        show_path: bool = False,
+        show_checkboxes: bool = True,
     ) -> None:
         self.apps = list(apps)
         self.icon_cache = icon_cache
         self.column_widths = dict(column_widths or {})
         self.on_column_widths = on_column_widths
+        self.show_path = show_path
+        self.show_checkboxes = show_checkboxes
         self.title = title
         self.checked_ids = list(checked_ids)
         self.excluded_ids = list(excluded_ids)
@@ -7781,6 +7823,434 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertEqual(dialog.launch_ids, ["two"])
         finally:
             dialog.deleteLater()
+
+class S4aComponentsTest(unittest.TestCase):
+    def test_initial_focus_on_table_in_selection_dialogs(self) -> None:
+        for make in (self.make_picker, self.make_running):
+            dialog = make()
+            try:
+                with self.subTest(dialog=type(dialog).__name__):
+                    dialog.show()
+                    self.application.processEvents()
+                    self.assertTrue(dialog.table.hasFocus())
+                    self.assertFalse(dialog.search_edit.hasFocus())
+                    self.assertFalse(
+                        dialog.search_field.property("focused")
+                    )
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+
+    def test_click_outside_search_dismisses_focus_in_selection_dialogs(
+        self,
+    ) -> None:
+        for make in (self.make_picker, self.make_running):
+            dialog = make()
+            try:
+                with self.subTest(dialog=type(dialog).__name__):
+                    dialog.show()
+                    self.application.processEvents()
+                    dialog.search_edit.setFocus()
+                    self.application.processEvents()
+                    self.assertTrue(dialog.search_edit.hasFocus())
+                    QTest.mouseClick(
+                        dialog,
+                        Qt.MouseButton.LeftButton,
+                        pos=QPoint(4, 4),
+                    )
+                    self.application.processEvents()
+                    self.assertFalse(dialog.search_edit.hasFocus())
+                    self.assertTrue(dialog.table.hasFocus())
+                    self.assertFalse(
+                        dialog.search_field.property("focused")
+                    )
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+
+    def test_check_header_icon_is_centered_in_column(self) -> None:
+        window = self.make_window()
+        picker = self.make_picker()
+        running = self.make_running()
+        window.show()
+        picker.show()
+        running.show()
+        self.application.processEvents()
+        target = QColor(theme.ICON_MUTED)
+        try:
+            for owner, check_column in (
+                (window, COLUMN_CHECK),
+                (picker, PROFILE_TABLE_CHECK),
+                (running, RUNNING_TABLE_CHECK),
+            ):
+                with self.subTest(owner=type(owner).__name__):
+                    table = owner.table
+                    header = table.horizontalHeader()
+                    width = table.columnWidth(check_column)
+                    image = header.grab().toImage()
+                    xs: list[int] = []
+                    for y in range(2, header.height() - 2):
+                        for x in range(2, width - 2):
+                            color = image.pixelColor(x, y)
+                            if (
+                                abs(color.red() - target.red()) < 25
+                                and abs(color.green() - target.green()) < 25
+                                and abs(color.blue() - target.blue()) < 25
+                            ):
+                                xs.append(x)
+                    self.assertTrue(xs)
+                    self.assertLessEqual(
+                        abs((min(xs) + max(xs)) / 2 - width / 2), 1.5
+                    )
+        finally:
+            for owner in (window, picker, running):
+                owner.close()
+                owner.deleteLater()
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def make_window(self, ui: dict[str, Any] | None = None) -> App:
+        controller = FakeController(APPS)
+        if ui:
+            controller.settings["ui"] = dict(ui)
+        window = App(controller)  # type: ignore[arg-type]
+        window._apply_filter()
+        return window
+
+    def make_picker(self, **kwargs: Any) -> ProfileAppPickerDialog:
+        return ProfileAppPickerDialog(
+            APPS, title="Приложения для запуска", **kwargs
+        )
+
+    def make_running(self, **kwargs: Any) -> RunningAppsDialog:
+        return RunningAppsDialog(
+            None,
+            lambda: list(RUNNING),
+            lambda _path, _args: False,
+            lambda _apps: [],
+            **kwargs,
+        )
+
+    def test_shared_search_field_and_svg_clear_button(self) -> None:
+        window = self.make_window()
+        picker = self.make_picker()
+        running = self.make_running()
+        try:
+            for owner in (window, picker, running):
+                with self.subTest(owner=type(owner).__name__):
+                    field = owner.search_field
+                    self.assertIsInstance(field, SearchField)
+                    self.assertEqual(field.objectName(), "searchField")
+                    self.assertIs(owner.search_edit, field.edit)
+                    self.assertEqual(field.edit.objectName(), "searchInput")
+                    self.assertFalse(field.edit.isClearButtonEnabled())
+                    self.assertEqual(
+                        field.clear_button.objectName(),
+                        "searchClearButton",
+                    )
+                    self.assertFalse(field.clear_button.icon().isNull())
+                    self.assertTrue(field.clear_button.isHidden())
+                    field.edit.setText("query")
+                    self.application.processEvents()
+                    self.assertFalse(field.clear_button.isHidden())
+                    field.clear_button.click()
+                    self.assertEqual(field.edit.text(), "")
+                    self.assertTrue(field.clear_button.isHidden())
+            self.assertTrue((ASSETS_DIR / "checkbox.svg").is_file())
+        finally:
+            window.close()
+            window.deleteLater()
+            for dialog in (picker, running):
+                dialog.close()
+                dialog.deleteLater()
+
+    def test_pointing_cursor_on_rows_capsules_and_buttons(self) -> None:
+        window = self.make_window()
+        picker = self.make_picker()
+        editor = ProfileEditorDialog(APPS)
+        running = self.make_running()
+        try:
+            window.show()
+            self.application.processEvents()
+            pointer = Qt.CursorShape.PointingHandCursor
+            ibeam = Qt.CursorShape.IBeamCursor
+            self.assertEqual(
+                window.table.viewport().cursor().shape(), pointer
+            )
+            self.assertEqual(window.search_field.cursor().shape(), pointer)
+            self.assertEqual(window.search_edit.cursor().shape(), pointer)
+            window.search_edit.setFocus()
+            self.application.processEvents()
+            self.assertEqual(window.search_edit.cursor().shape(), ibeam)
+            window.table.setFocus()
+            self.application.processEvents()
+            self.assertEqual(window.search_edit.cursor().shape(), pointer)
+            for button in (
+                window.start_button,
+                window.stop_button,
+                window.filters_button,
+                window.clear_selection_button,
+                window.settings_button,
+                window.filter_clear_chip,
+            ):
+                self.assertEqual(button.cursor().shape(), pointer)
+            self.assertEqual(picker.table.viewport().cursor().shape(), pointer)
+            self.assertEqual(picker.cancel_button.cursor().shape(), pointer)
+            self.assertEqual(picker.search_edit.cursor().shape(), pointer)
+            self.assertEqual(editor.name_edit.cursor().shape(), pointer)
+            editor.show()
+            self.application.processEvents()
+            self.assertEqual(editor.name_edit.cursor().shape(), ibeam)
+            self.assertEqual(
+                editor.save_button.cursor().shape(), pointer
+            )
+            self.assertEqual(
+                running.table.viewport().cursor().shape(), pointer
+            )
+        finally:
+            for owner in (window, picker, editor, running):
+                owner.close()
+                owner.deleteLater()
+
+    def test_check_header_uses_neutral_icon_in_all_tables(self) -> None:
+        window = self.make_window()
+        picker = self.make_picker()
+        running = self.make_running()
+        try:
+            for owner, model, check_column in (
+                (window, window.model, COLUMN_CHECK),
+                (picker, picker.model, PROFILE_TABLE_CHECK),
+                (running, running.model, RUNNING_TABLE_CHECK),
+            ):
+                with self.subTest(model=type(model).__name__):
+                    self.assertEqual(
+                        model.headerData(
+                            check_column, Qt.Orientation.Horizontal
+                        ),
+                        "",
+                    )
+                    self.assertIsInstance(
+                        owner.table.horizontalHeader(),
+                        CenteredCheckHeader,
+                    )
+            picker.table._on_header_clicked(PROFILE_TABLE_CHECK)
+            self.assertEqual(picker.model.sort_key, "check")
+            picker.table._on_header_clicked(PROFILE_TABLE_CHECK)
+            self.assertFalse(picker.model.sort_descending)
+        finally:
+            for owner in (window, picker, running):
+                owner.close()
+                owner.deleteLater()
+
+    def test_selection_tables_hide_path_and_checkboxes_by_view(self) -> None:
+        picker = self.make_picker()
+        running = self.make_running()
+        try:
+            for dialog, columns in (
+                (picker, len(PROFILE_TABLE_HEADERS)),
+                (running, len(RUNNING_TABLE_HEADERS)),
+            ):
+                with self.subTest(dialog=type(dialog).__name__):
+                    self.assertEqual(dialog.model.columnCount(), columns)
+                    self.assertEqual(
+                        dialog.table.horizontalHeader().count(), columns
+                    )
+                    self.assertTrue(
+                        dialog.table.isColumnHidden(
+                            dialog.table.path_column
+                        )
+                    )
+                    self.assertFalse(
+                        dialog.table.isColumnHidden(
+                            dialog.table.check_column
+                        )
+                    )
+                    dialog.table.set_column_visibility(
+                        show_path=True, show_checkboxes=False
+                    )
+                    self.assertFalse(
+                        dialog.table.isColumnHidden(
+                            dialog.table.path_column
+                        )
+                    )
+                    self.assertTrue(
+                        dialog.table.isColumnHidden(
+                            dialog.table.check_column
+                        )
+                    )
+                    self.assertEqual(dialog.model.columnCount(), columns)
+        finally:
+            for dialog in (picker, running):
+                dialog.close()
+                dialog.deleteLater()
+
+    def test_row_click_still_toggles_with_hidden_checkbox(self) -> None:
+        picker = self.make_picker(show_checkboxes=False)
+        running = self.make_running(show_checkboxes=False)
+        try:
+            picker.show()
+            running.show()
+            self.application.processEvents()
+            for dialog, expected_name in (
+                (picker, "Chrome"),
+                (running, "Chrome"),
+            ):
+                model = dialog.model
+                item_at = getattr(model, "item_at", None) or model.app_at
+                row = next(
+                    index
+                    for index in range(model.rowCount())
+                    if item_at(index).name == expected_name
+                )
+                table = dialog.table
+                rect = table.visualRect(model.index(row, 1))
+                self.assertFalse(rect.isEmpty())
+                QTest.mouseClick(
+                    table.viewport(),
+                    Qt.MouseButton.LeftButton,
+                    pos=rect.center(),
+                )
+                self.application.processEvents()
+                self.assertTrue(model.is_row_checked(row))
+        finally:
+            for dialog in (picker, running):
+                dialog.close()
+                dialog.deleteLater()
+
+    def test_profile_editor_forwards_visibility_to_picker(self) -> None:
+        dialog = ProfileEditorDialog(
+            APPS, show_path=True, show_checkboxes=False
+        )
+        created: list[Any] = []
+
+        class Picker(FakeProfilePicker):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                self.picked = []
+                created.append(self)
+
+        try:
+            with patch("gui_qt.ProfileAppPickerDialog", Picker):
+                dialog._open_launch_picker()
+            self.assertEqual(len(created), 1)
+            self.assertTrue(created[0].show_path)
+            self.assertFalse(created[0].show_checkboxes)
+        finally:
+            dialog.deleteLater()
+
+    def test_main_horizontal_scroll_stable_on_click_and_update(self) -> None:
+        window = self.make_window({"show_path": True})
+        window.resize(760, 560)
+        window.show()
+        self.application.processEvents()
+        table = window.table
+        table.setColumnWidth(COLUMN_CHECK, 50)
+        table.setColumnWidth(COLUMN_STATUS, 200)
+        table.setColumnWidth(COLUMN_NAME, 300)
+        table.setColumnWidth(COLUMN_PATH, 300)
+        self.application.processEvents()
+        bar = table.horizontalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        bar.setValue(min(120, bar.maximum()))
+        self.application.processEvents()
+        expected = bar.value()
+        self.assertGreater(expected, 0)
+        try:
+            row = window.model.app_row("two")
+            assert row is not None
+            cell = table.visualRect(
+                window.model.index(row, COLUMN_NAME)
+            )
+            self.assertFalse(cell.isEmpty())
+            QTest.mouseClick(
+                table.viewport(),
+                Qt.MouseButton.LeftButton,
+                pos=cell.center(),
+            )
+            self.application.processEvents()
+            self.assertEqual(bar.value(), expected)
+            window._update_counts()
+            window.model.refresh_checks(["two"])
+            self.application.processEvents()
+            self.assertEqual(bar.value(), expected)
+            window._apply_filter(sort=False)
+            self.application.processEvents()
+            self.assertEqual(bar.value(), expected)
+        finally:
+            window.close()
+            window.deleteLater()
+
+    def test_selection_tables_horizontal_scroll_stable_on_click(self) -> None:
+        picker = self.make_picker(show_path=True)
+        running = self.make_running(show_path=True)
+        try:
+            picker.resize(620, 420)
+            running.resize(620, 420)
+            picker.show()
+            running.show()
+            self.application.processEvents()
+            for dialog, path_column in (
+                (picker, PROFILE_TABLE_PATH),
+                (running, RUNNING_TABLE_PATH),
+            ):
+                with self.subTest(dialog=type(dialog).__name__):
+                    table = dialog.table
+                    model = dialog.model
+                    table.setColumnWidth(0, 50)
+                    table.setColumnWidth(1, 300)
+                    table.setColumnWidth(path_column, 420)
+                    self.application.processEvents()
+                    bar = table.horizontalScrollBar()
+                    self.assertGreater(bar.maximum(), 0)
+                    bar.setValue(min(40, bar.maximum()))
+                    self.application.processEvents()
+                    expected = bar.value()
+                    row = 0
+                    cell = table.visualRect(model.index(row, 1))
+                    self.assertFalse(cell.isEmpty())
+                    QTest.mouseClick(
+                        table.viewport(),
+                        Qt.MouseButton.LeftButton,
+                        pos=cell.center(),
+                    )
+                    self.application.processEvents()
+                    self.assertEqual(bar.value(), expected)
+        finally:
+            for dialog in (picker, running):
+                dialog.close()
+                dialog.deleteLater()
+
+    def test_dialog_footer_buttons_share_height(self) -> None:
+        picker = self.make_picker()
+        editor = ProfileEditorDialog(APPS)
+        running = self.make_running()
+        settings = SettingsDialog({})
+        try:
+            for dialog in (picker, editor, running, settings):
+                for button in dialog.findChildren(QPushButton):
+                    if button.objectName() in (
+                        "primary",
+                        "",
+                    ) and button.text() in (
+                        "Отмена",
+                        "Сохранить",
+                        "Добавить",
+                        "Закрыть",
+                        "Обновить список",
+                        "Сбросить оформление к умолчаниям",
+                    ):
+                        self.assertEqual(
+                            button.height(),
+                            DIALOG_BUTTON_HEIGHT,
+                            button.text(),
+                        )
+        finally:
+            for dialog in (picker, editor, running, settings):
+                dialog.close()
+                dialog.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

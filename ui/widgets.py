@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPushButton,
@@ -53,7 +54,141 @@ def round_icon_button(icon: QIcon, tooltip: str) -> QToolButton:
     button.setIconSize(QSize(BUTTON_ICON_SIZE, BUTTON_ICON_SIZE))
     button.setFixedSize(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
     button.setToolTip(tooltip)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
     return button
+
+
+SEARCH_CLEAR_BUTTON_SIZE = 24
+
+
+class FocusCursorLineEdit(QLineEdit):
+    """Поле ввода: при наведении палец, ``IBeam`` — только в активном поле."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.installEventFilter(self)
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:
+        if watched is self:
+            if event.type() == QEvent.Type.FocusIn:
+                self.setCursor(Qt.CursorShape.IBeamCursor)
+            elif event.type() == QEvent.Type.FocusOut:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+        return super().eventFilter(watched, event)
+
+
+class SearchField(QFrame):
+    """Общая капсула поиска: лупа, поле ввода и своя SVG-кнопка очистки.
+
+    Крестик — иконка ``x`` из ``assets/icons``, а не системный
+    ``setClearButtonEnabled``: так он одинаково выглядит на всех таблицах
+    и в диалогах. Капсула показывает фокус и переводит его в поле по клику
+    в любом месте; само поле ввода оставляет курсор ``IBeam``.
+    """
+
+    def __init__(
+        self,
+        placeholder: str = "",
+        tooltip: str = "",
+        parent: QWidget | None = None,
+        *,
+        object_name: str = "searchInput",
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("searchField")
+        self.setProperty("focused", False)
+        self.setFixedHeight(PLAQUE_HEIGHT)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 0, 4, 0)
+        layout.setSpacing(4)
+
+        self.icon_label = QLabel()
+        self.icon_label.setObjectName("searchIcon")
+        self.icon_label.setFixedSize(16, 16)
+        self.icon_label.setPixmap(
+            icons.pixmap("search", theme.ICON_MUTED, 14)
+        )
+        self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.icon_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        layout.addWidget(
+            self.icon_label, 0, Qt.AlignmentFlag.AlignVCenter
+        )
+
+        self.edit = FocusCursorLineEdit()
+        self.edit.setObjectName(object_name)
+        self.edit.setPlaceholderText(placeholder)
+        if tooltip:
+            self.edit.setToolTip(tooltip)
+        self.edit.setClearButtonEnabled(False)
+        self.edit.installEventFilter(self)
+        layout.addWidget(self.edit, 1)
+
+        self.clear_button = QToolButton()
+        self.clear_button.setObjectName("searchClearButton")
+        self.clear_button.setIcon(
+            icons.icon(
+                "x",
+                theme.ICON_TEXT,
+                12,
+                disabled_color=theme.ICON_DISABLED,
+            )
+        )
+        self.clear_button.setIconSize(QSize(12, 12))
+        self.clear_button.setFixedSize(
+            SEARCH_CLEAR_BUTTON_SIZE, SEARCH_CLEAR_BUTTON_SIZE
+        )
+        self.clear_button.setToolTip("Очистить поиск")
+        self.clear_button.setAccessibleName("Очистить поиск")
+        self.clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clear_button.setVisible(False)
+        self.clear_button.clicked.connect(self.clear)
+        layout.addWidget(
+            self.clear_button, 0, Qt.AlignmentFlag.AlignVCenter
+        )
+
+        self.edit.textChanged.connect(self._on_text_changed)
+        self.installEventFilter(self)
+
+    def text(self) -> str:
+        return self.edit.text()
+
+    def clear(self) -> None:
+        self.edit.clear()
+
+    def _on_text_changed(self, text: str) -> None:
+        self.clear_button.setVisible(bool(text))
+
+    def _set_focused(self, focused: bool) -> None:
+        if bool(self.property("focused")) == focused:
+            return
+        self.setProperty("focused", focused)
+        style = self.style()
+        if style is not None:
+            style.unpolish(self)
+            style.polish(self)
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:
+        if watched is self.edit:
+            if event.type() == QEvent.Type.FocusIn:
+                self._set_focused(True)
+            elif event.type() == QEvent.Type.FocusOut:
+                self._set_focused(False)
+        elif watched is self:
+            if (
+                event.type() == QEvent.Type.MouseButtonPress
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                self.edit.setFocus(Qt.FocusReason.MouseFocusReason)
+                return True
+        return super().eventFilter(watched, event)
 
 
 class IconPlaque(QFrame):
@@ -82,6 +217,7 @@ class IconPlaque(QFrame):
         for button in buttons:
             button.setObjectName("roundIconButton")
             button.setFixedSize(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             layout.addWidget(button)
         self.setFixedHeight(PLAQUE_HEIGHT)
 
@@ -100,6 +236,7 @@ class ProfileChip(QPushButton):
         self.setObjectName("profileChip")
         self.setAccessibleName(name)
         self.setFixedHeight(PROFILE_CHIP_HEIGHT)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(9, 0, 9, 0)
         layout.setSpacing(6)
@@ -158,6 +295,7 @@ class FilterChip(QPushButton):
         self.setObjectName("filterChip")
         self.setCheckable(True)
         self.setAccessibleName(caption)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
@@ -218,6 +356,7 @@ class FilterClearChip(QPushButton):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("filterClearChip")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName("Сбросить фильтр и скрыть чипы")
         self.setToolTip("Сбросить фильтр и скрыть полосу чипов")
         self.setIcon(icons.icon("x", theme.ICON_TEXT, 14))
