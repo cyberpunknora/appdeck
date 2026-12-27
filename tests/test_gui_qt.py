@@ -7825,6 +7825,35 @@ class ProfileEditorDialogTest(unittest.TestCase):
             dialog.deleteLater()
 
 class S4aComponentsTest(unittest.TestCase):
+    def test_profile_editor_name_field_focus_and_cursor(self) -> None:
+        dialog = ProfileEditorDialog(APPS)
+        try:
+            dialog.show()
+            self.application.processEvents()
+            self.assertFalse(dialog.name_edit.hasFocus())
+            pointer = Qt.CursorShape.PointingHandCursor
+            ibeam = Qt.CursorShape.IBeamCursor
+            self.assertEqual(
+                dialog.name_edit.cursor().shape(), pointer
+            )
+            dialog.name_edit.setFocus()
+            self.application.processEvents()
+            self.assertTrue(dialog.name_edit.hasFocus())
+            self.assertEqual(dialog.name_edit.cursor().shape(), ibeam)
+            QTest.mouseClick(
+                dialog,
+                Qt.MouseButton.LeftButton,
+                pos=QPoint(4, 4),
+            )
+            self.application.processEvents()
+            self.assertFalse(dialog.name_edit.hasFocus())
+            self.assertEqual(
+                dialog.name_edit.cursor().shape(), pointer
+            )
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+
     def test_initial_focus_on_table_in_selection_dialogs(self) -> None:
         for make in (self.make_picker, self.make_running):
             dialog = make()
@@ -8001,6 +8030,9 @@ class S4aComponentsTest(unittest.TestCase):
             self.assertEqual(picker.search_edit.cursor().shape(), pointer)
             self.assertEqual(editor.name_edit.cursor().shape(), pointer)
             editor.show()
+            self.application.processEvents()
+            self.assertEqual(editor.name_edit.cursor().shape(), pointer)
+            editor.name_edit.setFocus()
             self.application.processEvents()
             self.assertEqual(editor.name_edit.cursor().shape(), ibeam)
             self.assertEqual(

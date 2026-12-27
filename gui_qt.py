@@ -932,19 +932,22 @@ class CenteredDialog(QDialog):
             )
 
 
-class SearchFocusDismisser(QObject):
-    """Клик мимо поля поиска в диалоге снимает с него фокус в пользу таблицы."""
+class FieldFocusDismisser(QObject):
+    """Клик мимо поля в диалоге снимает с него фокус в пользу цели."""
 
     def __init__(
         self,
         root: QWidget,
-        search_field: SearchField,
-        table: QTableView,
+        field: QWidget,
+        target: QWidget,
+        *,
+        edit: QWidget | None = None,
     ) -> None:
         super().__init__(root)
         self.root = root
-        self.search_field = search_field
-        self.table = table
+        self.field = field
+        self.edit = edit if edit is not None else field
+        self.target = target
         application = QApplication.instance()
         if application is not None:
             application.installEventFilter(self)
@@ -954,17 +957,14 @@ class SearchFocusDismisser(QObject):
             event.type() == QEvent.Type.MouseButtonPress
             and isinstance(watched, QWidget)
             and self.root.isVisible()
-            and self.search_field.edit.hasFocus()
-            and (
-                watched is self.root
-                or self.root.isAncestorOf(watched)
-            )
+            and self.edit.hasFocus()
+            and (watched is self.root or self.root.isAncestorOf(watched))
             and not (
-                watched is self.search_field
-                or self.search_field.isAncestorOf(watched)
+                watched is self.field
+                or self.field.isAncestorOf(watched)
             )
         ):
-            self.table.setFocus()
+            self.target.setFocus()
         return False
 
 
@@ -1070,8 +1070,11 @@ class RunningAppsDialog(CenteredDialog):
 
         apply_pointing_cursors(self)
         self.initial_focus_widget = self.table
-        self._search_focus_dismisser = SearchFocusDismisser(
-            self, self.search_field, self.table
+        self._field_focus_dismisser = FieldFocusDismisser(
+            self,
+            self.search_field,
+            self.table,
+            edit=self.search_edit,
         )
         self.reload()
 
@@ -2781,8 +2784,11 @@ class ProfileAppPickerDialog(CenteredDialog):
         self.model.check_changed.connect(self._on_check_changed)
         apply_pointing_cursors(self)
         self.initial_focus_widget = self.table
-        self._search_focus_dismisser = SearchFocusDismisser(
-            self, self.search_field, self.table
+        self._field_focus_dismisser = FieldFocusDismisser(
+            self,
+            self.search_field,
+            self.table,
+            edit=self.search_edit,
         )
         self._update_count()
 
@@ -3050,7 +3056,11 @@ class ProfileEditorDialog(CenteredDialog):
         self._select_color(initial_color)
         self._refresh_summary()
         apply_pointing_cursors(self)
-        self.name_edit.setFocus()
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.initial_focus_widget = self
+        self._field_focus_dismisser = FieldFocusDismisser(
+            self, self.name_edit, self
+        )
 
     # ---------------------------------------------------------- цвет профиля
 
