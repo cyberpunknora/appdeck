@@ -19,6 +19,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import (  # noqa: E402
     QEvent,
+    QModelIndex,
     QPoint,
     QPointF,
     QRect,
@@ -116,8 +117,13 @@ from gui_qt import (  # noqa: E402
     RUNNING_TABLE_WINDOW,
     SELECTED_ROLE,
     SMALL_COLUMN_WIDTH_DEFAULTS,
+    ICON_ADMIN,
     ICON_DISABLED,
     ICON_FAVORITE,
+    ICON_HIDDEN,
+    ICON_LOCK,
+    ICON_MUTED,
+    ICON_RENAME,
     ICON_TEXT,
     DIALOG_SETTINGS,
     App,
@@ -2352,11 +2358,53 @@ class GuiQtTest(unittest.TestCase):
         keys = [
             action.data()
             for action in menu.actions()
-            if not action.isSeparator()
+            if not action.isSeparator() and action.data() is not None
         ]
         self.assertEqual(
             keys, [item.key for item in app_row_actions(APPS[0], False)]
         )
+
+    def test_row_menu_groups_are_separated(self) -> None:
+        self.window._apply_filter()
+        menu = self.window._row_menu(APPS[0])
+        self.addCleanup(menu.deleteLater)
+
+        layout = [
+            "separator"
+            if action.isSeparator()
+            else "header"
+            if action.data() is None
+            else str(action.data())
+            for action in menu.actions()
+        ]
+
+        self.assertEqual(
+            layout,
+            [
+                "header",
+                "separator",
+                "launch",
+                "separator",
+                "favorite",
+                "hidden",
+                "locked",
+                "run_as_admin",
+                "rename",
+                "separator",
+                "open_location",
+            ],
+        )
+
+    def test_row_menu_has_no_top_separator_line(self) -> None:
+        self.window._apply_filter()
+        menu = self.window._row_menu(APPS[0])
+        self.addCleanup(menu.deleteLater)
+
+        first = menu.actions()[0]
+        self.assertFalse(first.isSeparator())
+        label = first.defaultWidget()
+        self.assertEqual(label.objectName(), "menuHeader")
+        self.assertEqual(label.text(), "Блокнот")
 
 
 class FilterChipsTest(unittest.TestCase):
@@ -3101,6 +3149,34 @@ class SortTest(unittest.TestCase):
             self.window._sort, {"key": "status", "descending": True}
         )
 
+    def test_apps_event_does_not_resort_active_column(self) -> None:
+        sort_keys = (
+            COLUMN_CHECK,
+            COLUMN_STATUS,
+            COLUMN_NAME,
+            COLUMN_PATH,
+        )
+        for column in sort_keys:
+            with self.subTest(column=column):
+                self.window._on_header_clicked(column)
+                self._flush_sort()
+                before = list(self.window.visible_ids)
+                self.controller._replace_app("b", favorite=True)
+                self.window._mark_state_changed(("status",))
+                with patch.object(
+                    self.controller,
+                    "sort_apps",
+                    wraps=self.controller.sort_apps,
+                ) as sort_mock:
+                    self.window._handle_event(
+                        ControllerEvent("apps", self.controller.apps)
+                    )
+                    self.application.processEvents()
+                    sort_mock.assert_not_called()
+                self.assertEqual(self.window.visible_ids, before)
+                if column == COLUMN_STATUS:
+                    self.assertTrue(self.window._sort_stale)
+
     def test_empty_list_keeps_sort_setting(self) -> None:
         self.controller.apps = []
         self.window._apply_filter()
@@ -3264,8 +3340,10 @@ class SelectionAndHistoryTest(unittest.TestCase):
         self._select("a", "b")
         menu = self._menu("a")
         header = menu.actions()[0]
-        self.assertTrue(header.isSeparator())
-        self.assertEqual(header.text(), "Выделенные приложения: 2")
+        self.assertFalse(header.isSeparator())
+        label = header.defaultWidget()
+        self.assertEqual(label.objectName(), "menuHeader")
+        self.assertEqual(label.text(), "Выделенные приложения: 2")
         self.assertEqual(
             self._action(menu, "favorite").text(),
             "Добавить в избранное",
@@ -3282,7 +3360,9 @@ class SelectionAndHistoryTest(unittest.TestCase):
     def test_single_menu_header_is_app_name(self) -> None:
         self._select("a", "b")
         menu = self._menu("a", "more")
-        self.assertEqual(menu.actions()[0].text(), "Альфа")
+        header = menu.actions()[0]
+        self.assertFalse(header.isSeparator())
+        self.assertEqual(header.defaultWidget().text(), "Альфа")
         self.assertEqual(
             self._action(menu, "favorite").text(),
             "Добавить в избранное",
@@ -3430,6 +3510,7 @@ class SelectionAndHistoryTest(unittest.TestCase):
             self.controller.status_batches, [(("a",), "locked", True)]
         )
 
+        self.controller.selected_ids.clear()
         self._select("p")
         menu = self._menu("p")
         self.assertIsNone(
@@ -3441,6 +3522,21 @@ class SelectionAndHistoryTest(unittest.TestCase):
                 ),
                 None,
             )
+        )
+
+    def test_mass_menu_unlocks_user_locked_apps(self) -> None:
+        self.controller._replace_app("a", locked=True)
+        self.controller._replace_app("b", locked=True)
+        self._select("a", "b")
+        menu = self._menu("a")
+
+        locked = self._action(menu, "locked")
+        self.assertEqual(locked.text(), "Снять замок")
+        locked.trigger()
+
+        self.assertEqual(
+            self.controller.status_batches,
+            [(("a", "b"), "locked", False)],
         )
 
     def test_single_row_click_defers_settings_save(self) -> None:
@@ -4293,7 +4389,10 @@ class RowActionsTest(unittest.TestCase):
             [item.key for item in statuses],
             ["close", "favorite", "locked", "run_as_admin"],
         )
-        self.assertEqual(statuses[0].icon, "stop")
+        self.assertEqual(
+            [item.icon for item in statuses],
+            ["stop", "star-filled", "lock-filled", "shield-filled"],
+        )
         for status in statuses:
             self.assertIsNotNone(status.color, status.key)
 
@@ -4307,7 +4406,7 @@ class RowActionsTest(unittest.TestCase):
         statuses = app_status_actions(app, False)
 
         self.assertEqual([item.key for item in statuses], ["hidden"])
-        self.assertEqual(statuses[0].icon, "eye-off")
+        self.assertEqual(statuses[0].icon, "eye-off-filled")
 
     def test_actions_have_fixed_order(self) -> None:
         actions = app_row_actions(APPS[0], False)
@@ -4320,14 +4419,134 @@ class RowActionsTest(unittest.TestCase):
                 "hidden",
                 "locked",
                 "run_as_admin",
-                "open_location",
                 "rename",
+                "open_location",
             ],
         )
         self.assertEqual(actions[0].icon, "play")
-        self.assertEqual(actions[5].icon, "folder")
+        self.assertEqual(actions[-1].icon, "folder")
+        self.assertEqual(
+            [item.icon for item in actions[1:6]],
+            ["star", "eye-off", "lock", "shield", "pencil"],
+        )
         for action in actions:
-            self.assertIsNone(action.color, action.key)
+            if action.key in (
+                "favorite",
+                "hidden",
+                "locked",
+                "run_as_admin",
+                "rename",
+            ):
+                self.assertEqual(action.color, ICON_MUTED, action.key)
+            else:
+                self.assertIsNone(action.color, action.key)
+
+    def test_active_statuses_stay_as_mirror_actions(self) -> None:
+        app = AppInfo(
+            id="x",
+            name="X",
+            target=r"C:\x.exe",
+            favorite=True,
+            locked=True,
+            run_as_admin=True,
+        )
+        actions = {item.key: item for item in app_row_actions(app, False)}
+
+        favorite = actions["favorite"]
+        self.assertEqual(favorite.icon, "star-filled")
+        self.assertEqual(favorite.color, ICON_FAVORITE)
+        self.assertEqual(favorite.label, "Убрать из избранного")
+        admin = actions["run_as_admin"]
+        self.assertEqual(admin.icon, "shield-filled")
+        self.assertEqual(admin.color, ICON_ADMIN)
+        self.assertEqual(admin.label, "Не запускать от администратора")
+        locked = actions["locked"]
+        self.assertEqual(locked.icon, "lock-filled")
+        self.assertEqual(locked.color, ICON_LOCK)
+        self.assertEqual(locked.label, "Снять замок")
+        hidden = actions["hidden"]
+        self.assertEqual(hidden.icon, "eye-off")
+        self.assertEqual(hidden.color, ICON_MUTED)
+        self.assertEqual(hidden.label, "Скрыть")
+
+    def test_mass_actions_are_mirrored_aggregates(self) -> None:
+        favorite = AppInfo(
+            id="f",
+            name="F",
+            target=EXISTING_TARGET,
+            favorite=True,
+            hidden=True,
+        )
+        favorite_two = AppInfo(
+            id="f2",
+            name="F2",
+            target=EXISTING_TARGET,
+            favorite=True,
+            hidden=True,
+        )
+        actions = {
+            item.key: item
+            for item in mass_row_actions([favorite, favorite_two], set())
+        }
+
+        on = actions["favorite"]
+        self.assertEqual(on.label, "Убрать из избранного")
+        self.assertEqual(on.icon, "star-filled")
+        self.assertEqual(on.color, ICON_FAVORITE)
+        hidden = actions["hidden"]
+        self.assertEqual(hidden.label, "Показать")
+        self.assertEqual(hidden.icon, "eye-off-filled")
+        self.assertEqual(hidden.color, ICON_HIDDEN)
+
+        partial = {
+            item.key: item
+            for item in mass_row_actions([favorite, APPS[0]], set())
+        }
+        self.assertEqual(partial["favorite"].label, "Добавить в избранное")
+        self.assertEqual(partial["favorite"].icon, "star")
+        self.assertEqual(partial["favorite"].color, ICON_MUTED)
+        self.assertEqual(partial["hidden"].label, "Скрыть")
+        self.assertEqual(partial["hidden"].icon, "eye-off")
+        self.assertEqual(partial["hidden"].color, ICON_MUTED)
+
+        admin_a = AppInfo(
+            id="adm1",
+            name="A1",
+            target=EXISTING_TARGET,
+            run_as_admin=True,
+            locked=True,
+        )
+        admin_b = AppInfo(
+            id="adm2",
+            name="A2",
+            target=EXISTING_TARGET,
+            run_as_admin=True,
+            locked=True,
+        )
+        active = {
+            item.key: item for item in mass_row_actions([admin_a, admin_b], set())
+        }
+        self.assertEqual(
+            active["run_as_admin"].label,
+            "Не запускать от администратора",
+        )
+        self.assertEqual(active["run_as_admin"].icon, "shield-filled")
+        self.assertEqual(active["run_as_admin"].color, ICON_ADMIN)
+        self.assertEqual(active["locked"].label, "Снять замок")
+        self.assertEqual(active["locked"].icon, "lock-filled")
+        self.assertEqual(active["locked"].color, ICON_LOCK)
+
+        protected = AppInfo(
+            id="prot",
+            name="P",
+            target=EXISTING_TARGET,
+            protected=True,
+        )
+        mixed = mass_row_actions([protected, MANUAL_APP], set())
+        locked = next(item for item in mixed if item.key == "locked")
+        self.assertEqual(locked.label, "Заблокировать")
+        self.assertEqual(locked.icon, "lock")
+        self.assertEqual(locked.color, ICON_MUTED)
 
     def test_mass_actions_have_fixed_order(self) -> None:
         actions = mass_row_actions([APPS[0], MANUAL_APP], {"one"})
@@ -4378,21 +4597,7 @@ class RowActionsTest(unittest.TestCase):
             "open_location", [item.key for item in app_row_actions(APPS[0], False)]
         )
 
-    def test_active_status_leaves_actions(self) -> None:
-        app = AppInfo(
-            id="x",
-            name="X",
-            target=r"C:\x.exe",
-            favorite=True,
-            run_as_admin=True,
-        )
-        keys = [item.key for item in app_row_actions(app, False)]
-
-        self.assertNotIn("favorite", keys)
-        self.assertNotIn("run_as_admin", keys)
-        self.assertIn("hidden", keys)
-
-    def test_custom_name_moves_pencil_to_statuses(self) -> None:
+    def test_custom_name_mirrors_rename_as_reset(self) -> None:
         app = AppInfo(
             id="renamed",
             name="Своё имя",
@@ -4402,12 +4607,15 @@ class RowActionsTest(unittest.TestCase):
         )
 
         statuses = app_status_actions(app, False)
-        actions = [item.key for item in app_row_actions(app, False)]
+        actions = {item.key: item for item in app_row_actions(app, False)}
 
         self.assertEqual(statuses[-1].key, "rename")
-        self.assertEqual(statuses[-1].icon, "pencil")
+        self.assertEqual(statuses[-1].icon, "pencil-filled")
         self.assertIsNotNone(statuses[-1].color)
-        self.assertNotIn("rename", actions)
+        rename = actions["rename"]
+        self.assertEqual(rename.icon, "pencil-filled")
+        self.assertEqual(rename.color, ICON_RENAME)
+        self.assertEqual(rename.label, "Сбросить название")
 
     def test_launch_and_close_are_mutually_exclusive(self) -> None:
         stopped = [item.key for item in app_row_actions(APPS[0], False)]
@@ -4769,7 +4977,7 @@ class RowActionInteractionTest(unittest.TestCase):
             self.controller.status_changes, [("starred", "favorite", False)]
         )
 
-    def test_active_status_leaves_menu_actions(self) -> None:
+    def test_active_status_stays_as_mirror_menu_action(self) -> None:
         favorite_app = AppInfo(
             id="starred",
             name="Starred",
@@ -4790,16 +4998,24 @@ class RowActionInteractionTest(unittest.TestCase):
         ]
 
         self.assertEqual(status_keys, ["favorite"])
-        self.assertNotIn("favorite", menu_keys)
+        self.assertIn("favorite", menu_keys)
+        favorite = next(
+            item
+            for item in app_row_actions(favorite_app, False)
+            if item.key == "favorite"
+        )
+        self.assertEqual(favorite.icon, "star-filled")
+        self.assertEqual(favorite.label, "Убрать из избранного")
         self.assertEqual(
             menu_keys,
             [
                 "launch",
+                "favorite",
                 "hidden",
                 "locked",
                 "run_as_admin",
-                "open_location",
                 "rename",
+                "open_location",
             ],
         )
 
@@ -4819,6 +5035,62 @@ class RowActionInteractionTest(unittest.TestCase):
         self._click_more()
 
         self.assertEqual(captured, [])
+
+    def test_more_dots_show_only_on_hover(self) -> None:
+        table = self.window.table
+        delegate = table.app_delegate
+        index = self._index(COLUMN_NAME)
+        row = index.row()
+        other = self._index(COLUMN_NAME, "two")
+
+        delegate.set_hover(-1, None)
+        table.setCurrentIndex(index)
+        table.setFocus()
+        self.application.processEvents()
+        self.assertTrue(table.hasFocus())
+        self.assertFalse(delegate.more_button_visible(index))
+        self.assertFalse(delegate.more_button_visible(other))
+
+        delegate.set_hover(row, None)
+        self.assertTrue(delegate.more_button_visible(index))
+        self.assertFalse(delegate.more_button_visible(other))
+
+        delegate.set_hover(-1, None)
+        self.assertFalse(delegate.more_button_visible(index))
+
+        self.window.search_edit.setFocus()
+        self.application.processEvents()
+        self.assertFalse(table.hasFocus())
+        self.assertFalse(delegate.more_button_visible(index))
+
+    def test_more_dots_are_not_painted_without_hover(self) -> None:
+        table = self.window.table
+        delegate = table.app_delegate
+        index = self._index(COLUMN_NAME, "two")
+        table.setCurrentIndex(index)
+        table.setFocus()
+        self.window.search_edit.setFocus()
+        self.application.processEvents()
+        delegate.set_hover(-1, None)
+        self.application.processEvents()
+        rect = delegate.more_rect(index)
+        image = table.viewport().grab().toImage()
+        before = {
+            image.pixelColor(x, y).name()
+            for y in range(rect.top(), rect.bottom() + 1)
+            for x in range(rect.left(), rect.right() + 1)
+        }
+
+        delegate.set_hover(index.row(), "more")
+        self.application.processEvents()
+        table.viewport().grab()
+        image = table.viewport().grab().toImage()
+        after = {
+            image.pixelColor(x, y).name()
+            for y in range(rect.top(), rect.bottom() + 1)
+            for x in range(rect.left(), rect.right() + 1)
+        }
+        self.assertNotEqual(before, after)
 
     def test_hover_tracks_row_and_action(self) -> None:
         point = self._more_rect().center()
@@ -5140,7 +5412,7 @@ class RowActionInteractionTest(unittest.TestCase):
             self.controller.renames, [("one", "Из меню")]
         )
 
-    def test_active_pencil_reopens_editor_and_resets_when_empty(self) -> None:
+    def test_active_pencil_resets_name_directly(self) -> None:
         app = AppInfo(
             id="custom",
             name="Своё",
@@ -5152,18 +5424,10 @@ class RowActionInteractionTest(unittest.TestCase):
 
         self._click("rename", "custom")
 
-        editor = self.window.table.viewport().findChild(QLineEdit)
-        self.assertIsNotNone(editor)
-        assert editor is not None
-        self.assertTrue(editor.isVisible())
         self.assertEqual(self.controller.renames, [])
-        self.assertEqual(self.controller.reset_names, [])
-
-        editor.clear()
-        QTest.keyClick(editor, Qt.Key.Key_Return)
-        self.application.processEvents()
-
         self.assertEqual(self.controller.reset_names, ["custom"])
+        editor = self.window.table.viewport().findChild(QLineEdit)
+        self.assertTrue(editor is None or not editor.isVisible())
         delegate = self.window.table.app_delegate
         status_keys = [
             action.key
@@ -5179,6 +5443,28 @@ class RowActionInteractionTest(unittest.TestCase):
         ]
         self.assertNotIn("rename", status_keys)
         self.assertIn("rename", menu_keys)
+        self.assertFalse(current.custom_name)
+        self.assertEqual(current.name, "Исходное")
+
+    def test_menu_reset_name_action_resets_custom_name(self) -> None:
+        app = AppInfo(
+            id="custom",
+            name="Своё",
+            target=EXISTING_TARGET,
+            custom_name="Своё",
+            original_name="Исходное",
+        )
+        self._open([app])
+
+        self._menu_action("rename", "custom")
+
+        self.assertEqual(self.controller.renames, [])
+        self.assertEqual(self.controller.reset_names, ["custom"])
+        current = next(
+            item for item in self.window.model.apps if item.id == "custom"
+        )
+        self.assertEqual(current.name, "Исходное")
+        self.assertFalse(current.custom_name)
 
     def test_size_hint_matches_icon_rows(self) -> None:
         option = QStyleOptionViewItem()
@@ -6577,6 +6863,31 @@ class ProfileCapsuleTest(unittest.TestCase):
             self.assertEqual(actions["edit"].text(), "Редактировать")
             self.assertEqual(actions["duplicate"].text(), "Дублировать")
             self.assertEqual(actions["delete"].text(), "Удалить")
+
+            order = [
+                "separator"
+                if action.isSeparator()
+                else "header"
+                if action.data() is None
+                else str(action.data())
+                for action in menu.actions()
+            ]
+            self.assertEqual(
+                order,
+                [
+                    "header",
+                    "separator",
+                    "edit",
+                    "duplicate",
+                    "separator",
+                    "delete",
+                ],
+            )
+            header = menu.actions()[0]
+            self.assertFalse(header.isSeparator())
+            label = header.defaultWidget()
+            self.assertEqual(label.objectName(), "menuHeader")
+            self.assertEqual(label.text(), "Работа")
         finally:
             menu.deleteLater()
 

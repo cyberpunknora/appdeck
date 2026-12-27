@@ -161,7 +161,7 @@ QSS = """
         padding: 4px;
     }
     QMenu::item {
-        padding: 6px 28px 6px 10px;
+        padding: 7px 28px 7px 22px;
         border-radius: 4px;
         color: %(text)s;
     }
@@ -176,6 +176,12 @@ QSS = """
         height: 1px;
         background: %(border)s;
         margin: 4px 8px;
+    }
+    QLabel#menuHeader {
+        color: %(text_muted)s;
+        padding: 6px 10px 4px 10px;
+        font-weight: 600;
+        background: transparent;
     }
     QToolTip {
         background: %(surface_alt)s;

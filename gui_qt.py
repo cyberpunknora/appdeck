@@ -221,7 +221,7 @@ SORT_DEFAULTS = {"key": "name", "descending": True}
 
 # «Состояние» — активные статусы по центру ячейки, «•••» — кнопка меню
 # действий в правом краю ячейки названия. Отдельной колонки действий нет.
-ACTION_ICON_SIZE = 18
+ACTION_ICON_SIZE = 16
 ACTION_SPACING = 2
 ACTION_CELL_PADDING = 4
 ACTION_STEP = ACTION_ICON_SIZE + ACTION_SPACING
@@ -270,15 +270,24 @@ MASS_STATUS_ACTIONS = (
         ICON_FAVORITE,
     ),
     ("hidden", "Скрыть", "Показать", "eye-off", ICON_HIDDEN),
-    ("locked", "Защитить от закрытия", "Снять защиту", "lock", ICON_LOCK),
+    ("locked", "Заблокировать", "Снять замок", "lock", ICON_LOCK),
     (
         "run_as_admin",
         "Запускать от администратора",
-        "Запускать без прав администратора",
+        "Не запускать от администратора",
         "shield",
         ICON_ADMIN,
     ),
 )
+# Активное состояние зеркального переключателя рисуется закрашенной
+# цветной иконкой, неактивное — полой приглушённой.
+FILLED_STATUS_ICONS = {
+    "star": "star-filled",
+    "eye-off": "eye-off-filled",
+    "lock": "lock-filled",
+    "shield": "shield-filled",
+    "pencil": "pencil-filled",
+}
 # Сколько шагов истории статусов хранится для кнопок «Назад»/«Вперёд».
 HISTORY_LIMIT = 50
 
@@ -504,6 +513,13 @@ class RowAction:
     color: str | None = None
     enabled: bool = True
     destructive: bool = False
+    label: str = ""
+
+
+def filled_status_icon(icon: str) -> str:
+    """Закрашенный вариант иконки статуса для активного переключателя."""
+
+    return FILLED_STATUS_ICONS.get(icon, icon)
 
 
 def app_more_action() -> RowAction:
@@ -542,7 +558,7 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
         statuses.append(
             RowAction(
                 "favorite",
-                "star",
+                "star-filled",
                 "Убрать из избранного",
                 color=ICON_FAVORITE,
             )
@@ -551,7 +567,7 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
         statuses.append(
             RowAction(
                 "hidden",
-                "eye-off",
+                "eye-off-filled",
                 "Показать приложение",
                 color=ICON_HIDDEN,
             )
@@ -560,7 +576,7 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
         statuses.append(
             RowAction(
                 "locked",
-                "lock",
+                "lock-filled",
                 _lock_tooltip(app),
                 color=ICON_LOCK,
                 enabled=not app.protected,
@@ -570,7 +586,7 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
         statuses.append(
             RowAction(
                 "run_as_admin",
-                "shield",
+                "shield-filled",
                 "Запускается от имени администратора: переключить",
                 color=ICON_ADMIN,
             )
@@ -579,8 +595,8 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
         statuses.append(
             RowAction(
                 "rename",
-                "pencil",
-                f"Изменить название: «{app.name}»",
+                "pencil-filled",
+                "Сбросить название",
                 color=ICON_RENAME,
             )
         )
@@ -608,14 +624,12 @@ def _location_available(target: str) -> bool:
 
 
 def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
-    """Доступные действия строки для меню «⋯» и по правому клику.
+    """Действия строки для меню «⋯» и по правому клику.
 
-    Порядок: запуск или закрытие, избранное, скрытие, защита, админ,
-    расположение файла, переименование, удаление. Активированный статус
-    из меню исчезает: снять его можно повторным нажатием в колонке
-    «Состояние». Карандаш есть только у приложения без пользовательского
-    имени: после переименования он переезжает в «Состояние». Корзина есть
-    только у ручных незащищённых записей.
+    Порядок: запуск или закрытие | статусы (избранное, скрытие, замок,
+    админ, переименование) | открытие расположения, удаление. Статусы —
+    зеркальные переключатели: активный пункт снимает статус, неактивный
+    включает. Системно защищённый замок не предлагается снять.
     """
 
     actions: list[RowAction] = []
@@ -634,25 +648,79 @@ def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
         )
     else:
         actions.append(RowAction("launch", "play", "Запустить приложение"))
-    if not app.favorite:
-        actions.append(RowAction("favorite", "star", "Добавить в избранное"))
-    if not app.hidden:
-        actions.append(RowAction("hidden", "eye-off", "Скрыть приложение"))
-    if not app.is_protected:
-        actions.append(RowAction("locked", "lock", _lock_tooltip(app)))
-    if not app.run_as_admin:
+
+    favorite = bool(app.favorite)
+    actions.append(
+        RowAction(
+            "favorite",
+            "star-filled" if favorite else "star",
+            "Убрать из избранного" if favorite else "Добавить в избранное",
+            color=ICON_FAVORITE if favorite else ICON_MUTED,
+            label=(
+                "Убрать из избранного"
+                if favorite
+                else "Добавить в избранное"
+            ),
+        )
+    )
+
+    hidden = bool(app.hidden)
+    actions.append(
+        RowAction(
+            "hidden",
+            "eye-off-filled" if hidden else "eye-off",
+            "Показать приложение" if hidden else "Скрыть приложение",
+            color=ICON_HIDDEN if hidden else ICON_MUTED,
+            label="Показать" if hidden else "Скрыть",
+        )
+    )
+
+    if not app.protected:
+        locked = bool(app.locked)
         actions.append(
             RowAction(
-                "run_as_admin", "shield", "Запускать от имени администратора"
+                "locked",
+                "lock-filled" if locked else "lock",
+                _lock_tooltip(app),
+                color=ICON_LOCK if locked else ICON_MUTED,
+                label="Снять замок" if locked else "Заблокировать",
             )
         )
+
+    admin = bool(app.run_as_admin)
+    actions.append(
+        RowAction(
+            "run_as_admin",
+            "shield-filled" if admin else "shield",
+            (
+                "Запускается от имени администратора: переключить"
+                if admin
+                else "Запускать от имени администратора"
+            ),
+            color=ICON_ADMIN if admin else ICON_MUTED,
+            label=(
+                "Не запускать от администратора"
+                if admin
+                else "Запускать от администратора"
+            ),
+        )
+    )
+
+    custom = bool(app.custom_name)
+    actions.append(
+        RowAction(
+            "rename",
+            "pencil-filled" if custom else "pencil",
+            "Сбросить название" if custom else "Переименовать",
+            color=ICON_RENAME if custom else ICON_MUTED,
+            label="Сбросить название" if custom else "Переименовать",
+        )
+    )
+
     if location_available(app):
         actions.append(
             RowAction("open_location", "folder", "Открыть расположение файла")
         )
-    if not app.custom_name:
-        actions.append(RowAction("rename", "pencil", "Переименовать"))
-
     if app.source == "manual" and not app.is_protected:
         actions.append(
             RowAction(
@@ -707,15 +775,20 @@ def mass_row_actions(
     for key, off_label, on_label, icon, color in MASS_STATUS_ACTIONS:
         targets = items
         if key == "locked":
-            targets = [app for app in items if not app.is_protected]
+            targets = [app for app in items if not app.protected]
             if not targets:
                 continue
-        label = (
-            on_label
-            if status_aggregate(targets, key) == "all"
-            else off_label
+        active = status_aggregate(targets, key) == "all"
+        label = on_label if active else off_label
+        actions.append(
+            RowAction(
+                key,
+                filled_status_icon(icon) if active else icon,
+                label,
+                color=color if active else ICON_MUTED,
+                label=label,
+            )
         )
-        actions.append(RowAction(key, icon, label, color=color))
 
     actions.append(
         RowAction(
@@ -726,6 +799,22 @@ def mass_row_actions(
         )
     )
     return actions
+
+
+_MENU_RUN_KEYS = frozenset({"launch", "close"})
+_MENU_STATUS_KEYS = frozenset(
+    {"favorite", "hidden", "locked", "run_as_admin", "rename"}
+)
+
+
+def _menu_action_group(key: str) -> str:
+    if key in _MENU_RUN_KEYS:
+        return "run"
+    if key in _MENU_STATUS_KEYS:
+        return "status"
+    if key in ("open_location", "remove"):
+        return "actions"
+    return "other"
 
 
 def action_icon_color(
@@ -3765,6 +3854,29 @@ class AppTableModel(QAbstractTableModel):
         self._emit_name_changed(index, app.name, custom or original, False)
         return True
 
+    def reset_custom_name(self, app_id: str) -> bool:
+        """Сбросить пользовательское имя и сразу обновить строку модели."""
+
+        row = self.app_row(app_id)
+        if row is None:
+            return False
+        app = self.apps[row]
+        if not app.custom_name:
+            return True
+        if self.controller.busy or app.id in self.busy_ids:
+            return False
+        if not self.controller.reset_name(app.id):
+            return False
+        original = app.original_name or app.name
+        self._replace_app(row, replace(app, name=original, custom_name=""))
+        self._emit_name_changed(
+            self.index(row, COLUMN_NAME),
+            app.original_name or app.name,
+            original,
+            True,
+        )
+        return True
+
     def _emit_name_changed(
         self,
         index: QModelIndex,
@@ -4008,13 +4120,18 @@ class AppItemDelegate(QStyledItemDelegate):
         painter.drawLine(x, option.rect.top(), x, option.rect.bottom())
         painter.restore()
 
+    def more_button_visible(self, index: QModelIndex) -> bool:
+        """Показывать ли «•••»: только у строки под мышью."""
+
+        return index.isValid() and self.hover_row == index.row()
+
     def _paint_more_dots(
         self, painter: QPainter, index: QModelIndex
     ) -> None:
-        """Три точки в правом краю названия; ярче у выбранной/наведённой строки."""
+        """Три точки в правом краю названия; только при наведении."""
 
         app = index.data(APP_ROLE)
-        if not isinstance(app, AppInfo):
+        if not isinstance(app, AppInfo) or not self.more_button_visible(index):
             return
         rect = self.more_rect(index)
         if rect.isEmpty():
@@ -5759,8 +5876,12 @@ class App(QMainWindow):
             signature = tuple(str(app.id) for app in source)
             source_changed = signature != self._fit_source_signature
             self._fit_source_signature = signature
+            # Статусы и переименования приходят тем же набором id: порядок
+            # не пересортировываем, пока пользователь не нажмёт заголовок.
             self._apply_filter(
-                take_snapshot=True, fit_columns=source_changed
+                take_snapshot=True,
+                fit_columns=source_changed,
+                sort=source_changed,
             )
         elif event.kind == "result":
             self._on_result(event.payload)
@@ -6051,7 +6172,7 @@ class App(QMainWindow):
 
     def _build_profile_menu(self, profile: Profile) -> QMenu:
         menu = QMenu(self)
-        menu.addSection(profile.name)
+        self._add_menu_header(menu, profile.name)
         edit = menu.addAction(
             icons.icon("pencil", ICON_RENAME), "Редактировать"
         )
@@ -6154,6 +6275,9 @@ class App(QMainWindow):
             query,
             self._active_filter,
             self.model.running_ids,
+        )
+        self._fit_source_signature = tuple(
+            str(app.id) for app in self.controller.apps
         )
         if sort:
             apps = self.controller.sort_apps(
@@ -6708,7 +6832,9 @@ class App(QMainWindow):
 
         targets = apps
         if key == "locked":
-            targets = [app for app in apps if not app.is_protected]
+            # Системная защита не снимается; пользовательский замок
+            # снимается массово, как и ставится.
+            targets = [app for app in apps if not app.protected]
         if not targets:
             self._log("Выбранные приложения защищены системой.")
             return
@@ -7000,6 +7126,16 @@ class App(QMainWindow):
         self._mark_state_changed(("status",))
         self._apply_filter(sort=False)
 
+    def _reset_app_name(self, app: AppInfo) -> None:
+        """Сбросить пользовательское имя из зеркального действия меню."""
+
+        if self.controller.busy or app.id in self.model.busy_ids:
+            return
+        if not app.custom_name:
+            return
+        if not self.model.reset_custom_name(app.id):
+            self._log(f"{app.name}: не удалось сбросить название")
+
     def _start_rename(self, app: AppInfo) -> None:
         """Начать переименование прямо в ячейке «Приложение».
 
@@ -7048,6 +7184,21 @@ class App(QMainWindow):
         targets = [item for item in self.controller.apps if item.id in selected]
         return targets or [app]
 
+    def _add_menu_header(self, menu: QMenu, text: str) -> QWidgetAction:
+        """Подпись-заголовок меню без линии-разделителя сверху."""
+
+        label = QLabel(text, menu)
+        label.setObjectName("menuHeader")
+        label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        header = QWidgetAction(menu)
+        header.setDefaultWidget(label)
+        header.setEnabled(False)
+        menu.addAction(header)
+        menu.addSeparator()
+        return header
+
     def _build_menu(self, targets: list[AppInfo]) -> QMenu:
         """Собрать меню: заголовок с адресатом и действия."""
 
@@ -7060,21 +7211,21 @@ class App(QMainWindow):
         else:
             header = f"Выделенные приложения: {len(targets)}"
             actions = mass_row_actions(targets, self.model.running_ids)
-        menu.addSection(header)
+        self._add_menu_header(menu, header)
 
         app_ids = [app.id for app in targets]
         added = 0
+        previous_group: str | None = None
         for action in actions:
-            if added and (
-                action.destructive
-                or action.key in ("favorite", "clear_selection")
-            ):
+            group = _menu_action_group(action.key)
+            if previous_group is not None and group != previous_group:
                 menu.addSeparator()
             color = action.color or (
                 ICON_DANGER if action.destructive else ICON_TEXT
             )
             entry = menu.addAction(
-                icons.icon(action.icon, color), action.tooltip
+                icons.icon(action.icon, color),
+                action.label or action.tooltip,
             )
             entry.setData(action.key)
             entry.setEnabled(action.enabled)
@@ -7092,6 +7243,7 @@ class App(QMainWindow):
 
             entry.triggered.connect(trigger)
             added += 1
+            previous_group = group
         return menu
 
     def _on_row_menu(
@@ -7137,7 +7289,10 @@ class App(QMainWindow):
         elif action == "close":
             self._close_app(app)
         elif action == "rename":
-            self._start_rename(app)
+            if app.custom_name:
+                self._reset_app_name(app)
+            else:
+                self._start_rename(app)
         elif action == "remove":
             self._remove_app(app)
         elif action == "open_location":

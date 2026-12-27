@@ -21,11 +21,16 @@ from ui import app_icons, icons  # noqa: E402
 
 EXPECTED = {
     "star",
+    "star-filled",
     "pencil",
+    "pencil-filled",
     "lock",
+    "lock-filled",
     "eye",
     "eye-off",
+    "eye-off-filled",
     "shield",
+    "shield-filled",
     "play",
     "stop",
     "trash",
@@ -66,6 +71,23 @@ class IconsTest(unittest.TestCase):
         self.assertTrue(EXPECTED.issubset(set(icons.icon_names())))
         for name in EXPECTED:
             self.assertTrue((icons.ICONS_DIR / f"{name}.svg").is_file(), name)
+
+    def test_filled_status_icons_keep_contour_and_tint(self) -> None:
+        for name in (
+            "star-filled",
+            "eye-off-filled",
+            "lock-filled",
+            "shield-filled",
+            "pencil-filled",
+        ):
+            text = (icons.ICONS_DIR / f"{name}.svg").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("fill-opacity", text, name)
+            self.assertIn("stroke", text, name)
+            self.assertIn("fill=\"currentColor\"", text, name)
+            pixmap = icons.pixmap(name, "#ff0000")
+            self.assertFalse(pixmap.isNull(), name)
 
     def test_pixmap_renders_with_requested_color(self) -> None:
         pixmap = icons.pixmap("star", "#ff0000")
