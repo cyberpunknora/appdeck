@@ -201,18 +201,27 @@ GUI опрашивает очередь через `root.after`. При пере
 - `normalize_settings()`: заполняет секцию `ui` умолчаниями из
   `UI_DEFAULTS` (`show_path`, `show_checkboxes`, `column_widths`,
   `column_widths_custom`, `details_open`, `filters_open`, `active_filter`,
-  `sort`, `geometry`), удаляет
+  `sort`, `geometry`, `dialog_sizes`, `small_column_widths`), удаляет
   устаревшие ключи прежних групп и
   раскладки, нормализует `app_state` и `profiles`, отбрасывает значения
   неверного типа, сохраняет незнакомые ключи и не понижает
-  `schema_version` (`SETTINGS_SCHEMA_VERSION = 3`). `load_settings()`
+  `schema_version` (`SETTINGS_SCHEMA_VERSION = 8`). `load_settings()`
   остаётся «сырым»: нормализация — забота контроллера. При переходе со
   схемы 1 старое сохранённое умолчание сортировки `status/true` один раз
-  заменяется на `name/true`. При переходе со схемы < 3 (и без
-  `schema_version`) ширины колонок и `geometry` один раз сбрасываются:
-  `column_widths` — к умолчаниям (далее подгонка по содержимому),
-  `column_widths_custom=false`, окно — к стартовому размеру. На схеме 3
-  пользовательские ширины и `column_widths_custom=true` сохраняются.
+  заменяется на `name/true`. При переходе со схемы < 8 (и без
+  `schema_version`) раскладка один раз сбрасывается к умолчаниям
+  умолчаниям: `column_widths` — 50/120/320/600, `column_widths_custom=true`,
+  `geometry=""`, `filters_open=false`, `dialog_sizes` — умолчания; остальные
+  настройки (`show_path`, `show_checkboxes`, `active_filter`, `sort`,
+  `details_open`) сохраняются. На схеме 8 пользовательские ширины, геометрия
+  и размеры диалогов сохраняются.
+- `DIALOG_SIZE_DEFAULTS` и `normalize_dialog_sizes()`: последние размеры
+  диалогов (`settings`, `profile_editor`, `profile_picker`, `running_apps`)
+  в `ui.dialog_sizes`; стороны целые, 200…4000 px, мусор и отсутствующие
+  ключи заменяются умолчаниями.
+- `normalize_small_column_widths()`: ширины колонок общих таблиц выбора
+  (`check`, `name`, `path`, `window`) в `ui.small_column_widths`,
+  40…4000 px; пустой словарь — подгонка по содержимому.
 - `app_state` — словарь `{app_id: {favorite, hidden, locked, run_as_admin,
   name}}`, только известные статусы и непустые имена; умолчания не пишутся,
   пустые записи удаляются (`get_app_state`, `set_app_state_value`,
@@ -936,10 +945,13 @@ Qt, Tkinter остаётся запасным до релиза. Контрол�
 (а при открытой карточке — над ней) поверх таблицы плавает плашка
 фильтров-чипов «Все / Запущенные / Избранное / Системные / Защищённые / От
 администратора / Скрытые» со счётчиками.
-Окно по умолчанию 1120×760 (минимум 760×560); диалоги центрируются через
-`CenteredDialog` (настройки 520×360 / min 460×320, редактор профиля
-620×480 / min 540×400, пикер 760×560 / min 600×420, импорт запущенных
-1040×620 / min 760×460).
+Окно по умолчанию 1280×720 (минимум 760×560); диалоги центрируются через
+`CenteredDialog` (умолчания и минимумы: настройки 900×600 / min 460×320,
+редактор профиля 720×480 / min 540×400, пикер 720×480 / min 600×420,
+импорт запущенных 720×480 / min 560×400). Последние размеры диалогов
+хранятся в `ui.dialog_sizes` и применяются в `App` перед `exec()`;
+исключение — пикер из редактора профиля: его размеры редактор передаёт
+через `dialog_sizes`/`on_dialog_size`.
 
 Кнопка обновления — `refresh_button` с иконкой и текстом «Обновить список»
 в нижнем баре слева от подписей; возраст и точное время показываются в её
@@ -967,17 +979,24 @@ tooltip, а текущий возраст — подписью «Обновле�
   журнал и сбрасывает подпись плана. Пока настройка включена, «Сводка»
   показывает строку-предупреждение `summaryNotice`. `PROTECTED_PROCESSES` и
   собственный PID остаются защищены всегда.
+- Кнопка «Сбросить оформление к умолчаниям» (`reset_ui_button`,
+  сигнал `reset_ui_requested`) после подтверждения `QMessageBox.question`
+  вызывает `controller.reset_ui_settings()` (откат при ошибке записи),
+  `App._apply_ui_settings()`, `apply_saved_column_widths()`, меняет размер
+  окна на 1280×720 и синхронизирует `SettingsDialog.sync_ui_settings()`.
 - `settings.json` → `ui.show_path` (`false`), `ui.show_checkboxes`
   (`true`), `ui.column_widths`
-  (`{"check": 100, "status": 166, "name": 338, "path": 318}` — запасные
-  значения, пока колонки подгоняются по содержимому),
-  `ui.column_widths_custom` (`false` — пользователь ещё не менял ширины),
+  (`{"check": 50, "status": 120, "name": 320, "path": 600}` —
+  умолчания), `ui.column_widths_custom` (`true` — ширины
+  применяются при старте),
   `ui.details_open` (`false` — pop-up «Журнал и сводка» скрыт),
-  `ui.filters_open` (`true` — плашка чипов открыта),
+  `ui.filters_open` (`false` — плашка чипов скрыта до «Фильтров»),
   `ui.active_filter` (`"all"`), `ui.sort` (`{"key": "name",
   "descending": true}`), `ui.geometry` (base64 от `saveGeometry()`, по
-  умолчанию пусто), `security.allow_close_system_protected` (`false`),
-  `schema_version = 3`.
+  умолчанию пусто), `ui.dialog_sizes` (умолчания диалогов),
+  `ui.small_column_widths` (ширины колонок малых таблиц),
+  `security.allow_close_system_protected` (`false`),
+  `schema_version = 8`.
   `storage.normalize_settings()` заполняет умолчания, проверяет типы
   и сохраняет незнакомые ключи; `schema_version` не понижается.
   Устаревшая настройка `ui.actions_in_context_menu` удаляется при
@@ -999,24 +1018,33 @@ tooltip, а текущий возраст — подписью «Обновле�
   (`name`, `descending=true`). При `schema_version < 2` точное старое
   умолчание `status/true` один раз меняется на `name/true`; остальные
   сохранённые сортировки не трогаются.
-- При `schema_version < 3` старые ширины (рассчитанные прежним адаптивным
-  способом) и сохранённая геометрия окна один раз сбрасываются:
-  `column_widths_custom=false`, `column_widths` — умолчания,
-  `geometry=""`; при схеме 3 пользовательские ширины и кастомная геометрия
-  сохраняются.
+- При `schema_version < 8` раскладка один раз сбрасывается к умолчаниям:
+  `column_widths` — 50/120/320/600, `column_widths_custom=true`,
+  `geometry=""`, `filters_open=false`, `dialog_sizes` — `DIALOG_SIZE_DEFAULTS`;
+  `show_path`, `show_checkboxes`, `active_filter`, `sort` и `details_open`
+  сохраняются. При схеме 8 пользовательские ширины, геометрия и размеры
+  диалогов сохраняются.
 - `set_ui_setting()` принимает только ключи из `UI_DEFAULTS` (список
   расширяется шагом 18), проверяет тип (ширины нормализует, геометрию
   обрезает, `active_filter` сверяет с `FILTER_KEYS`, `sort` требует
-  известный ключ и булево направление, лишние поля отбрасывает) и пишет
-  файл сразу.
+  известный ключ и булево направление, `dialog_sizes` нормализует
+  `normalize_dialog_sizes`, лишние поля отбрасывает) и пишет
+  файл сразу. `reset_ui_settings()` заменяет `settings["ui"]` копией
+  нормализованных `UI_DEFAULTS`, сохраняет файл и откатывает прежнее
+  значение при ошибке.
   `gui_qt.py` не импортирует `storage`: всё идёт через контроллер.
 - Все колонки в режиме `Interactive`: ширину любой можно перетаскивать.
-  Пока `ui.column_widths_custom=false`, колонки подгоняются под самую
+  По умолчанию `ui.column_widths_custom=true` и при старте применяются
+  умолчания ширины из `ui.column_widths` (`CHECK_COLUMN_WIDTH = 50`,
+  `COLUMN_WIDTH_DEFAULTS` совпадают с `storage.COLUMN_WIDTH_DEFAULTS`).
+  Во всех таблицах выбора (`ProfileAppsTable`, `RunningAppsTable`) колонка
+  «Выбор» получает единую ширину по умолчанию `CHECK_COLUMN_WIDTH` (50 px)
+  после подгонки остальных колонок и остаётся перетаскиваемой.
+  При `ui.column_widths_custom=false` колонки подгоняются под самую
   длинную строку/заголовок (`fit_columns_to_contents`, `TABLE_CELL_PADDING =
   12`) при старте и при смене состава строк. Перетаскивание запускает
-  `_save_column_widths()` (через 500 мс и при закрытии окна) и ставит
-  `ui.column_widths_custom=true`; при старте сохранённые ширины применяются
-  только при этом флаге. Двойной щелчок по границе заголовка
+  `_save_column_widths()` (через 500 мс и при закрытии окна) и оставляет
+  `ui.column_widths_custom=true`. Двойной щелчок по границе заголовка
   (`sectionHandleDoubleClicked`) подгоняет одну колонку под содержимое:
   `AppItemDelegate.sizeHint()` знает
   реальную ширину галочки и рядов иконок, иначе Qt мерил только текст.
@@ -1110,8 +1138,9 @@ tooltip, а текущий возраст — подписью «Обновле�
   `QScrollArea#filterScroll`, высота `FILTER_DOCK_HEIGHT = 44`) с
   контейнером `filterChips`. Общего фона у плашки нет; у каждого чипа —
   `QGraphicsDropShadowEffect`. Кнопка `filters_button` («Фильтры»)
-  переключает `ui.filters_open` (по умолчанию `true`); при ошибке
-  сохранения состояние кнопки откатывается и пишется запись в журнал.
+  переключает `ui.filters_open` (по умолчанию `false` — полоса скрыта);
+  при ошибке сохранения состояние кнопки откатывается и пишется запись в
+  журнал.
   `_apply_filters_state()` прячет или показывает `filter_host`,
   синхронизирует `checked` кнопки и пересчитывает оверлеи.
 - Чипы — `FilterChip` из `ui/widgets.py` (`QPushButton` с подписями и
@@ -1227,9 +1256,11 @@ tooltip, а текущий возраст — подписью «Обновле�
 - `_apply_ui_settings()` восстанавливает сортировку и индикатор из
   настроек при запуске.
 - Ширины по умолчанию (`CHECK_COLUMN_WIDTH`, `COLUMN_WIDTH_DEFAULTS`)
-  содержат запас под шеврон сортировки в заголовке и совпадают со
-  значениями `storage.COLUMN_WIDTH_DEFAULTS`; без `column_widths_custom`
-  они не применяются — колонки подгоняются под содержимое.
+  умолчания (50/120/320/600, с запасом под шеврон сортировки) и
+  совпадают со значениями `storage.COLUMN_WIDTH_DEFAULTS`; при старте они
+  применяются как `column_widths_custom=true`, а при `column_widths_custom=false`
+  колонки подгоняются под содержимое. В таблицах выбора колонка «Выбор» —
+  единая ширина по умолчанию 50 px.
 
 ### Иконки приложений
 
@@ -1349,9 +1380,10 @@ tooltip, а текущий возраст — подписью «Обновле�
 - Папка «открыть расположение файла» выводится только при
   `location_available(app)`: обычный файловый путь с существующей папкой.
   Для `shell:AppsFolder` и UWP пункта нет.
-- Ширины колонок по умолчанию подгоняются под содержимое; после ручного
-  перетаскивания `apply_saved_column_widths()` берёт их из
-  `ui.column_widths` (только при `ui.column_widths_custom=true`). Геометрию
+- Ширины колонок берутся из `ui.column_widths`
+  (`apply_saved_column_widths()`, только при `ui.column_widths_custom=true`;
+  по умолчанию — умолчания значения) или подгоняются под содержимое при
+  `column_widths_custom=false`. Геометрию
   (`action_rects`) использует и представление для hit-testing, и отрисовка.
   Таблица занимает всю ширину окна; при расширении окна растягивается она,
   а не отдельные колонки.
@@ -1740,9 +1772,9 @@ ui/
   «прогружается на ходу».
 - `_apply_filter()` → `modelReset` → `_on_model_reset()` →
   `apply_saved_column_widths()` → `fit_columns_to_contents()` по всем
-  строкам × колонкам на каждый поиск/фильтр/статус (пока
-  `column_widths_custom=false`), плюс `controller.ui_settings()` с полной
-  нормализацией настроек.
+  строкам × колонкам на каждый поиск/фильтр/статус (только при
+  `column_widths_custom=false`, например после миграции/сброса), плюс
+  `controller.ui_settings()` с полной нормализацией настроек.
 - `_on_snapshot()` каждые 3 с даже при неизменном `running_ids` вызывает
   `_sync_filter_chips()` (7 × `visible_apps` + `adjustSize`/`polish`),
   `_update_summary()`, пересборку `SummaryPanel`; `set_running()` эмитит

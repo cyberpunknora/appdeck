@@ -132,13 +132,31 @@ ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
 SEARCH_FIELD_WIDTH = 380
 COMMAND_BUTTON_HEIGHT = 34
 COMMAND_PLAQUE_HEIGHT = COMMAND_BUTTON_HEIGHT + 6
-CHECK_COLUMN_WIDTH = 100
+CHECK_COLUMN_WIDTH = 50
 COLUMN_WIDTH_DEFAULTS = {
     "check": CHECK_COLUMN_WIDTH,
-    "status": 166,
-    "name": 338,
-    "path": 318,
+    "status": 120,
+    "name": 290,
+    "path": 620,
 }
+MAIN_WINDOW_WIDTH = 1280
+MAIN_WINDOW_HEIGHT = 720
+MAIN_WINDOW_MIN_WIDTH = 760
+MAIN_WINDOW_MIN_HEIGHT = 560
+
+# Последние размеры диалогов (ключи settings.json ui.dialog_sizes).
+DIALOG_SETTINGS = "settings"
+DIALOG_PROFILE_EDITOR = "profile_editor"
+DIALOG_PROFILE_PICKER = "profile_picker"
+DIALOG_RUNNING_APPS = "running_apps"
+DIALOG_SIZE_DEFAULTS = {
+    DIALOG_SETTINGS: (900, 600),
+    DIALOG_PROFILE_EDITOR: (720, 480),
+    DIALOG_PROFILE_PICKER: (720, 480),
+    DIALOG_RUNNING_APPS: (720, 480),
+}
+MIN_DIALOG_SIDE = 200
+MAX_DIALOG_SIDE = 4000
 MIN_COLUMN_WIDTH = 40
 COLUMN_WIDTH_SAVE_DELAY_MS = 500
 SORT_SAVE_DELAY_MS = 200
@@ -326,8 +344,9 @@ PROFILE_CLOSE_MODE_LABELS: tuple[tuple[str, str], ...] = (
     ("none", "Ничего не закрывать"),
 )
 PROFILE_TABLE_ROW_HEIGHT = 28
-PROFILE_TABLE_CHECK_WIDTH = 84
-PROFILE_TABLE_MIN_CHECK_WIDTH = 64
+# Единая стандартизированная ширина колонки «Выбор» во всех таблицах:
+# в будущем заголовок заменится чекбоксом, поэтому колонка уже основной.
+PROFILE_TABLE_CHECK_WIDTH = CHECK_COLUMN_WIDTH
 PROFILE_SORT_COLUMN_KEYS = {
     PROFILE_TABLE_CHECK: "check",
     PROFILE_TABLE_NAME: "name",
@@ -760,6 +779,36 @@ def center_dialog_on_screen(dialog: QDialog) -> None:
     )
 
 
+def apply_dialog_size(
+    dialog: QDialog, sizes: Any, key: str
+) -> None:
+    """Применить сохранённый размер диалога или умолчание для ключа."""
+
+    default_width, default_height = DIALOG_SIZE_DEFAULTS.get(key, (900, 600))
+    width, height = default_width, default_height
+    if isinstance(sizes, dict):
+        raw = sizes.get(key)
+        if isinstance(raw, (list, tuple)) and len(raw) == 2:
+            raw_width, raw_height = raw
+            if type(raw_width) is int and type(raw_height) is int:
+                width = min(
+                    max(raw_width, MIN_DIALOG_SIDE), MAX_DIALOG_SIDE
+                )
+                height = min(
+                    max(raw_height, MIN_DIALOG_SIDE), MAX_DIALOG_SIDE
+                )
+    dialog.resize(width, height)
+
+
+def dialog_normal_size(dialog: QDialog) -> tuple[int, int]:
+    """Ширина и высота диалога без учёта разворачивания на весь экран."""
+
+    normal = dialog.normalGeometry()
+    width = normal.width() or dialog.width()
+    height = normal.height() or dialog.height()
+    return width, height
+
+
 class CenteredDialog(QDialog):
     """Модальный диалог, который при первом показе центрируется на экране."""
 
@@ -790,6 +839,8 @@ class RunningAppsDialog(CenteredDialog):
         on_add: Callable[[list[RunningApplication]], list[str]],
         *,
         icon_cache: AppIconCache | None = None,
+        column_widths: dict[str, int] | None = None,
+        on_column_widths: Callable[[dict[str, int]], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.load = load
@@ -798,8 +849,9 @@ class RunningAppsDialog(CenteredDialog):
 
         self.setWindowTitle("Добавить из запущенных и окон")
         self.setModal(True)
-        self.resize(1040, 620)
-        self.setMinimumSize(760, 460)
+        width, height = DIALOG_SIZE_DEFAULTS[DIALOG_RUNNING_APPS]
+        self.resize(width, height)
+        self.setMinimumSize(560, 400)
 
         main = QVBoxLayout(self)
         main.setContentsMargins(16, 16, 16, 12)
@@ -836,9 +888,14 @@ class RunningAppsDialog(CenteredDialog):
         main.addLayout(toolbar)
 
         self.model = RunningAppsModel(self)
-        self.table = RunningAppsTable(icon_cache=icon_cache)
+        self.table = RunningAppsTable(
+            icon_cache=icon_cache,
+            column_widths=column_widths,
+            on_column_widths=on_column_widths,
+        )
         self.table.setModel(self.model)
         self.table.rows_dragged.connect(self._on_rows_dragged)
+        self.finished.connect(lambda _result: self.table.flush_column_widths())
         main.addWidget(self.table, 1)
 
         footer = QHBoxLayout()
@@ -948,6 +1005,7 @@ class SettingsDialog(CenteredDialog):
 
     setting_changed = Signal(str, bool)
     security_setting_changed = Signal(str, bool)
+    reset_ui_requested = Signal()
 
     def __init__(
         self,
@@ -960,7 +1018,8 @@ class SettingsDialog(CenteredDialog):
         self._suppress_security_toggle = False
         self.setWindowTitle("Настройки")
         self.setModal(True)
-        self.resize(520, 360)
+        width, height = DIALOG_SIZE_DEFAULTS[DIALOG_SETTINGS]
+        self.resize(width, height)
         self.setMinimumSize(460, 320)
 
         main = QVBoxLayout(self)
@@ -1025,11 +1084,47 @@ class SettingsDialog(CenteredDialog):
         main.addStretch(1)
 
         footer = QHBoxLayout()
+        self.reset_ui_button = QPushButton(
+            "Сбросить оформление к умолчаниям"
+        )
+        self.reset_ui_button.setToolTip(
+            "Вернуть ширины колонок, размер окна, расположение фильтров "
+            "и размеры диалогов к значениям по умолчанию"
+        )
+        self.reset_ui_button.clicked.connect(self._on_reset_ui_clicked)
+        footer.addWidget(self.reset_ui_button)
         footer.addStretch(1)
         self.close_button = QPushButton("Закрыть")
         self.close_button.clicked.connect(self.accept)
         footer.addWidget(self.close_button)
         main.addLayout(footer)
+
+    def sync_ui_settings(self, settings: dict[str, Any]) -> None:
+        """Обновить флажки после сброса оформления без сигналов."""
+
+        for checkbox, key, default in (
+            (self.show_path_checkbox, "show_path", False),
+            (self.show_checkboxes_checkbox, "show_checkboxes", True),
+        ):
+            checkbox.blockSignals(True)
+            try:
+                checkbox.setChecked(bool(settings.get(key, default)))
+            finally:
+                checkbox.blockSignals(False)
+
+    def _on_reset_ui_clicked(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Сбросить оформление",
+            "Сбросить оформление к умолчаниям?\n\n"
+            "Ширины колонок, размер окна, расположение фильтров и размеры "
+            "диалогов вернутся к значениям по умолчанию. Список приложений, "
+            "профили и скрытые приложения не изменятся.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.reset_ui_requested.emit()
 
     def _on_show_path_toggled(self, checked: bool) -> None:
         self.setting_changed.emit("show_path", checked)
@@ -1582,8 +1677,6 @@ def fit_column_to_contents(view: QTableView, column: int) -> None:
     if content < 0:
         content = 0
     width = max(content, header.sectionSizeHint(column)) + TABLE_CELL_PADDING
-    if column == 0:
-        width = max(width, PROFILE_TABLE_MIN_CHECK_WIDTH)
     view.setColumnWidth(column, max(width, MIN_COLUMN_WIDTH))
 
 
@@ -1616,15 +1709,25 @@ class CheckableTable(QTableView):
     sort_column_keys: dict[int, str] = {}
     default_sort: dict[str, Any] = {"key": "name", "descending": True}
     delegate_factory: type[ProfileAppsDelegate] = ProfileAppsDelegate
-    check_column_width = PROFILE_TABLE_MIN_CHECK_WIDTH
+    check_column_width = CHECK_COLUMN_WIDTH
 
     def __init__(
         self,
         parent: QWidget | None = None,
         *,
         icon_cache: AppIconCache | None = None,
+        column_widths: dict[str, int] | None = None,
+        on_column_widths: Callable[[dict[str, int]], None] | None = None,
     ) -> None:
         super().__init__(parent)
+        self._saved_column_widths = (
+            dict(column_widths) if isinstance(column_widths, dict) else {}
+        )
+        self._on_column_widths = on_column_widths
+        self._column_save_timer = QTimer(self)
+        self._column_save_timer.setSingleShot(True)
+        self._column_save_timer.setInterval(COLUMN_WIDTH_SAVE_DELAY_MS)
+        self._column_save_timer.timeout.connect(self._save_column_widths)
         self.setObjectName(self.object_name)
         self.setMouseTracking(True)
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -1734,9 +1837,40 @@ class CheckableTable(QTableView):
         self._fitting_columns = True
         try:
             fit_columns_to_contents(self)
+            # «Выбор» по умолчанию — единая узкая колонка под будущий чекбокс
+            # в заголовке; остальные колонки подгоняются по содержимому.
+            self.setColumnWidth(PROFILE_TABLE_CHECK, self.check_column_width)
+            if self._saved_column_widths:
+                for column, key in self.sort_column_keys.items():
+                    if column == self._filler_column():
+                        continue
+                    value = self._saved_column_widths.get(key)
+                    if type(value) is int and not isinstance(value, bool):
+                        self.setColumnWidth(
+                            column, max(value, MIN_COLUMN_WIDTH)
+                        )
         finally:
             self._fitting_columns = False
-        self._columns_user_resized = False
+        self._columns_user_resized = bool(self._saved_column_widths)
+
+    def flush_column_widths(self) -> None:
+        """Записать отложенные ширины колонок таблицы выбора."""
+
+        if self._column_save_timer.isActive():
+            self._column_save_timer.stop()
+            self._save_column_widths()
+
+    def _save_column_widths(self) -> None:
+        callback = self._on_column_widths
+        if callback is None:
+            return
+        widths: dict[str, int] = {}
+        for column, key in self.sort_column_keys.items():
+            if column == self._filler_column():
+                continue
+            widths[key] = max(self.columnWidth(column), MIN_COLUMN_WIDTH)
+        self._saved_column_widths = dict(widths)
+        callback(widths)
 
     def _filler_column(self) -> int | None:
         model = self.model()
@@ -1750,6 +1884,10 @@ class CheckableTable(QTableView):
         if self._fitting_columns or column == self._filler_column():
             return
         self._columns_user_resized = True
+        if self._on_column_widths is not None and hasattr(
+            self, "_column_save_timer"
+        ):
+            self._column_save_timer.start()
 
     def _on_section_handle_double_clicked(self, column: int) -> None:
         """Двойной клик по границе в заголовке — колонка по длине строк."""
@@ -1762,6 +1900,8 @@ class CheckableTable(QTableView):
         finally:
             self._fitting_columns = False
         self._columns_user_resized = True
+        if self._on_column_widths is not None:
+            self._column_save_timer.start()
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
@@ -2357,11 +2497,14 @@ class ProfileAppPickerDialog(CenteredDialog):
         excluded_hint: str = "",
         parent: QWidget | None = None,
         icon_cache: AppIconCache | None = None,
+        column_widths: dict[str, int] | None = None,
+        on_column_widths: Callable[[dict[str, int]], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
-        self.resize(760, 560)
+        width, height = DIALOG_SIZE_DEFAULTS[DIALOG_PROFILE_PICKER]
+        self.resize(width, height)
         self.setMinimumSize(600, 420)
 
         main = QVBoxLayout(self)
@@ -2396,9 +2539,14 @@ class ProfileAppPickerDialog(CenteredDialog):
             excluded_ids=excluded_ids,
             excluded_hint=excluded_hint,
         )
-        self.table = ProfileAppsTable(icon_cache=icon_cache)
+        self.table = ProfileAppsTable(
+            icon_cache=icon_cache,
+            column_widths=column_widths,
+            on_column_widths=on_column_widths,
+        )
         self.table.setModel(self.model)
         self.table.rows_dragged.connect(self._on_rows_dragged)
+        self.finished.connect(lambda _result: self.table.flush_column_widths())
         main.addWidget(self.table, 1)
 
         footer = QHBoxLayout()
@@ -2474,10 +2622,22 @@ class ProfileEditorDialog(CenteredDialog):
         | None = None,
         parent: QWidget | None = None,
         icon_cache: AppIconCache | None = None,
+        dialog_sizes: dict[str, Any] | None = None,
+        on_dialog_size: Callable[[str, int, int], None] | None = None,
+        column_widths: dict[str, int] | None = None,
+        on_column_widths: Callable[[dict[str, int]], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.apps = list(apps)
         self._icon_cache = icon_cache
+        self._dialog_sizes = (
+            dict(dialog_sizes) if isinstance(dialog_sizes, dict) else {}
+        )
+        self._on_dialog_size = on_dialog_size
+        self._small_column_widths = (
+            dict(column_widths) if isinstance(column_widths, dict) else {}
+        )
+        self._on_column_widths = on_column_widths
         self.profile_id = profile.id if profile is not None else None
         self._on_save = on_save
         self._preview = preview
@@ -2524,7 +2684,8 @@ class ProfileEditorDialog(CenteredDialog):
         )
         self.setWindowTitle(heading)
         self.setModal(True)
-        self.resize(620, 480)
+        width, height = DIALOG_SIZE_DEFAULTS[DIALOG_PROFILE_EDITOR]
+        self.resize(width, height)
         self.setMinimumSize(540, 400)
 
         main = QVBoxLayout(self)
@@ -2736,6 +2897,11 @@ class ProfileEditorDialog(CenteredDialog):
 
     # ------------------------------------------------------- выбор приложений
 
+    def _handle_small_column_widths(self, widths: dict[str, int]) -> None:
+        self._small_column_widths = dict(widths)
+        if self._on_column_widths is not None:
+            self._on_column_widths(widths)
+
     def _open_launch_picker(self) -> None:
         excluded = (
             self.close_ids
@@ -2750,8 +2916,13 @@ class ProfileEditorDialog(CenteredDialog):
             excluded_hint="Уже в списке закрытия",
             parent=self,
             icon_cache=self._icon_cache,
+            column_widths=self._small_column_widths,
+            on_column_widths=self._handle_small_column_widths,
         )
-        if picker.exec() != QDialog.DialogCode.Accepted:
+        apply_dialog_size(picker, self._dialog_sizes, DIALOG_PROFILE_PICKER)
+        result = picker.exec()
+        self._remember_picker_size(picker)
+        if result != QDialog.DialogCode.Accepted:
             return
         self.launch_ids = picker.selected_ids()
         launch_set = set(self.launch_ids)
@@ -2775,11 +2946,22 @@ class ProfileEditorDialog(CenteredDialog):
             excluded_hint="Уже в списке запуска",
             parent=self,
             icon_cache=self._icon_cache,
+            column_widths=self._small_column_widths,
+            on_column_widths=self._handle_small_column_widths,
         )
-        if picker.exec() != QDialog.DialogCode.Accepted:
+        apply_dialog_size(picker, self._dialog_sizes, DIALOG_PROFILE_PICKER)
+        result = picker.exec()
+        self._remember_picker_size(picker)
+        if result != QDialog.DialogCode.Accepted:
             return
         self.close_ids = picker.selected_ids()
         self._refresh_summary()
+
+    def _remember_picker_size(self, picker: QDialog) -> None:
+        width, height = dialog_normal_size(picker)
+        self._dialog_sizes[DIALOG_PROFILE_PICKER] = (width, height)
+        if self._on_dialog_size is not None:
+            self._on_dialog_size(DIALOG_PROFILE_PICKER, width, height)
 
     def _on_close_mode_changed(self, *_args: Any) -> None:
         mode = self.close_mode_combo.currentData()
@@ -4130,7 +4312,7 @@ class App(QMainWindow):
         self.visible_ids: list[str] = []
         self._details_open = False
         self._details_tab = "log"
-        self._filters_open = True
+        self._filters_open = False
         self._active_filter = "all"
         self._popup_animation: QParallelAnimationGroup | None = None
         self._popup_opacity: QGraphicsOpacityEffect | None = None
@@ -4169,8 +4351,8 @@ class App(QMainWindow):
         self._empty_text_current: str | None = None
 
         self.setWindowTitle("App Opener")
-        self.resize(1120, 760)
-        self.setMinimumSize(760, 560)
+        self.resize(MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT)
+        self.setMinimumSize(MAIN_WINDOW_MIN_WIDTH, MAIN_WINDOW_MIN_HEIGHT)
 
         self._build_ui()
         self._search_timer = QTimer(self)
@@ -5591,8 +5773,16 @@ class App(QMainWindow):
             preview=preview_profile,
             parent=self,
             icon_cache=self._icon_cache,
+            dialog_sizes=self._ui_dialog_sizes(),
+            on_dialog_size=self._save_dialog_size,
+            column_widths=self._small_column_widths(),
+            on_column_widths=self._save_small_column_widths,
+        )
+        apply_dialog_size(
+            dialog, self._ui_dialog_sizes(), DIALOG_PROFILE_EDITOR
         )
         dialog.exec()
+        self._remember_dialog_size(dialog, DIALOG_PROFILE_EDITOR)
 
     def _save_profile_from_editor(
         self,
@@ -6846,8 +7036,14 @@ class App(QMainWindow):
             self.controller.is_listed,
             add,
             icon_cache=self._icon_cache,
+            column_widths=self._small_column_widths(),
+            on_column_widths=self._save_small_column_widths,
+        )
+        apply_dialog_size(
+            dialog, self._ui_dialog_sizes(), DIALOG_RUNNING_APPS
         )
         dialog.exec()
+        self._remember_dialog_size(dialog, DIALOG_RUNNING_APPS)
 
     def _on_refresh(self) -> None:
         if self.controller.load_apps(force=True):
@@ -6952,7 +7148,57 @@ class App(QMainWindow):
         dialog.security_setting_changed.connect(
             self._on_security_setting_changed
         )
+        dialog.reset_ui_requested.connect(
+            lambda: self._on_reset_ui_settings(dialog)
+        )
+        apply_dialog_size(
+            dialog, self._ui_dialog_sizes(), DIALOG_SETTINGS
+        )
         dialog.exec()
+        self._remember_dialog_size(dialog, DIALOG_SETTINGS)
+
+    def _ui_dialog_sizes(self) -> dict[str, Any]:
+        sizes = self.controller.ui_settings().get("dialog_sizes")
+        return dict(sizes) if isinstance(sizes, dict) else {}
+
+    def _save_dialog_size(self, key: str, width: int, height: int) -> None:
+        current = self._ui_dialog_sizes()
+        sizes = dict(current)
+        sizes[key] = (
+            min(max(int(width), MIN_DIALOG_SIDE), MAX_DIALOG_SIDE),
+            min(max(int(height), MIN_DIALOG_SIDE), MAX_DIALOG_SIDE),
+        )
+        if sizes == current:
+            return
+        if not self.controller.set_ui_setting("dialog_sizes", sizes):
+            self._log("Не удалось сохранить размер диалога")
+
+    def _small_column_widths(self) -> dict[str, int]:
+        widths = self.controller.ui_settings().get("small_column_widths")
+        return dict(widths) if isinstance(widths, dict) else {}
+
+    def _save_small_column_widths(self, widths: dict[str, int]) -> None:
+        if not self.controller.set_ui_setting("small_column_widths", widths):
+            self._log("Не удалось сохранить ширины колонок таблицы")
+
+    def _remember_dialog_size(self, dialog: QDialog, key: str) -> None:
+        width, height = dialog_normal_size(dialog)
+        self._save_dialog_size(key, width, height)
+
+    def _on_reset_ui_settings(self, dialog: SettingsDialog) -> None:
+        """Сбросить оформление к умолчаниям."""
+
+        if not self.controller.reset_ui_settings():
+            self._log("Не удалось сбросить оформление к умолчаниям")
+            return
+        settings = self.controller.ui_settings()
+        self._apply_ui_settings()
+        self.apply_saved_column_widths()
+        self.resize(MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT)
+        dialog.sync_ui_settings(settings)
+        width, height = DIALOG_SIZE_DEFAULTS[DIALOG_SETTINGS]
+        dialog.resize(width, height)
+        self._log("Оформление сброшено к умолчаниям")
 
     def _on_security_setting_changed(self, key: str, value: bool) -> None:
         if not self.controller.set_security_setting(key, value):
@@ -6975,7 +7221,7 @@ class App(QMainWindow):
         self._details_open = bool(settings.get("details_open", False))
         self._apply_details_state()
 
-        self._filters_open = bool(settings.get("filters_open", True))
+        self._filters_open = bool(settings.get("filters_open", False))
         self._apply_filters_state()
         active = settings.get("active_filter", "all")
         self._active_filter = (
@@ -7010,7 +7256,7 @@ class App(QMainWindow):
             not bool(settings.get("show_checkboxes", True)),
         )
         self._column_widths_custom = bool(
-            settings.get("column_widths_custom", False)
+            settings.get("column_widths_custom", True)
         )
         if self.model.rowCount() > 0:
             self._columns_fit_pending = False

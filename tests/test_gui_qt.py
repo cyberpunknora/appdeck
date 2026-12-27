@@ -79,6 +79,7 @@ from gui_qt import (  # noqa: E402
     BOTTOM_BAR_HEIGHT,
     BUSY_ROLE,
     CHECK_BOX_SIZE,
+    CHECK_COLUMN_WIDTH,
     COLUMN_CHECK,
     COLUMN_NAME,
     COLUMN_PATH,
@@ -113,6 +114,7 @@ from gui_qt import (  # noqa: E402
     ICON_DISABLED,
     ICON_FAVORITE,
     ICON_TEXT,
+    DIALOG_SETTINGS,
     App,
     AppTableModel,
     AppTableView,
@@ -128,6 +130,7 @@ from gui_qt import (  # noqa: E402
     app_row_actions,
     app_status_actions,
     app_status_text,
+    apply_dialog_size,
     icon_column_width,
     mass_row_actions,
     refresh_age_text,
@@ -466,13 +469,13 @@ class FakeController:
             "show_path": ui.get("show_path", False),
             "show_checkboxes": ui.get("show_checkboxes", True),
             "column_widths": {
-                "check": widths.get("check", 100),
-                "status": widths.get("status", 166),
-                "name": widths.get("name", 338),
-                "path": widths.get("path", 318),
+                "check": widths.get("check", 50),
+                "status": widths.get("status", 120),
+                "name": widths.get("name", 320),
+                "path": widths.get("path", 600),
             },
             "details_open": ui.get("details_open", False),
-            "filters_open": ui.get("filters_open", True),
+            "filters_open": ui.get("filters_open", False),
             "active_filter": ui.get("active_filter", "all"),
             "sort": {
                 "key": (
@@ -488,7 +491,22 @@ class FakeController:
             },
             "geometry": ui.get("geometry", ""),
             "column_widths_custom": bool(
-                ui.get("column_widths_custom", False)
+                ui.get("column_widths_custom", True)
+            ),
+            "dialog_sizes": dict(
+                ui.get("dialog_sizes")
+                if isinstance(ui.get("dialog_sizes"), dict)
+                else {
+                    "settings": (900, 600),
+                    "profile_editor": (720, 480),
+                    "profile_picker": (720, 480),
+                    "running_apps": (720, 480),
+                }
+            ),
+            "small_column_widths": dict(
+                ui.get("small_column_widths")
+                if isinstance(ui.get("small_column_widths"), dict)
+                else {}
             ),
         }
 
@@ -558,16 +576,39 @@ class FakeController:
         elif key == "column_widths":
             if not isinstance(value, dict):
                 return False
+        elif key == "small_column_widths":
+            if not isinstance(value, dict):
+                return False
         elif key == "geometry":
             if not isinstance(value, str):
                 return False
         elif key == "column_widths_custom":
             if not isinstance(value, bool):
                 return False
+        elif key == "dialog_sizes":
+            if not isinstance(value, dict):
+                return False
+            normalized: dict[str, tuple[int, int]] = {}
+            for name, size in value.items():
+                if not isinstance(size, (list, tuple)) or len(size) != 2:
+                    return False
+                width, height = size
+                if type(width) is not int or type(height) is not int:
+                    return False
+                normalized[name] = (
+                    min(max(width, 200), 4000),
+                    min(max(height, 200), 4000),
+                )
+            value = normalized
         else:
             return False
         ui = self.settings.setdefault("ui", {})
         ui[key] = value
+        self.saved += 1
+        return True
+
+    def reset_ui_settings(self) -> bool:
+        self.settings["ui"] = {}
         self.saved += 1
         return True
 
@@ -1570,7 +1611,7 @@ class GuiQtTest(unittest.TestCase):
         )
 
     def test_second_row_has_filters_and_selection_group(self) -> None:
-        self.assertTrue(self.window.filters_button.isChecked())
+        self.assertFalse(self.window.filters_button.isChecked())
         self.assertEqual(self.window.filters_button.text(), "Фильтры")
         self.assertFalse(self.window.filters_button.icon().isNull())
         self.assertEqual(
@@ -1852,7 +1893,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
         self.assertIn("Не удалось сохранить", self.window.log_text.toPlainText())
 
-    def test_show_path_setting_reveals_column(self) -> None:
+    def test_show_path_setting_reveals_and_hides_column(self) -> None:
         self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
 
         self.window._on_setting_changed("show_path", True)
@@ -1863,6 +1904,7 @@ class GuiQtTest(unittest.TestCase):
         self.window._on_setting_changed("show_path", False)
 
         self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
+        self.assertFalse(self.controller.ui_settings()["show_path"])
 
     def test_show_checkboxes_setting_hides_column(self) -> None:
         self.assertFalse(self.window.table.isColumnHidden(COLUMN_CHECK))
@@ -1930,13 +1972,15 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual(table.width(), expected_width)
         width = table.width()
 
-        self.window.resize(1200, 500)
+        self.window.resize(1800, 950)
         self.application.processEvents()
 
         self.assertGreaterEqual(table.width(), width)
         self.assertGreater(table.width(), 800)
 
     def test_columns_have_starting_widths(self) -> None:
+        self.controller.settings["ui"] = {"column_widths_custom": False}
+        self.window.apply_saved_column_widths()
         self.window._on_setting_changed("show_path", True)
         self.window._apply_filter()
         table = self.window.table
@@ -1991,6 +2035,107 @@ class GuiQtTest(unittest.TestCase):
         self.assertTrue(
             self.controller.ui_settings()["column_widths_custom"]
         )
+
+    def test_fresh_window_uses_calibrated_defaults(self) -> None:
+        window = self.window
+        self.assertEqual((window.width(), window.height()), (1280, 720))
+        self.assertEqual(window.minimumSize(), QSize(760, 560))
+        self.assertFalse(window._filters_open)
+        self.assertTrue(window.filter_host.isHidden())
+        self.assertFalse(window.filters_button.isChecked())
+        for column, expected in (
+            (COLUMN_CHECK, 50),
+            (COLUMN_STATUS, 120),
+            (COLUMN_NAME, 320),
+        ):
+            with self.subTest(column=column):
+                self.assertEqual(window.table.columnWidth(column), expected)
+        self.assertTrue(window.table.isColumnHidden(COLUMN_PATH))
+        self.assertEqual(
+            self.controller.ui_settings()["column_widths"]["path"], 600
+        )
+
+    def test_reset_ui_settings_restores_defaults_after_confirmation(self) -> None:
+        window = self.window
+        window._on_setting_changed("show_path", True)
+        window._on_setting_changed("show_checkboxes", False)
+        window.filters_button.click()
+        window.resize(900, 600)
+        dialog = SettingsDialog(self.controller.ui_settings(), window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.layout().activate()
+        self.assertFalse(dialog.reset_ui_button.isHidden())
+        self.assertTrue(
+            dialog.rect().contains(dialog.reset_ui_button.geometry())
+        )
+        self.assertGreaterEqual(
+            dialog.reset_ui_button.width(),
+            dialog.reset_ui_button.sizeHint().width(),
+        )
+        dialog.reset_ui_requested.connect(
+            lambda: window._on_reset_ui_settings(dialog)
+        )
+
+        with patch(
+            "gui_qt.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Cancel,
+        ) as ask:
+            dialog.reset_ui_button.click()
+        ask.assert_called_once()
+        self.assertTrue(dialog.show_path_checkbox.isChecked())
+        self.assertFalse(dialog.show_checkboxes_checkbox.isChecked())
+        self.assertTrue(self.controller.ui_settings()["show_path"])
+
+        with patch(
+            "gui_qt.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            dialog.reset_ui_button.click()
+
+        settings = self.controller.ui_settings()
+        self.assertFalse(settings["show_path"])
+        self.assertTrue(settings["show_checkboxes"])
+        self.assertTrue(settings["column_widths_custom"])
+        self.assertEqual(
+            settings["column_widths"],
+            {"check": 50, "status": 120, "name": 320, "path": 600},
+        )
+        self.assertFalse(settings["filters_open"])
+        self.assertEqual(
+            settings["dialog_sizes"]["settings"], (900, 600)
+        )
+        self.assertEqual(
+            settings["dialog_sizes"]["running_apps"], (720, 480)
+        )
+        self.assertFalse(window._filters_open)
+        self.assertTrue(window.filter_host.isHidden())
+        self.assertTrue(window.table.isColumnHidden(COLUMN_PATH))
+        self.assertFalse(window.table.isColumnHidden(COLUMN_CHECK))
+        self.assertEqual((window.width(), window.height()), (1280, 720))
+        self.assertFalse(dialog.show_path_checkbox.isChecked())
+        self.assertTrue(dialog.show_checkboxes_checkbox.isChecked())
+        self.assertEqual((dialog.width(), dialog.height()), (900, 600))
+        self.assertIn("Оформление сброшено", window.log_text.toPlainText())
+
+    def test_dialog_size_is_remembered_and_applied(self) -> None:
+        dialog = SettingsDialog({}, self.window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.resize(700, 500)
+        saved_before = self.controller.saved
+
+        self.window._remember_dialog_size(dialog, DIALOG_SETTINGS)
+
+        self.assertEqual(self.controller.saved, saved_before + 1)
+        self.assertEqual(
+            self.controller.ui_settings()["dialog_sizes"]["settings"],
+            (700, 500),
+        )
+        second = SettingsDialog(self.controller.ui_settings(), self.window)
+        self.addCleanup(second.deleteLater)
+        apply_dialog_size(
+            second, self.window._ui_dialog_sizes(), DIALOG_SETTINGS
+        )
+        self.assertEqual((second.width(), second.height()), (700, 500))
 
     def test_old_action_widths_are_dropped(self) -> None:
         self.controller.settings["ui"] = {
@@ -2214,6 +2359,7 @@ class FilterChipsTest(unittest.TestCase):
             ),
         ]
         self.controller = FakeController(self.apps)
+        self.controller.settings["ui"] = {"filters_open": True}
         self.window = App(self.controller)  # type: ignore[arg-type]
         self.window._apply_filter()
 
@@ -3707,6 +3853,7 @@ class BottomOverlayTest(unittest.TestCase):
                 AppInfo(id="b", name="Бета", target=EXISTING_TARGET),
             ]
         )
+        self.controller.settings["ui"] = {"filters_open": True}
         self.window = App(self.controller)  # type: ignore[arg-type]
         self.window.resize(760, 560)
         self.window._apply_filter()
@@ -5165,6 +5312,7 @@ class RowActionInteractionTest(unittest.TestCase):
         self.assertEqual(color.name(), GRID_LINE)
 
     def test_last_visible_column_has_body_separator_before_filler(self) -> None:
+        self.window.resize(1400, 560)
         self.window.table.app_delegate.set_hover(-1, None)
         self.application.processEvents()
 
@@ -5740,6 +5888,10 @@ class RunningAppsDialogTest(unittest.TestCase):
                     for column in range(dialog.model.columnCount())
                 ],
                 list(RUNNING_TABLE_HEADERS),
+            )
+            self.assertEqual(
+                dialog.table.columnWidth(RUNNING_TABLE_CHECK),
+                CHECK_COLUMN_WIDTH,
             )
             self.assertEqual(
                 dialog.table.verticalScrollMode().name, "ScrollPerPixel"
@@ -6349,6 +6501,18 @@ class ProfileCapsuleTest(unittest.TestCase):
             def __init__(self, apps: Any, **kwargs: Any) -> None:
                 captured.append({"apps": apps, **kwargs})
 
+            def resize(self, width: int, height: int) -> None:
+                pass
+
+            def normalGeometry(self) -> QRect:
+                return QRect(0, 0, 620, 480)
+
+            def width(self) -> int:
+                return 620
+
+            def height(self) -> int:
+                return 480
+
             def exec(self) -> int:
                 return 0
 
@@ -6734,8 +6898,8 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
                 table.columnWidth(PROFILE_TABLE_PATH),
                 table.fontMetrics().horizontalAdvance(long_target),
             )
-            self.assertGreaterEqual(
-                table.columnWidth(PROFILE_TABLE_CHECK), 64
+            self.assertEqual(
+                table.columnWidth(PROFILE_TABLE_CHECK), CHECK_COLUMN_WIDTH
             )
             table.setColumnWidth(PROFILE_TABLE_NAME, 120)
             self.assertEqual(table.columnWidth(PROFILE_TABLE_NAME), 120)
@@ -6959,7 +7123,20 @@ class FakeProfilePicker:
         self.parent = parent
         self.result = QDialog.DialogCode.Accepted
         self.picked: list[str] = []
+        self._size = (760, 560)
         FakeProfilePicker.instances.append(self)
+
+    def resize(self, width: int, height: int) -> None:
+        self._size = (width, height)
+
+    def width(self) -> int:
+        return self._size[0]
+
+    def height(self) -> int:
+        return self._size[1]
+
+    def normalGeometry(self) -> QRect:
+        return QRect(0, 0, self._size[0], self._size[1])
 
     def exec(self) -> int:
         return self.result

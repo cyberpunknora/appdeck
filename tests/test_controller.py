@@ -35,6 +35,7 @@ from controller import (
 )
 from storage import (
     COLUMN_WIDTH_DEFAULTS,
+    DIALOG_SIZE_DEFAULTS,
     SETTINGS_SCHEMA_VERSION,
     load_apps_config,
     load_settings,
@@ -1408,12 +1409,14 @@ class SettingsTest(ControllerTestBase):
                 "show_path": False,
                 "show_checkboxes": True,
                 "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
-                "column_widths_custom": False,
+                "column_widths_custom": True,
                 "details_open": False,
-                "filters_open": True,
+                "filters_open": False,
                 "active_filter": "all",
                 "sort": {"key": "name", "descending": True},
                 "geometry": "",
+                "dialog_sizes": dict(DIALOG_SIZE_DEFAULTS),
+                "small_column_widths": {},
             },
         )
 
@@ -1532,6 +1535,94 @@ class SettingsTest(ControllerTestBase):
 
         self.assertFalse(controller.set_ui_setting("column_widths", 300))
         self.assertFalse(self.settings_path.exists())
+
+    def test_dialog_sizes_are_normalized_and_saved(self) -> None:
+        controller = self.make_controller()
+
+        self.assertTrue(
+            controller.set_ui_setting(
+                "dialog_sizes",
+                {"settings": [700, 500], "running_apps": [10, 9000]},
+            )
+        )
+        expected = dict(DIALOG_SIZE_DEFAULTS)
+        expected.update(settings=(700, 500), running_apps=(200, 4000))
+        raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            raw["ui"]["dialog_sizes"],
+            {
+                key: list(value) for key, value in expected.items()
+            },
+        )
+        self.assertEqual(
+            self.make_controller().ui_settings()["dialog_sizes"], expected
+        )
+        self.assertFalse(controller.set_ui_setting("dialog_sizes", []))
+        self.assertFalse(controller.set_ui_setting("dialog_sizes", None))
+
+    def test_reset_ui_settings_restores_defaults_and_persists(self) -> None:
+        controller = self.make_controller()
+        controller.set_ui_setting("show_path", True)
+        controller.set_ui_setting("show_checkboxes", False)
+        controller.set_ui_setting("details_open", True)
+        controller.set_ui_setting("filters_open", True)
+        controller.set_ui_setting("active_filter", "hidden")
+        controller.set_ui_setting("sort", {"key": "path", "descending": False})
+        controller.set_ui_setting(
+            "column_widths",
+            {"check": 60, "status": 200, "name": 400, "path": 350},
+        )
+        controller.set_ui_setting("geometry", "QUJD")
+        controller.set_ui_setting("dialog_sizes", {"settings": [700, 500]})
+
+        self.assertTrue(controller.reset_ui_settings())
+
+        expected = self.make_controller().ui_settings()
+        raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(raw["ui"]["column_widths"], dict(COLUMN_WIDTH_DEFAULTS))
+        self.assertEqual(
+            raw["ui"]["dialog_sizes"],
+            {key: list(value) for key, value in DIALOG_SIZE_DEFAULTS.items()},
+        )
+        self.assertEqual(raw["ui"]["show_path"], False)
+        self.assertEqual(raw["ui"]["filters_open"], False)
+        self.assertEqual(raw["ui"]["details_open"], False)
+        self.assertEqual(raw["ui"]["active_filter"], "all")
+        self.assertEqual(raw["ui"]["sort"], {"key": "name", "descending": True})
+        self.assertEqual(raw["ui"]["geometry"], "")
+        self.assertEqual(raw["ui"]["column_widths_custom"], True)
+        self.assertEqual(controller.ui_settings(), expected)
+        self.assertEqual(
+            expected,
+            {
+                "show_path": False,
+                "show_checkboxes": True,
+                "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
+                "column_widths_custom": True,
+                "details_open": False,
+                "filters_open": False,
+                "active_filter": "all",
+                "sort": {"key": "name", "descending": True},
+                "geometry": "",
+                "dialog_sizes": dict(DIALOG_SIZE_DEFAULTS),
+                "small_column_widths": {},
+            },
+        )
+
+    def test_reset_ui_settings_rolls_back_when_save_fails(self) -> None:
+        controller = self.make_controller()
+        controller.set_ui_setting("show_path", True)
+        before = controller.ui_settings()
+
+        with mock.patch.object(
+            controller_module.storage, "save_settings", return_value=False
+        ):
+            self.assertFalse(controller.reset_ui_settings())
+
+        self.assertEqual(controller.ui_settings(), before)
+        self.assertTrue(
+            self.make_controller().ui_settings()["show_path"]
+        )
 
 
 class PerformanceControllerTest(ControllerTestBase):

@@ -12,6 +12,10 @@ if str(ROOT) not in sys.path:
 
 import discovery  # noqa: E402
 import main as main_module  # noqa: E402
+from storage import (  # noqa: E402
+    COLUMN_WIDTH_DEFAULTS,
+    DIALOG_SIZE_DEFAULTS,
+)
 from main import (  # noqa: E402
     fresh_environment,
     is_fresh_run,
@@ -127,13 +131,17 @@ class FreshEnvironmentTest(unittest.TestCase):
         assert isinstance(default_ui, dict)
         self.assertFalse(default_ui["show_path"])
         self.assertTrue(default_ui["show_checkboxes"])
-        self.assertFalse(default_ui["column_widths_custom"])
+        self.assertTrue(default_ui["column_widths_custom"])
+        self.assertEqual(
+            default_ui["column_widths"], {"check": 50, "status": 120, "name": 320, "path": 600}
+        )
         self.assertFalse(default_ui["details_open"])
-        self.assertTrue(default_ui["filters_open"])
+        self.assertFalse(default_ui["filters_open"])
         self.assertEqual(default_ui["active_filter"], "all")
         self.assertEqual(default_ui["sort"]["key"], "name")
         self.assertTrue(default_ui["sort"]["descending"])
         self.assertEqual(default_ui["geometry"], "")
+        self.assertEqual(default_ui["dialog_sizes"], DIALOG_SIZE_DEFAULTS)
         self.assertEqual(discovery.CACHE_PATH, old_cache)
         self.assertEqual(discovery.APPS_CONFIG_PATH, old_apps)
 

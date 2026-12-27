@@ -19,18 +19,32 @@ BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = BASE_DIR / "settings.json"
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 
-SETTINGS_SCHEMA_VERSION = 3
+SETTINGS_SCHEMA_VERSION = 8
 
-# Ширины колонок: пользователь может менять каждую перетаскиванием.
-# В умолчаниях оставлен запас под шеврон сортировки в заголовке.
+# Ширины колонок: стандартизированные значения (кратны 10 px), снятые с
+# ручной настройки; пользователь может менять каждую
+# перетаскиванием. Запас — под шеврон сортировки.
 COLUMN_WIDTH_DEFAULTS: dict[str, int] = {
-    "check": 100,
-    "status": 166,
-    "name": 338,
-    "path": 318,
+    "check": 50,
+    "status": 120,
+    "name": 320,
+    "path": 600,
 }
 MIN_COLUMN_WIDTH = 40
 MAX_COLUMN_WIDTH = 4000
+
+# Последние размеры диалогов (ширина, высота). Ключи — стабильные имена
+# диалогов; при открытии применяются сохранённые размеры, после закрытия
+# запоминаются последние. Все таблицы выбора дополнительных окон одного
+# размера — по примеру таблицы запускаемых приложений профиля «1».
+DIALOG_SIZE_DEFAULTS: dict[str, tuple[int, int]] = {
+    "settings": (900, 600),
+    "profile_editor": (720, 480),
+    "profile_picker": (720, 480),
+    "running_apps": (720, 480),
+}
+MIN_DIALOG_SIDE = 200
+MAX_DIALOG_SIDE = 4000
 
 # Сортировка списка: ключ колонки и направление. По умолчанию — приложение
 # по алфавиту (шеврон вниз).
@@ -44,13 +58,13 @@ UI_DEFAULTS: dict[str, Any] = {
     "show_path": False,
     "show_checkboxes": True,
     "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
-    # Ширины менял пользователь: только тогда они применяются при старте,
-    # иначе колонки подгоняются по длине самых длинных строк.
-    "column_widths_custom": False,
+    # Ширины из column_widths применяются при старте (умолчания или ручные);
+    # умолчания или ручные); false — подгонка колонок по содержимому.
+    "column_widths_custom": True,
     # Нижняя панель «Проверка и журнал» раскрыта; по умолчанию свёрнута.
     "details_open": False,
-    # Полоса фильтров-чипов под таблицей; по умолчанию раскрыта, как в макете.
-    "filters_open": True,
+    # Полоса фильтров-чипов под таблицей; по умолчанию скрыта до «Фильтров».
+    "filters_open": False,
     # Активный чип фильтра; «Все» не показывает скрытые.
     "active_filter": "all",
     # Сортировка списка.
@@ -58,6 +72,11 @@ UI_DEFAULTS: dict[str, Any] = {
     # Геометрия окна (base64 от QMainWindow.saveGeometry). Пустая строка —
     # использовать стартовый размер из gui_qt.
     "geometry": "",
+    # Последние размеры диалогов; отсутствующие ключи — к умолчаниям.
+    "dialog_sizes": dict(DIALOG_SIZE_DEFAULTS),
+    # Ширины колонок общих таблиц выбора (пикер профиля, запущенные окна);
+    # пусто — колонки подгоняются по содержимому.
+    "small_column_widths": {},
 }
 
 # Настройки безопасности. По умолчанию системная защита и список
@@ -214,6 +233,47 @@ def normalize_column_widths(value: Any) -> dict[str, int]:
         if isinstance(width, int) and not isinstance(width, bool):
             widths[key] = min(max(width, MIN_COLUMN_WIDTH), MAX_COLUMN_WIDTH)
     return widths
+
+
+SMALL_COLUMN_KEYS = ("check", "name", "path", "window")
+
+
+def normalize_small_column_widths(value: Any) -> dict[str, int]:
+    """Ширины колонок малых таблиц: только известные ключи в границах."""
+
+    if not isinstance(value, dict):
+        return {}
+    widths: dict[str, int] = {}
+    for key in SMALL_COLUMN_KEYS:
+        raw = value.get(key)
+        if type(raw) is not int or isinstance(raw, bool):
+            continue
+        widths[key] = min(max(raw, MIN_COLUMN_WIDTH), MAX_COLUMN_WIDTH)
+    return widths
+
+
+def normalize_dialog_sizes(value: Any) -> dict[str, tuple[int, int]]:
+    """Последние размеры диалогов: известные ключи, целые стороны в границах."""
+
+    sizes = dict(DIALOG_SIZE_DEFAULTS)
+    if not isinstance(value, dict):
+        return sizes
+
+    for key, default in DIALOG_SIZE_DEFAULTS.items():
+        raw = value.get(key, default)
+        if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+            continue
+        width, height = raw
+        if (
+            type(width) is not int
+            or type(height) is not int
+        ):
+            continue
+        sizes[key] = (
+            min(max(width, MIN_DIALOG_SIDE), MAX_DIALOG_SIDE),
+            min(max(height, MIN_DIALOG_SIDE), MAX_DIALOG_SIDE),
+        )
+    return sizes
 
 
 def normalize_app_state(value: Any) -> dict[str, dict[str, Any]]:
@@ -475,10 +535,13 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         or isinstance(raw_version, bool)
         or raw_version < 2
     )
-    legacy_ui = (
+    # Схема 8: финальные умолчания оформления: окно 1280×720, колонки
+    # 50/120/320/600, малые диалоги 720×480, настройки 900×600. Один раз
+    # сбрасываем раскладку; остальные настройки сохраняются.
+    reset_layout = (
         not isinstance(raw_version, int)
         or isinstance(raw_version, bool)
-        or raw_version < 3
+        or raw_version < 8
     )
 
     raw_ui = normalized.get("ui")
@@ -504,13 +567,12 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         value = ui.get(key, default)
         ui[key] = value if type(value) is type(default) else default
     raw_widths = ui.get("column_widths")
-    if legacy_ui:
-        # Схема 2 хранила ширины старого адаптивного расчёта и геометрию
-        # окна: один раз возвращаем ширины к подгонке по содержимому, а
-        # окно — к новому стартовому размеру.
+    if reset_layout:
         raw_widths = None
-        ui["column_widths_custom"] = False
+        ui["column_widths_custom"] = UI_DEFAULTS["column_widths_custom"]
         ui["geometry"] = ""
+        ui["filters_open"] = UI_DEFAULTS["filters_open"]
+        ui["dialog_sizes"] = dict(DIALOG_SIZE_DEFAULTS)
     if isinstance(raw_widths, dict) and "check" not in raw_widths:
         # Старая схема хранила только status/name/path; после перехода на
         # ручные ширины всех колонок начинаем с умолчаний.
@@ -529,7 +591,11 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         raw_sort = dict(SORT_DEFAULTS)
     ui["sort"] = normalize_sort(raw_sort)
     ui["geometry"] = (
-        "" if legacy_ui else normalize_geometry(ui.get("geometry"))
+        "" if reset_layout else normalize_geometry(ui.get("geometry"))
+    )
+    ui["dialog_sizes"] = normalize_dialog_sizes(ui.get("dialog_sizes"))
+    ui["small_column_widths"] = normalize_small_column_widths(
+        ui.get("small_column_widths")
     )
     normalized["ui"] = ui
 

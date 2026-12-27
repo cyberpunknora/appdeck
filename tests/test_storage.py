@@ -13,6 +13,7 @@ from storage import (
     APP_STATUS_FIELDS,
     COLUMN_WIDTH_DEFAULTS,
     DEFAULT_APPS_CONFIG,
+    DIALOG_SIZE_DEFAULTS,
     MAX_APP_NAME_LENGTH,
     MAX_COLUMN_WIDTH,
     MIN_COLUMN_WIDTH,
@@ -29,6 +30,7 @@ from storage import (
     load_settings,
     normalize_app_state,
     normalize_column_widths,
+    normalize_dialog_sizes,
     normalize_profiles,
     normalize_settings,
     remove_manual_app,
@@ -295,9 +297,120 @@ class NormalizeSettingsTest(StorageTestBase):
 
         ui = normalized["ui"]
         self.assertEqual(ui["column_widths"], dict(COLUMN_WIDTH_DEFAULTS))
-        self.assertIs(ui["column_widths_custom"], False)
+        self.assertIs(ui["column_widths_custom"], True)
         self.assertEqual(ui["geometry"], "")
+        self.assertIs(ui["filters_open"], False)
+        self.assertEqual(ui["dialog_sizes"], dict(DIALOG_SIZE_DEFAULTS))
         self.assertEqual(normalized["schema_version"], SETTINGS_SCHEMA_VERSION)
+
+    def test_schema3_layout_resets_once_and_keeps_other_settings(self) -> None:
+        raw = {
+            "schema_version": 3,
+            "ui": {
+                "show_path": True,
+                "show_checkboxes": False,
+                "details_open": True,
+                "filters_open": True,
+                "active_filter": "running",
+                "sort": {"key": "path", "descending": False},
+                "column_widths": {
+                    "check": 60,
+                    "status": 200,
+                    "name": 400,
+                    "path": 350,
+                },
+                "column_widths_custom": True,
+                "geometry": "QUJD",
+                "dialog_sizes": {
+                    "settings": [700, 500],
+                    "running_apps": [1200, 800],
+                },
+            },
+        }
+        normalized = normalize_settings(raw)
+        ui = normalized["ui"]
+        self.assertEqual(ui["column_widths"], dict(COLUMN_WIDTH_DEFAULTS))
+        self.assertIs(ui["column_widths_custom"], True)
+        self.assertEqual(ui["geometry"], "")
+        self.assertIs(ui["filters_open"], False)
+        self.assertEqual(ui["dialog_sizes"], dict(DIALOG_SIZE_DEFAULTS))
+        self.assertIs(ui["show_path"], True)
+        self.assertIs(ui["show_checkboxes"], False)
+        self.assertIs(ui["details_open"], True)
+        self.assertEqual(ui["active_filter"], "running")
+        self.assertEqual(ui["sort"], {"key": "path", "descending": False})
+        self.assertEqual(normalized["schema_version"], SETTINGS_SCHEMA_VERSION)
+
+        # Повторная нормализация уже мигрированного файла ничего не сбрасывает.
+        kept = normalize_settings(normalized)
+        self.assertEqual(kept["ui"], ui)
+
+        # В актуальной схеме ручные ширины, геометрия и размеры диалогов живут.
+        raw["schema_version"] = SETTINGS_SCHEMA_VERSION
+        current = normalize_settings(raw)["ui"]
+        self.assertEqual(current["column_widths"]["name"], 400)
+        self.assertEqual(current["geometry"], "QUJD")
+        self.assertEqual(current["dialog_sizes"]["settings"], (700, 500))
+        self.assertIs(current["filters_open"], True)
+
+    def test_old_schema_layout_resets_to_calibrated_defaults(self) -> None:
+        for version in (4, 5, 6, 7):
+            with self.subTest(version=version):
+                normalized = normalize_settings(
+                    {
+                        "schema_version": version,
+                        "ui": {
+                            "show_path": False,
+                            "filters_open": True,
+                            "details_open": True,
+                            "column_widths": {
+                                "check": 52,
+                                "status": 118,
+                                "name": 293,
+                                "path": 621,
+                            },
+                            "column_widths_custom": True,
+                            "geometry": "QUJD",
+                            "dialog_sizes": {
+                                "settings": [868, 496],
+                                "profile_editor": [724, 400],
+                                "profile_picker": [958, 475],
+                                "running_apps": [937, 541],
+                            },
+                        },
+                    }
+                )
+                ui = normalized["ui"]
+                self.assertEqual(ui["column_widths"], dict(COLUMN_WIDTH_DEFAULTS))
+                self.assertIs(ui["column_widths_custom"], True)
+                self.assertEqual(ui["geometry"], "")
+                self.assertIs(ui["filters_open"], False)
+                self.assertEqual(ui["dialog_sizes"], dict(DIALOG_SIZE_DEFAULTS))
+                self.assertIs(ui["show_path"], False)
+                self.assertIs(ui["details_open"], True)
+                self.assertEqual(
+                    normalized["schema_version"], SETTINGS_SCHEMA_VERSION
+                )
+
+    def test_calibrated_defaults(self) -> None:
+        normalized = normalize_settings({})
+        ui = normalized["ui"]
+        self.assertEqual(
+            ui["column_widths"],
+            {"check": 50, "status": 120, "name": 320, "path": 600},
+        )
+        self.assertIs(ui["column_widths_custom"], True)
+        self.assertIs(ui["show_path"], False)
+        self.assertIs(ui["details_open"], False)
+        self.assertIs(ui["filters_open"], False)
+        self.assertEqual(ui["dialog_sizes"], dict(DIALOG_SIZE_DEFAULTS))
+        self.assertEqual(normalized["schema_version"], SETTINGS_SCHEMA_VERSION)
+        self.assertEqual(ui["dialog_sizes"]["settings"], (900, 600))
+        self.assertEqual(ui["dialog_sizes"]["profile_editor"], (720, 480))
+        self.assertEqual(ui["dialog_sizes"]["running_apps"], (720, 480))
+        self.assertEqual(
+            ui["dialog_sizes"]["profile_picker"], ui["dialog_sizes"]["running_apps"]
+        )
 
     def test_custom_widths_are_kept_in_current_schema(self) -> None:
         normalized = normalize_settings(
@@ -318,7 +431,7 @@ class NormalizeSettingsTest(StorageTestBase):
 
         ui = normalized["ui"]
         self.assertEqual(ui["column_widths"]["name"], 400)
-        self.assertIs(ui["column_widths_custom"], False)
+        self.assertIs(ui["column_widths_custom"], True)
         self.assertEqual(ui["geometry"], "QUJD")
 
     def test_geometry_defaults_to_empty_and_validates_type(self) -> None:
@@ -336,19 +449,55 @@ class NormalizeSettingsTest(StorageTestBase):
             "QUJD",
         )
 
-    def test_filters_open_defaults_to_true_and_validates_type(self) -> None:
-        self.assertIs(normalize_settings({})["ui"]["filters_open"], True)
+    def test_filters_open_defaults_to_false_and_validates_type(self) -> None:
+        self.assertIs(normalize_settings({})["ui"]["filters_open"], False)
         self.assertIs(
             normalize_settings({"ui": {"filters_open": "нет"}})["ui"][
                 "filters_open"
             ],
-            True,
+            False,
         )
         self.assertIs(
-            normalize_settings({"ui": {"filters_open": False}})["ui"][
-                "filters_open"
-            ],
-            False,
+            normalize_settings(
+                {
+                    "schema_version": SETTINGS_SCHEMA_VERSION,
+                    "ui": {"filters_open": True},
+                }
+            )["ui"]["filters_open"],
+            True,
+        )
+
+    def test_dialog_sizes_default_and_clamp(self) -> None:
+        self.assertEqual(
+            normalize_dialog_sizes(None), dict(DIALOG_SIZE_DEFAULTS)
+        )
+        self.assertEqual(
+            normalize_dialog_sizes(
+                {
+                    "settings": [10, 5000],
+                    "profile_editor": ["700", 400],
+                    "profile_picker": [700],
+                    "running_apps": (1200, 800),
+                    "bogus": [100, 100],
+                }
+            ),
+            {
+                "settings": (200, 4000),
+                "profile_editor": DIALOG_SIZE_DEFAULTS["profile_editor"],
+                "profile_picker": DIALOG_SIZE_DEFAULTS["profile_picker"],
+                "running_apps": (1200, 800),
+            },
+        )
+        normalized = normalize_settings(
+            {
+                "schema_version": SETTINGS_SCHEMA_VERSION,
+                "ui": {"dialog_sizes": {"settings": [700, 500]}},
+            }
+        )
+        self.assertEqual(normalized["ui"]["dialog_sizes"]["settings"], (700, 500))
+        self.assertEqual(
+            normalized["ui"]["dialog_sizes"]["running_apps"],
+            DIALOG_SIZE_DEFAULTS["running_apps"],
         )
 
     def test_active_filter_defaults_to_all_and_validates_key(self) -> None:

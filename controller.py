@@ -2008,6 +2008,12 @@ class AppController:
                 sort = result.get("sort")
                 if isinstance(sort, dict):
                     result["sort"] = dict(sort)
+                sizes = result.get("dialog_sizes")
+                if isinstance(sizes, dict):
+                    result["dialog_sizes"] = dict(sizes)
+                small = result.get("small_column_widths")
+                if isinstance(small, dict):
+                    result["small_column_widths"] = dict(small)
                 return result
             normalized = storage.normalize_settings(self.settings)
             return dict(normalized["ui"])
@@ -2044,6 +2050,10 @@ class AppController:
             value = {"key": sort_key, "descending": descending}
         elif key == "geometry":
             value = storage.normalize_geometry(value)
+        elif key == "dialog_sizes":
+            value = storage.normalize_dialog_sizes(value)
+        elif key == "small_column_widths":
+            value = storage.normalize_small_column_widths(value)
 
         with self._lock:
             raw_ui = self.settings.get("ui")
@@ -2051,6 +2061,22 @@ class AppController:
             ui[key] = value
             self.settings["ui"] = ui
         return self._persist_settings()
+
+    def reset_ui_settings(self) -> bool:
+        """Сбросить всё оформление к умолчаниям и сохранить настройки."""
+
+        with self._lock:
+            previous_ui = self.settings.get("ui")
+            defaults = storage.normalize_settings({})["ui"]
+            self.settings["ui"] = defaults
+        if self._persist_settings():
+            return True
+        with self._lock:
+            if previous_ui is None:
+                self.settings.pop("ui", None)
+            else:
+                self.settings["ui"] = previous_ui
+        return False
 
     def security_settings(self) -> dict[str, Any]:
         """Настройки безопасности с безопасными умолчаниями."""
