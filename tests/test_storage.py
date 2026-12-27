@@ -405,12 +405,10 @@ class NormalizeSettingsTest(StorageTestBase):
         self.assertIs(ui["filters_open"], False)
         self.assertEqual(ui["dialog_sizes"], dict(DIALOG_SIZE_DEFAULTS))
         self.assertEqual(normalized["schema_version"], SETTINGS_SCHEMA_VERSION)
-        self.assertEqual(ui["dialog_sizes"]["settings"], (900, 600))
-        self.assertEqual(ui["dialog_sizes"]["profile_editor"], (720, 480))
-        self.assertEqual(ui["dialog_sizes"]["running_apps"], (720, 480))
-        self.assertEqual(
-            ui["dialog_sizes"]["profile_picker"], ui["dialog_sizes"]["running_apps"]
-        )
+        self.assertEqual(ui["dialog_sizes"]["settings"], (940, 480))
+        self.assertEqual(ui["dialog_sizes"]["profile_editor"], (700, 400))
+        self.assertEqual(ui["dialog_sizes"]["running_apps"], (840, 480))
+        self.assertEqual(ui["dialog_sizes"]["profile_picker"], (780, 440))
 
     def test_custom_widths_are_kept_in_current_schema(self) -> None:
         normalized = normalize_settings(

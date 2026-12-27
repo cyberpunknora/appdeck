@@ -111,6 +111,7 @@ from gui_qt import (  # noqa: E402
     RUNNING_TABLE_PATH,
     RUNNING_TABLE_WINDOW,
     SELECTED_ROLE,
+    SMALL_COLUMN_WIDTH_DEFAULTS,
     ICON_DISABLED,
     ICON_FAVORITE,
     ICON_TEXT,
@@ -497,10 +498,10 @@ class FakeController:
                 ui.get("dialog_sizes")
                 if isinstance(ui.get("dialog_sizes"), dict)
                 else {
-                    "settings": (900, 600),
-                    "profile_editor": (720, 480),
-                    "profile_picker": (720, 480),
-                    "running_apps": (720, 480),
+                    "settings": (940, 480),
+                    "profile_editor": (700, 400),
+                    "profile_picker": (780, 440),
+                    "running_apps": (840, 480),
                 }
             ),
             "small_column_widths": dict(
@@ -2102,10 +2103,10 @@ class GuiQtTest(unittest.TestCase):
         )
         self.assertFalse(settings["filters_open"])
         self.assertEqual(
-            settings["dialog_sizes"]["settings"], (900, 600)
+            settings["dialog_sizes"]["settings"], (940, 480)
         )
         self.assertEqual(
-            settings["dialog_sizes"]["running_apps"], (720, 480)
+            settings["dialog_sizes"]["running_apps"], (840, 480)
         )
         self.assertFalse(window._filters_open)
         self.assertTrue(window.filter_host.isHidden())
@@ -2114,7 +2115,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual((window.width(), window.height()), (1280, 720))
         self.assertFalse(dialog.show_path_checkbox.isChecked())
         self.assertTrue(dialog.show_checkboxes_checkbox.isChecked())
-        self.assertEqual((dialog.width(), dialog.height()), (900, 600))
+        self.assertEqual((dialog.width(), dialog.height()), (940, 480))
         self.assertIn("Оформление сброшено", window.log_text.toPlainText())
 
     def test_dialog_size_is_remembered_and_applied(self) -> None:
@@ -6846,7 +6847,7 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
         finally:
             picker.deleteLater()
 
-    def test_columns_fit_contents_and_remain_adjustable(self) -> None:
+    def test_columns_use_standard_defaults_and_remain_adjustable(self) -> None:
         long_name = "Очень длинное название приложения"
         long_target = (
             r"C:\Program Files\Very Long Folder\application-name.exe"
@@ -6890,16 +6891,17 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
                     picker.model.index(0, PROFILE_TABLE_FILLER)
                 )
             )
-            self.assertGreaterEqual(
-                table.columnWidth(PROFILE_TABLE_NAME),
-                table.fontMetrics().horizontalAdvance(long_name),
-            )
-            self.assertGreaterEqual(
-                table.columnWidth(PROFILE_TABLE_PATH),
-                table.fontMetrics().horizontalAdvance(long_target),
+            self.assertEqual(
+                table.columnWidth(PROFILE_TABLE_CHECK),
+                SMALL_COLUMN_WIDTH_DEFAULTS["check"],
             )
             self.assertEqual(
-                table.columnWidth(PROFILE_TABLE_CHECK), CHECK_COLUMN_WIDTH
+                table.columnWidth(PROFILE_TABLE_NAME),
+                SMALL_COLUMN_WIDTH_DEFAULTS["name"],
+            )
+            self.assertEqual(
+                table.columnWidth(PROFILE_TABLE_PATH),
+                SMALL_COLUMN_WIDTH_DEFAULTS["path"],
             )
             table.setColumnWidth(PROFILE_TABLE_NAME, 120)
             self.assertEqual(table.columnWidth(PROFILE_TABLE_NAME), 120)
@@ -7113,9 +7115,13 @@ class FakeProfilePicker:
         excluded_hint: str = "",
         parent: Any = None,
         icon_cache: Any = None,
+        column_widths: dict[str, int] | None = None,
+        on_column_widths: Any = None,
     ) -> None:
         self.apps = list(apps)
         self.icon_cache = icon_cache
+        self.column_widths = dict(column_widths or {})
+        self.on_column_widths = on_column_widths
         self.title = title
         self.checked_ids = list(checked_ids)
         self.excluded_ids = list(excluded_ids)
@@ -7165,6 +7171,22 @@ class ProfileEditorDialogTest(unittest.TestCase):
             on_save=on_save,
             preview=preview,
         )
+
+    def test_size_stays_fixed_when_close_mode_changes(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            dialog.resize(760, 500)
+            dialog.show()
+            self.application.processEvents()
+            for mode in ("selected", "all_except", "none", "all_others"):
+                dialog.close_mode_combo.setCurrentIndex(
+                    dialog.close_mode_combo.findData(mode)
+                )
+                self.application.processEvents()
+                self.assertEqual((dialog.width(), dialog.height()), (760, 500))
+        finally:
+            dialog.close()
+            dialog.deleteLater()
 
     def test_new_profile_dialog_defaults(self) -> None:
         dialog = self.make_dialog()

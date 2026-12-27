@@ -96,12 +96,22 @@ from app_control import (
 )
 from controller import (
     AppController,
+    COLUMN_WIDTH_DEFAULTS,
     ControllerEvent,
     DEFAULT_PROFILE_CLOSE_MODE,
+    DIALOG_SIZE_DEFAULTS,
+    MAIN_WINDOW_HEIGHT,
+    MAIN_WINDOW_MIN_HEIGHT,
+    MAIN_WINDOW_MIN_WIDTH,
+    MAIN_WINDOW_WIDTH,
+    MAX_DIALOG_SIDE,
+    MIN_COLUMN_WIDTH,
+    MIN_DIALOG_SIDE,
     ManualAppError,
     PROFILE_CLOSE_MODES,
     PROFILE_COLORS,
     Profile,
+    SMALL_COLUMN_WIDTH_DEFAULTS,
     StatusSnapshot,
     sort_apps,
 )
@@ -132,32 +142,13 @@ ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
 SEARCH_FIELD_WIDTH = 380
 COMMAND_BUTTON_HEIGHT = 34
 COMMAND_PLAQUE_HEIGHT = COMMAND_BUTTON_HEIGHT + 6
-CHECK_COLUMN_WIDTH = 50
-COLUMN_WIDTH_DEFAULTS = {
-    "check": CHECK_COLUMN_WIDTH,
-    "status": 120,
-    "name": 290,
-    "path": 620,
-}
-MAIN_WINDOW_WIDTH = 1280
-MAIN_WINDOW_HEIGHT = 720
-MAIN_WINDOW_MIN_WIDTH = 760
-MAIN_WINDOW_MIN_HEIGHT = 560
+CHECK_COLUMN_WIDTH = COLUMN_WIDTH_DEFAULTS["check"]
 
-# Последние размеры диалогов (ключи settings.json ui.dialog_sizes).
+# Ключи ui.dialog_sizes (значения-умолчания — в storage через controller).
 DIALOG_SETTINGS = "settings"
 DIALOG_PROFILE_EDITOR = "profile_editor"
 DIALOG_PROFILE_PICKER = "profile_picker"
 DIALOG_RUNNING_APPS = "running_apps"
-DIALOG_SIZE_DEFAULTS = {
-    DIALOG_SETTINGS: (900, 600),
-    DIALOG_PROFILE_EDITOR: (720, 480),
-    DIALOG_PROFILE_PICKER: (720, 480),
-    DIALOG_RUNNING_APPS: (720, 480),
-}
-MIN_DIALOG_SIDE = 200
-MAX_DIALOG_SIDE = 4000
-MIN_COLUMN_WIDTH = 40
 COLUMN_WIDTH_SAVE_DELAY_MS = 500
 SORT_SAVE_DELAY_MS = 200
 SORT_APPLY_DEBOUNCE_MS = 60
@@ -784,7 +775,9 @@ def apply_dialog_size(
 ) -> None:
     """Применить сохранённый размер диалога или умолчание для ключа."""
 
-    default_width, default_height = DIALOG_SIZE_DEFAULTS.get(key, (900, 600))
+    default_width, default_height = DIALOG_SIZE_DEFAULTS.get(
+        key, DIALOG_SIZE_DEFAULTS[DIALOG_SETTINGS]
+    )
     width, height = default_width, default_height
     if isinstance(sizes, dict):
         raw = sizes.get(key)
@@ -1840,15 +1833,22 @@ class CheckableTable(QTableView):
             # «Выбор» по умолчанию — единая узкая колонка под будущий чекбокс
             # в заголовке; остальные колонки подгоняются по содержимому.
             self.setColumnWidth(PROFILE_TABLE_CHECK, self.check_column_width)
-            if self._saved_column_widths:
-                for column, key in self.sort_column_keys.items():
-                    if column == self._filler_column():
-                        continue
-                    value = self._saved_column_widths.get(key)
-                    if type(value) is int and not isinstance(value, bool):
-                        self.setColumnWidth(
-                            column, max(value, MIN_COLUMN_WIDTH)
-                        )
+            widths = self._saved_column_widths
+            if not widths:
+                # Колонки ещё не двигали вручную: применяем стандартизованные
+                # умолчания малых таблиц (выбор/имя/путь/окно).
+                widths = {
+                    key: value
+                    for key, value in SMALL_COLUMN_WIDTH_DEFAULTS.items()
+                }
+            for column, key in self.sort_column_keys.items():
+                if column == self._filler_column():
+                    continue
+                value = widths.get(key)
+                if type(value) is int and not isinstance(value, bool):
+                    self.setColumnWidth(
+                        column, max(value, MIN_COLUMN_WIDTH)
+                    )
         finally:
             self._fitting_columns = False
         self._columns_user_resized = bool(self._saved_column_widths)
@@ -2832,7 +2832,6 @@ class ProfileEditorDialog(CenteredDialog):
         self._build_color_menu()
         self._select_color(initial_color)
         self._refresh_summary()
-        self.adjustSize()
         self.name_edit.setFocus()
 
     # ---------------------------------------------------------- цвет профиля
@@ -3057,8 +3056,6 @@ class ProfileEditorDialog(CenteredDialog):
             self.close_list_label.setToolTip("")
             self._set_label_object(self.close_list_label, "profileAppHint")
         self._refresh_preview()
-        if self.isVisible():
-            self.adjustSize()
 
     def _preview_names(self, names: list[str]) -> str:
         shown = names[: self.SUMMARY_LIMIT]

@@ -66,6 +66,18 @@ LOG = logging.getLogger(__name__)
 PROFILE_COLORS = storage.PROFILE_COLORS
 PROFILE_CLOSE_MODES = storage.PROFILE_CLOSE_MODES
 DEFAULT_PROFILE_CLOSE_MODE = storage.DEFAULT_PROFILE_CLOSE_MODE
+# Умолчания оформления — единый источник правды в storage; представление
+# (gui_qt) берёт их отсюда, не импортируя storage напрямую.
+COLUMN_WIDTH_DEFAULTS = storage.COLUMN_WIDTH_DEFAULTS
+DIALOG_SIZE_DEFAULTS = storage.DIALOG_SIZE_DEFAULTS
+SMALL_COLUMN_WIDTH_DEFAULTS = storage.SMALL_COLUMN_WIDTH_DEFAULTS
+MIN_COLUMN_WIDTH = storage.MIN_COLUMN_WIDTH
+MIN_DIALOG_SIDE = storage.MIN_DIALOG_SIDE
+MAX_DIALOG_SIDE = storage.MAX_DIALOG_SIDE
+MAIN_WINDOW_WIDTH = storage.MAIN_WINDOW_WIDTH
+MAIN_WINDOW_HEIGHT = storage.MAIN_WINDOW_HEIGHT
+MAIN_WINDOW_MIN_WIDTH = storage.MAIN_WINDOW_MIN_WIDTH
+MAIN_WINDOW_MIN_HEIGHT = storage.MAIN_WINDOW_MIN_HEIGHT
 SECURITY_ENABLED_NOTICE = (
     "Разрешено закрывать системные утилиты, консоли и "
     "never_close_processes из apps.json — действующая "
