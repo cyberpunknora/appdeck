@@ -161,9 +161,12 @@ QSS = """
         padding: 4px;
     }
     QMenu::item {
-        padding: 7px 28px 7px 22px;
+        padding: 6px 28px 6px 16px;
         border-radius: 4px;
         color: %(text)s;
+    }
+    QMenu::icon {
+        padding-left: 10px;
     }
     QMenu::item:selected {
         background: %(selection_bg)s;
