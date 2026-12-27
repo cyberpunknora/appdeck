@@ -1,0 +1,465 @@
+﻿key	экран/контекст	тип	текущий текст	ваш вариант
+common.cancel	Общие — диалоги	кнопка	Отмена	
+common.save	Общие — диалоги	кнопка	Сохранить	
+common.close	Общие — диалоги	кнопка	Закрыть	
+common.add	Общие — диалоги	кнопка	Добавить	
+common.delete	Общие — меню/кнопки	кнопка	Удалить	
+common.edit	Общие — меню	пункт	Редактировать	
+common.duplicate	Общие — меню	пункт	Дублировать	
+common.refresh	Общие — нижняя панель/диалоги	кнопка	Обновить список	
+common.clear_selection	Общие — кнопки	кнопка	Снять выбор	
+common.clear_selection.tooltip	Общие — кнопка «Снять выбор»	подсказка	Снять выбор с {count}	
+common.search_clear	Общие — поле поиска	подсказка	Очистить поиск	
+common.error	Общие — диалоги	заголовок	Ошибка	
+common.errors	Общие — диалоги	заголовок	Ошибки	
+common.error_prefix	Общие — журнал/диалоги	шаблон	Ошибка: {message}	
+common.empty	Общие — таблицы и списки	пустое состояние	Ничего не найдено	
+common.table.header.check	Общие — таблицы	заголовок	Выбор	
+common.table.header.name	Общие — таблицы	заголовок	Приложение	
+common.table.header.path	Общие — таблицы	заголовок	Путь	
+common.table.header.window	Общие — таблица запущенных	заголовок	Окно	
+common.sort_hint	Общие — заголовки таблиц	подсказка	клик по заголовку — сортировка; повторный клик меняет направление	
+common.file.read_failed	Общие — ошибки файлов	журнал	Не удалось прочитать {path}: {error}	
+common.file.read_not_object	Общие — ошибки файлов	журнал	{path}: ожидался JSON-объект	
+common.file.save_failed	Общие — ошибки файлов	журнал	Не удалось сохранить {path}: {error}	
+app.window_title	Главное окно — заголовок	бренд	App Opener	
+app.table.header.status	Главное окно — таблица	заголовок	Состояние	
+app.table.header.check.tooltip	Главное окно — таблица, заголовок «Выбор»	подсказка	Выбор: клик по заголовку — сортировка; повторный клик меняет направление	
+app.table.header.status.tooltip	Главное окно — таблица, заголовок «Состояние»	подсказка	Состояние: запуск, избранное, скрытие, защита, админ; клик по заголовку — сортировка; повторный клик меняет направление	
+app.table.header.name.tooltip	Главное окно — таблица, заголовок «Приложение»	подсказка	Приложение: Enter — СТАРТ, F2 — переименование; клик по заголовку — сортировка; повторный клик меняет направление	
+app.table.header.path.tooltip	Главное окно — таблица, заголовок «Путь»	подсказка	Путь: клик по заголовку — сортировка; повторный клик меняет направление	
+app.table.cell.status.tooltip	Главное окно — таблица, колонка «Состояние»	подсказка	Активные статусы; клик по иконке меняет состояние	
+app.table.cell.name.tooltip	Главное окно — таблица, колонка «Приложение»	подсказка	Название приложения (F2 — переименовать; «•••» справа — действия)	
+app.table.cell.path.tooltip	Главное окно — таблица, колонка «Путь»	подсказка	Расположение файла	
+app.empty.search_not_found	Главное окно — пустое состояние	пустое состояние	Ничего не найдено по запросу «{query}».	
+app.empty.filter_empty	Главное окно — пустое состояние	пустое состояние	В этом фильтре нет приложений.	
+app.empty.loading	Главное окно — пустое состояние	пустое состояние	Обновление списка приложений…	
+app.empty.list_empty	Главное окно — пустое состояние	пустое состояние	Список приложений пуст.\nНажмите «Обновить список».	
+app.top.undo	Главное окно — шапка, кнопка отмены	подсказка	Отменить последнее изменение статусов (Ctrl+Z)	
+app.top.redo	Главное окно — шапка, кнопка повтора	подсказка	Повторить отменённое изменение (Ctrl+Y)	
+app.search.placeholder	Главное окно — шапка, поле поиска	плейсхолдер	Поиск: имя, путь, процесс…	
+app.search.tooltip	Главное окно — шапка, поле поиска	подсказка	Поиск по имени, исходному имени, пути и процессам.\nОператоры: is:running, is:favorite, is:hidden, is:system.\nCtrl+F — перейти к поиску, Esc — очистить.	
+app.add.tooltip	Главное окно — шапка, кнопка «+»	подсказка	Добавить приложение	
+app.add.menu.manual	Главное окно — меню «+»	пункт	Вручную…	
+app.add.menu.running	Главное окно — меню «+»	пункт	Из запущенных…	
+app.settings.tooltip	Главное окно — шапка, шестерёнка	подсказка	Настройки	
+app.filters.button	Главное окно — строка выбора	кнопка	Фильтры	
+app.filters.tooltip.toggle	Главное окно — кнопка «Фильтры»	подсказка	Показать или скрыть полосу фильтров	
+app.filters.tooltip.show	Главное окно — кнопка «Фильтры»	подсказка	Показать полосу фильтров	
+app.filters.tooltip.hide	Главное окно — кнопка «Фильтры»	подсказка	Скрыть полосу фильтров	
+app.filters.clear.tooltip	Главное окно — полоса фильтров	подсказка	Сбросить фильтр и скрыть полосу чипов	
+app.filters.clear.accessible	Главное окно — полоса фильтров	озвучка	Сбросить фильтр и скрыть чипы	
+app.filters.chip.all	Главное окно — фильтр	фильтр	Все	
+app.filters.chip.running	Главное окно — фильтр	фильтр	Запущенные	
+app.filters.chip.favorite	Главное окно — фильтр	фильтр	Избранное	
+app.filters.chip.system	Главное окно — фильтр	фильтр	Системные	
+app.filters.chip.protected	Главное окно — фильтр	фильтр	Защищённые	
+app.filters.chip.admin	Главное окно — фильтр	фильтр	От администратора	
+app.filters.chip.hidden	Главное окно — фильтр	фильтр	Скрытые	
+app.profiles.create	Главное окно — капсула профилей	кнопка	Создать профиль	
+app.profiles.chip.tooltip	Главное окно — капсула профилей	подсказка	Профиль «{name}»: запустить; ПКМ — редактировать, дублировать, удалить	
+app.profiles.chip.accessible	Главное окно — капсула профилей	озвучка	Профиль «{name}»	
+app.selection.caption	Главное окно — счётчик выбранных	подпись	Выбрано:	
+app.selection.count_tooltip	Главное окно — счётчик выбранных	подсказка	Выбрано: {count}	
+app.selection.outside	Главное окно — счётчик выбранных вне фильтра	шаблон	{count} ({outside} вне фильтра)	
+app.selection.outside_tooltip	Главное окно — счётчик выбранных вне фильтра	подсказка	Выбрано: {count}, из них {outside} вне текущего фильтра или поиска	
+app.selection.profile	Главное окно — подпись запуска профиля	подпись	Профиль «{name}»	
+app.selection.starting	Главное окно — подпись во время запуска	подпись	Запуск…	
+app.selection.closing	Главное окно — подпись во время закрытия	подпись	Закрытие…	
+app.selection.error	Главное окно — подпись при ошибке	подпись	Ошибка	
+app.start.button	Главное окно — командная капсула	кнопка	СТАРТ	
+app.stop.button	Главное окно — командная капсула	кнопка	СТОП	
+app.start.tooltip.none	Главное окно — кнопка СТАРТ	подсказка	Отметьте приложения для запуска	
+app.start.tooltip.one	Главное окно — кнопка СТАРТ	плюрализация	Запустить выбранные: {count} приложение	
+app.start.tooltip.few	Главное окно — кнопка СТАРТ	плюрализация	Запустить выбранные: {count} приложения	
+app.start.tooltip.many	Главное окно — кнопка СТАРТ	плюрализация	Запустить выбранные: {count} приложений	
+app.stop.tooltip.none	Главное окно — кнопка СТОП	подсказка	Отметьте запущенные приложения для закрытия	
+app.stop.tooltip.one	Главное окно — кнопка СТОП	плюрализация	Закрыть выбранные запущенные: {count} приложение	
+app.stop.tooltip.few	Главное окно — кнопка СТОП	плюрализация	Закрыть выбранные запущенные: {count} приложения	
+app.stop.tooltip.many	Главное окно — кнопка СТОП	плюрализация	Закрыть выбранные запущенные: {count} приложений	
+app.log.error.details_state	Главное окно — журнал	журнал	Не удалось сохранить состояние нижней панели	
+app.log.error.filters_state	Главное окно — журнал	журнал	Не удалось сохранить состояние полосы фильтров	
+app.log.error.active_filter	Главное окно — журнал	журнал	Не удалось сохранить активный фильтр	
+app.log.error.sort	Главное окно — журнал	журнал	Не удалось сохранить сортировку	
+app.log.error.select_all	Главное окно — журнал	журнал	Не удалось изменить выбор приложений.	
+app.log.error.clear_selection	Главное окно — журнал	журнал	Не удалось снять выбор приложений.	
+app.log.error.status_mass	Главное окно — журнал	журнал	Не удалось изменить статусы приложений.	
+app.log.statuses_no_change	Главное окно — журнал	журнал	Статусы уже в нужном состоянии.	
+app.log.error.system_protected	Главное окно — журнал	журнал	Выбранные приложения защищены системой.	
+app.log.error.undo	Главное окно — журнал	журнал	Не удалось отменить изменение.	
+app.log.undo_done	Главное окно — журнал	журнал	Изменение отменено.	
+app.log.error.redo	Главное окно — журнал	журнал	Не удалось повторить изменение.	
+app.log.redo_done	Главное окно — журнал	журнал	Изменение повторено.	
+app.log.error.toggle_choice	Главное окно — журнал	журнал	Не удалось изменить выбор приложения.	
+app.log.error.selection_save	Главное окно — журнал	журнал	Не удалось сохранить выбор приложений.	
+app.log.error.app_status	Главное окно — журнал	журнал	Не удалось изменить статус приложения.	
+app.log.error.reset_name	Главное окно — журнал	журнал	{name}: не удалось сбросить название	
+app.log.name_reset	Главное окно — журнал	журнал	Название сброшено: {name}	
+app.log.renamed	Главное окно — журнал	журнал	Переименовано: {old} → {new}	
+app.log.error.protected_unlock	Главное окно — журнал	журнал	{name}: защиту снять нельзя	
+app.log.error.location_missing	Главное окно — журнал	журнал	{name}: папка не найдена — {folder}	
+app.log.error.location_open	Главное окно — журнал	журнал	{name}: не удалось открыть папку	
+app.log.error.launch_running	Главное окно — журнал	журнал	{name}: запуск уже выполняется	
+app.log.error.close_protected	Главное окно — журнал	журнал	{name}: приложение защищено от закрытия	
+app.log.error.close_running	Главное окно — журнал	журнал	{name}: закрытие уже выполняется	
+app.log.error.remove_failed	Главное окно — журнал	журнал	Не удалось удалить: {name}	
+app.log.error.profile_not_found	Главное окно — журнал	журнал	Профиль не найден	
+app.log.error.profile_missing	Главное окно — журнал	журнал	Профиль «{name}»: нет в списке — {names}	
+app.log.error.profile_empty	Главное окно — журнал	журнал	Профиль «{name}»: нечего запускать или закрывать	
+app.log.error.profile_save	Главное окно — журнал	журнал	Не удалось сохранить профиль «{name}»	
+app.log.error.profile_duplicate	Главное окно — журнал	журнал	Не удалось дублировать профиль	
+app.log.profile_duplicated	Главное окно — журнал	журнал	Создана копия профиля: {name}	
+app.log.error.profile_delete	Главное окно — журнал	журнал	Не удалось удалить профиль	
+app.log.profile_deleted	Главное окно — журнал	журнал	Профиль удалён: {name}	
+app.log.profile_saved	Главное окно — журнал	журнал	Сохранён профиль: {name} (запуск: {launch}, закрытие: {closing})	
+app.log.profile_created	Главное окно — журнал	журнал	Создан профиль: {name} (запуск: {launch}, закрытие: {closing})	
+app.log.profile_closing_all_others	Главное окно — журнал профиля	текст	все остальные	
+app.log.profile_closing_all_except	Главное окно — журнал профиля	шаблон	всё, кроме {count}	
+app.log.profile_closing_none	Главное окно — журнал профиля	текст	нет	
+app.action.mass.launch	Главное окно — массовое меню	шаблон	Запустить выбранные ({count})	
+app.action.mass.close	Главное окно — массовое меню	шаблон	Закрыть выбранные ({count})	
+app.action.mass.clear_selection	Главное окно — массовое меню	шаблон	Снять выбор ({count})	
+app.menu.selected_header	Главное окно — массовое меню	заголовок	Выделенные приложения: {count}	
+app.mass.log.one	Главное окно — журнал массового статуса	плюрализация	{label}: {count} приложение	
+app.mass.log.few	Главное окно — журнал массового статуса	плюрализация	{label}: {count} приложения	
+app.mass.log.many	Главное окно — журнал массового статуса	плюрализация	{label}: {count} приложений	
+app.log.error.prefill	Главное окно — журнал	журнал	Ошибка предзаполнения списка из кэша	
+app.log.error.preview	Главное окно — журнал	журнал	Ошибка предпросмотра профиля	
+app.log.error.icons_warm	Главное окно — журнал	журнал	Ошибка прогрева иконок	
+app.log.error.live_plan	Главное окно — журнал	журнал	Ошибка живого плана	
+app.log.error.running_read	Главное окно — журнал	журнал	Ошибка чтения запущенных приложений и окон	
+app.log.error.unhandled	Главное окно — журнал	журнал	Необработанная ошибка	
+app.log.error.geometry	Главное окно — журнал	журнал	Не удалось сохранить геометрию окна	
+app.log.error.column_widths	Главное окно — журнал	журнал	Не удалось сохранить ширины колонок	
+app.log.error.dialog_size	Главное окно — журнал	журнал	Не удалось сохранить размер диалога	
+app.log.error.small_columns	Главное окно — журнал	журнал	Не удалось сохранить ширины колонок таблицы	
+app.log.error.reset_ui	Главное окно — журнал	журнал	Не удалось сбросить оформление к умолчаниям	
+app.log.ui_reset	Главное окно — журнал	журнал	Оформление сброшено к умолчаниям	
+app.log.error.save_security	Главное окно — журнал	журнал	Не удалось сохранить настройку безопасности «{key}»	
+app.log.error.save_setting	Главное окно — журнал	журнал	Не удалось сохранить настройку «{key}»	
+app.dialog.remove_title	Главное окно — диалог удаления	заголовок	Удалить из списка	
+app.dialog.remove_question	Главное окно — диалог удаления	вопрос	Удалить «{name}» из списка?\n\nЗапись будет удалена из apps.json, запущенное приложение — закрыто. Автопоиск её не восстановит: вернуть можно только ручным добавлением.	
+app.dialog.add_title	Главное окно — диалог добавления	заголовок	Добавить приложение	
+app.dialog.add_file_filter	Главное окно — диалог выбора файла	фильтр файла	Программы (*.exe)	
+app.dialog.add_exists	Главное окно — диалог добавления	сообщение	«{name}» уже есть в списке.	
+app.dialog.added	Главное окно — журнал	журнал	Добавлено: {name}	
+app.dialog.running_title	Главное окно — диалог запущенных	заголовок	Из запущенных и окон	
+app.dialog.running_not_found	Главное окно — диалог запущенных	сообщение	Подходящих запущенных приложений и окон не найдено.	
+app.dialog.running_added	Главное окно — журнал	журнал	Добавлено из запущенных и окон: {names}	
+app.dialog.profile_delete_title	Главное окно — удаление профиля	заголовок	Удалить профиль	
+app.dialog.profile_delete_question	Главное окно — удаление профиля	вопрос	Удалить профиль «{name}»?	
+app.dialog.start_empty	Главное окно — СТАРТ	сообщение	Список приложений пока пуст.	
+app.dialog.start_nothing_selected	Главное окно — СТАРТ	сообщение	Ничего не выбрано. Отметьте приложения для запуска.	
+app.result.launched	Главное окно — журнал результата	журнал	Запущено: {names}	
+app.result.closed	Главное окно — журнал результата	журнал	Закрыто: {names}	
+app.result.forced_closed	Главное окно — журнал результата	журнал	Закрыто принудительно: {names}	
+app.result.awaiting	Главное окно — журнал результата	журнал	Ожидает подтверждения: {names}	
+app.result.not_started	Главное окно — журнал результата	журнал	Не запущено: {names}	
+app.result.already_running	Главное окно — журнал результата	журнал	Уже запущено: {names}	
+app.result.protected_skipped	Главное окно — журнал результата	журнал	Защищено, не закрываем: {names}	
+app.result.no_changes	Главное окно — журнал результата	журнал	Изменений нет.	
+app.result.errors_title	Главное окно — ошибки операции	заголовок	Ошибки	
+app.result.awaiting_title	Главное окно — предупреждение операции	заголовок	Ожидают подтверждения	
+app.result.awaiting_text	Главное окно — предупреждение операции	сообщение	Эти приложения не закрыты: они показывают диалог сохранения или закрытие приложений в трее отключено в настройках (close_tray_apps).\n\n{names}	
+app.status_text.running	Главное окно — колонка «Состояние» (озвучка)	озвучка	запущено	
+app.status_text.hidden	Главное окно — колонка «Состояние» (озвучка)	озвучка	скрыто	
+app.status_text.admin	Главное окно — колонка «Состояние» (озвучка)	озвучка	админ	
+app.status.more	Главное окно — кнопка «•••»	подсказка	Действия приложения	
+app.status.close	Главное окно — иконка статуса	подсказка	Закрыть приложение	
+app.status.close.protected	Главное окно — иконка статуса	подсказка	Закрыть нельзя: защищено	
+app.status.favorite.remove	Главное окно — иконка статуса	подсказка	Убрать из избранного	
+app.status.hidden.show	Главное окно — иконка статуса	подсказка	Показать приложение	
+app.status.admin.toggle	Главное окно — иконка статуса	подсказка	Запускается от имени администратора: переключить	
+app.status.rename.reset	Главное окно — иконка статуса	подсказка	Сбросить название	
+app.status.lock.protected	Главное окно — иконка статуса	подсказка	Защищено: снять нельзя	
+app.status.lock.unlock	Главное окно — иконка статуса	подсказка	Снять защиту от закрытия: переключить	
+app.status.lock.lock	Главное окно — иконка статуса	подсказка	Защитить от закрытия	
+app.action.launch	Главное окно — меню строки	пункт	Запустить приложение	
+app.action.close	Главное окно — меню строки	пункт	Закрыть приложение	
+app.action.close.protected	Главное окно — меню строки	пункт	Закрыть нельзя: защищено	
+app.action.favorite.add	Главное окно — меню строки	пункт	Добавить в избранное	
+app.action.favorite.remove	Главное окно — меню строки	пункт	Убрать из избранного	
+app.action.hidden.hide_tooltip	Главное окно — меню строки	подсказка	Скрыть приложение	
+app.action.hidden.show_tooltip	Главное окно — меню строки	подсказка	Показать приложение	
+app.action.hidden.hide	Главное окно — меню строки	пункт	Скрыть	
+app.action.hidden.show	Главное окно — меню строки	пункт	Показать	
+app.action.lock.lock	Главное окно — меню строки	пункт	Заблокировать	
+app.action.lock.unlock	Главное окно — меню строки	пункт	Снять замок	
+app.action.admin.toggle	Главное окно — меню строки	подсказка	Запускается от имени администратора: переключить	
+app.action.admin.enable_tooltip	Главное окно — меню строки	подсказка	Запускать от имени администратора	
+app.action.admin.disable	Главное окно — меню строки	пункт	Не запускать от администратора	
+app.action.admin.enable	Главное окно — меню строки	пункт	Запускать от администратора	
+app.action.rename	Главное окно — меню строки	пункт	Переименовать	
+app.action.rename.reset	Главное окно — меню строки	пункт	Сбросить название	
+app.action.open_location	Главное окно — меню строки	пункт	Открыть расположение файла	
+app.action.remove	Главное окно — меню строки	пункт	Удалить из списка…	
+app.bottom.refresh.tooltip	Главное окно — нижняя панель, кнопка обновления	шаблон	Обновить список\nОбновлено {age}\n{updated_at}	
+app.bottom.refresh.tooltip_busy	Главное окно — нижняя панель, кнопка обновления	подсказка	Обновление списка…	
+app.bottom.updated_initial	Главное окно — нижняя панель	текст	Обновлено: ещё не обновлялось	
+app.bottom.updated	Главное окно — нижняя панель	шаблон	Обновлено: {age}	
+app.bottom.found	Главное окно — нижняя панель	шаблон	Найдено: {count}	
+app.bottom.running	Главное окно — нижняя панель	шаблон	Запущено: {count}	
+app.bottom.details	Главное окно — нижняя панель	кнопка	Дополнительно	
+app.bottom.details.tooltip.show	Главное окно — нижняя панель	подсказка	Показать журнал и сводку	
+app.bottom.details.tooltip.hide	Главное окно — нижняя панель	подсказка	Скрыть журнал и сводку	
+app.details.tab.log	Главное окно — pop-up «Журнал/Сводка»	вкладка	Журнал	
+app.details.tab.summary	Главное окно — pop-up «Журнал/Сводка»	вкладка	Сводка	
+app.details.close.tooltip	Главное окно — pop-up «Журнал/Сводка»	подсказка	Скрыть журнал и сводку	
+app.refresh.never	Главное окно — возраст обновления	текст	ещё не обновлялось	
+app.refresh.just_now	Главное окно — возраст обновления	текст	обновлено только что	
+app.refresh.minutes.one	Главное окно — возраст обновления	плюрализация	обновлено {minutes} минуту назад	
+app.refresh.minutes.few	Главное окно — возраст обновления	плюрализация	обновлено {minutes} минуты назад	
+app.refresh.minutes.many	Главное окно — возраст обновления	плюрализация	обновлено {minutes} минут назад	
+app.refresh.hours.one	Главное окно — возраст обновления	плюрализация	обновлено {hours} час назад	
+app.refresh.hours.few	Главное окно — возраст обновления	плюрализация	обновлено {hours} часа назад	
+app.refresh.hours.many	Главное окно — возраст обновления	плюрализация	обновлено {hours} часов назад	
+app.refresh.days.one	Главное окно — возраст обновления	плюрализация	обновлено {days} день назад	
+app.refresh.days.few	Главное окно — возраст обновления	плюрализация	обновлено {days} дня назад	
+app.refresh.days.many	Главное окно — возраст обновления	плюрализация	обновлено {days} дней назад	
+app.refresh_short.just_now	Главное окно — возраст обновления (кратко)	текст	только что	
+app.refresh_short.minutes.one	Главное окно — возраст обновления (кратко)	плюрализация	{minutes} минуту назад	
+app.refresh_short.minutes.few	Главное окно — возраст обновления (кратко)	плюрализация	{minutes} минуты назад	
+app.refresh_short.minutes.many	Главное окно — возраст обновления (кратко)	плюрализация	{minutes} минут назад	
+app.refresh_short.hours.one	Главное окно — возраст обновления (кратко)	плюрализация	{hours} час назад	
+app.refresh_short.hours.few	Главное окно — возраст обновления (кратко)	плюрализация	{hours} часа назад	
+app.refresh_short.hours.many	Главное окно — возраст обновления (кратко)	плюрализация	{hours} часов назад	
+app.refresh_short.days.one	Главное окно — возраст обновления (кратко)	плюрализация	{days} день назад	
+app.refresh_short.days.few	Главное окно — возраст обновления (кратко)	плюрализация	{days} дня назад	
+app.refresh_short.days.many	Главное окно — возраст обновления (кратко)	плюрализация	{days} дней назад	
+app.refresh.tooltip.unknown	Главное окно — подсказка обновления	подсказка	Точное время обновления неизвестно.	
+app.refresh.tooltip.updated	Главное окно — подсказка обновления	подсказка	Обновлено: {date}	
+dialog.running.title	Диалог «Добавить из запущенных и окон»	заголовок	Добавить из запущенных и окон	
+dialog.running.hint	Диалог «Добавить из запущенных и окон»	текст	Процессы и приложения с открытыми окнами. Отметьте нужные строки галочками — по одной или протяжкой ЛКМ. Уже добавленные приложения приглушены и не выбираются.	
+dialog.running.search_placeholder	Диалог «Добавить из запущенных и окон»	плейсхолдер	Поиск запущенных приложений…	
+dialog.running.count	Диалог «Добавить из запущенных и окон»	счётчик	Выбрано: {count}	
+dialog.running.error_title	Диалог «Добавить из запущенных и окон»	заголовок	Из запущенных и окон	
+dialog.running.excluded_hint	Диалог «Добавить из запущенных и окон»	подсказка	Уже в списке	
+dialog.settings.title	Диалог «Настройки»	заголовок	Настройки	
+dialog.settings.heading	Диалог «Настройки»	заголовок	Интерфейс	
+dialog.settings.show_path	Диалог «Настройки»	опция	Показывать колонку «Путь»	
+dialog.settings.show_checkboxes	Диалог «Настройки»	опция	Показывать колонку с галочками	
+dialog.settings.allow_protected	Диалог «Настройки»	опция	Разрешить закрывать защищённые системные утилиты и never_close_processes	
+dialog.settings.allow_protected.tooltip	Диалог «Настройки»	подсказка	Снимает системную защиту от закрытия для консолей и административных утилит, а также для процессов из never_close_processes (включая OpenCode). Собственный процесс утилиты и PROTECTED_PROCESSES остаются защищены.	
+dialog.settings.hint	Диалог «Настройки»	текст	Журнал и проверка живут в нижней панели и не теряются: после раскрытия видны события текущего сеанса. Строку можно выбирать нажатием; колонка галочек только дублирует выбор. Действия приложения открываются кнопкой «⋯» в строке и по правому клику. Клик по заголовку «Выбор», «Состояние», «Приложение» или «Путь» сортирует список; повторный клик меняет направление, двойной клик по границе колонки подгоняет её под длину самой длинной строки. Ширины колонок и сортировка сохраняются сами.	
+dialog.settings.reset_ui	Диалог «Настройки»	кнопка	Сбросить оформление к умолчаниям	
+dialog.settings.reset_ui.tooltip	Диалог «Настройки»	подсказка	Вернуть ширины колонок, размер окна, расположение фильтров и размеры диалогов к значениям по умолчанию	
+dialog.settings.reset_ui.title	Диалог «Настройки»	заголовок	Сбросить оформление	
+dialog.settings.reset_ui.question	Диалог «Настройки»	вопрос	Сбросить оформление к умолчаниям?\n\nШирины колонок, размер окна, расположение фильтров и размеры диалогов вернутся к значениям по умолчанию. Список приложений, профили и скрытые приложения не изменятся.	
+dialog.settings.security.title	Диалог «Настройки»	заголовок	Настройки безопасности	
+dialog.settings.security.question	Диалог «Настройки»	вопрос	Разрешить закрывать системные утилиты и консоли (cmd.exe, powershell.exe и другие) и процессы из never_close_processes, включая OpenCode?\n\nЭто ослабляет защиту: такие приложения можно будет закрыть кнопкой СТОП, профилем или закрытием строки. Собственный процесс утилиты и PROTECTED_PROCESSES остаются защищены.\n\nВключить разрешение?	
+dialog.profile.edit.title	Редактор профиля	заголовок	Редактирование профиля	
+dialog.profile.edit.title_new	Редактор профиля	заголовок	Новый профиль	
+dialog.profile.edit.color_tooltip	Редактор профиля	подсказка	Цвет профиля: выбрать из палитры	
+dialog.profile.edit.color_accessible	Редактор профиля	озвучка	Цвет профиля	
+dialog.profile.edit.color_swatch.tooltip	Редактор профиля	подсказка	Цвет профиля {color}	
+dialog.profile.edit.name_placeholder	Редактор профиля	плейсхолдер	Название профиля	
+dialog.profile.edit.launch_title	Редактор профиля	заголовок	Открыть при запуске	
+dialog.profile.edit.pick_launch	Редактор профиля	кнопка	Выбрать приложения	
+dialog.profile.edit.close_title	Редактор профиля	заголовок	Закрыть при запуске	
+dialog.profile.edit.close_all_badge	Редактор профиля	счётчик	все	
+dialog.profile.edit.mode_accessible	Редактор профиля	озвучка	Режим закрытия при запуске	
+dialog.profile.edit.mode.all_others	Редактор профиля	режим	Все остальные приложения	
+dialog.profile.edit.mode.selected	Редактор профиля	режим	Только выбранные приложения	
+dialog.profile.edit.mode.all_except	Редактор профиля	режим	Всё, кроме выбранных приложений	
+dialog.profile.edit.mode.none	Редактор профиля	режим	Ничего не закрывать	
+dialog.profile.edit.empty_list	Редактор профиля	текст	Ничего не выбрано	
+dialog.profile.edit.more_hidden	Редактор профиля	шаблон	\nи ещё {count}	
+dialog.profile.edit.pick_exceptions	Редактор профиля	кнопка	Выбрать исключения	
+dialog.profile.edit.close_title_selected	Редактор профиля	подпись	Закрыть эти приложения:	
+dialog.profile.edit.close_title_except	Редактор профиля	подпись	Не закрывать эти приложения:	
+dialog.profile.edit.no_exceptions	Редактор профиля	текст	Исключений нет — закроются все запущенные	
+dialog.profile.edit.all_others_hint	Редактор профиля	текст	Все запущенные приложения, кроме отмеченных для запуска (системная защита остаётся в силе).	
+dialog.profile.edit.none_hint	Редактор профиля	текст	При запуске профиля приложения не закрываются.	
+dialog.profile.edit.preview.more	Редактор профиля — строка предпросмотра	шаблон	 и ещё {count}	
+dialog.profile.edit.preview.open	Редактор профиля — строка предпросмотра	шаблон	Откроется: {names}	
+dialog.profile.edit.preview.open_tooltip	Редактор профиля — подсказка предпросмотра	шаблон	Откроется:\n{names}	
+dialog.profile.edit.preview.close	Редактор профиля — строка предпросмотра	шаблон	Закроется: {names}	
+dialog.profile.edit.preview.close_tooltip	Редактор профиля — подсказка предпросмотра	шаблон	Закроется:\n{names}	
+dialog.profile.edit.preview.missing	Редактор профиля — строка предпросмотра	шаблон	Нет в списке: {names}	
+dialog.profile.edit.preview.nothing	Редактор профиля — строка предпросмотра	текст	Нечего запускать или закрывать	
+dialog.profile.edit.error.name	Редактор профиля	ошибка	Введите название профиля.	
+dialog.profile.edit.error.save	Редактор профиля	ошибка	Не удалось сохранить профиль.	
+dialog.profile.edit.picker.launch_title	Редактор профиля — пикер	заголовок	Приложения для запуска	
+dialog.profile.edit.picker.launch_excluded	Редактор профиля — пикер	подсказка	Уже в списке закрытия	
+dialog.profile.edit.picker.close_title	Редактор профиля — пикер	заголовок	Приложения для закрытия	
+dialog.profile.edit.picker.except_title	Редактор профиля — пикер	заголовок	Приложения-исключения (не закрывать)	
+dialog.profile.edit.picker.close_excluded	Редактор профиля — пикер	подсказка	Уже в списке запуска	
+dialog.profile.edit.picker.excluded_default	Редактор профиля — пикер	подсказка	Недоступно для выбора	
+dialog.profile.edit.picker.hidden_tooltip	Редактор профиля — пикер	подсказка	Скрытое приложение: включено в профиль явно	
+dialog.profile.picker.search_placeholder	Пикер приложений	плейсхолдер	Поиск приложений…	
+dialog.profile.picker.count	Пикер приложений	счётчик	Выбрано: {count}	
+summary.open.title	Pop-up «Сводка»	заголовок	Откроется	
+summary.open.subtitle	Pop-up «Сводка»	подпись	При нажатии на СТАРТ	
+summary.open.empty	Pop-up «Сводка»	пустое состояние	Ничего не выбрано	
+summary.close.title	Pop-up «Сводка»	заголовок	Закроется	
+summary.close.subtitle	Pop-up «Сводка»	подпись	При нажатии на СТОП	
+summary.close.empty	Pop-up «Сводка»	пустое состояние	Среди выбранных нет запущенных	
+summary.empty_selection	Pop-up «Сводка»	текст	Ничего не выбрано: запускать нечего.	
+summary.security_notice	Pop-up «Сводка»	уведомление	Защита ослаблена настройкой: разрешено закрывать системные утилиты, консоли и never_close_processes.	
+controller.log.security_enabled	Контроллер — журнал	журнал	Разрешено закрывать системные утилиты, консоли и never_close_processes из apps.json — действующая защита снята настройкой	
+controller.log.security_disabled	Контроллер — журнал	журнал	Системная защита от закрытия включена: защищённые приложения и never_close_processes снова не закрываются	
+controller.profile.copy_suffix	Контроллер — журнал	текст	 (копия)	
+controller.profile.copy_suffix_number	Контроллер — журнал	шаблон	 (копия {counter})	
+controller.log.close_not_running	Контроллер — журнал	журнал	{name}: уже не запущено	
+controller.log.close_awaiting	Контроллер — журнал	журнал	{name}: не закрыто — ожидает подтверждения (диалог сохранения или трей)	
+controller.log.close_forced	Контроллер — журнал	журнал	Закрыто принудительно: {name}	
+controller.log.close_done	Контроллер — журнал	журнал	Закрыто: {name}	
+controller.log.settings_write_failed	Контроллер — журнал	журнал	Ошибка фоновой записи настроек	
+controller.log.cache_read_failed	Контроллер — журнал	журнал	Ошибка чтения кэша при старте	
+controller.log.apps_load_failed	Контроллер — журнал	журнал	Ошибка загрузки приложений	
+controller.log.apps_loaded	Контроллер — журнал	журнал	Загружено приложений: {count}	
+controller.log.snapshot_failed	Контроллер — журнал	журнал	Ошибка снимка процессов	
+controller.log.status_mass_save_failed	Контроллер — журнал	журнал	Не удалось сохранить массовое изменение статусов	
+controller.log.status_restore_failed	Контроллер — журнал	журнал	Не удалось сохранить отмену статусов	
+controller.error.name_required	Контроллер — ошибки ручного добавления	ошибка	Укажите название приложения.	
+controller.error.not_exe	Контроллер — ошибки ручного добавления	ошибка	{path} — не исполняемый файл .exe.	
+controller.error.file_not_found	Контроллер — ошибки ручного добавления	ошибка	Файл не найден: {path}	
+controller.error.protected	Контроллер — ошибки ручного добавления	ошибка	{file_name} — защищённый процесс, добавлять его нельзя.	
+controller.error.busy	Контроллер — ошибки ручного добавления	ошибка	Дождитесь завершения текущей операции.	
+controller.error.already_exists	Контроллер — ошибки ручного добавления	ошибка	«{name}» уже есть в списке.	
+controller.log.windows_read_failed	Контроллер — журнал	журнал	Ошибка чтения открытых окон	
+controller.log.remove_failed	Контроллер — журнал	журнал	Не удалось удалить приложение: {error}	
+controller.log.remove_already	Контроллер — журнал	журнал	{name}: запись уже удалена	
+controller.log.remove_done	Контроллер — журнал	журнал	Удалено: {name}	
+controller.log.launch_failed	Контроллер — журнал	журнал	Ошибка запуска приложения {name}	
+controller.log.launch_done	Контроллер — журнал	журнал	Запущено: {name}	
+controller.log.launch_already	Контроллер — журнал	журнал	{name}: уже запущено	
+controller.log.launch_error	Контроллер — журнал	журнал	{name}: не удалось запустить — {detail}	
+controller.log.close_error_protected	Контроллер — журнал	журнал	{name}: приложение защищено от закрытия	
+controller.log.close_failed	Контроллер — журнал	журнал	Ошибка закрытия приложения {name}	
+controller.log.close_removed_error	Контроллер — журнал	журнал	Ошибка закрытия удалённого приложения	
+controller.log.close_removed_failed	Контроллер — журнал	журнал	{name}: не удалось закрыть — {error}	
+controller.log.run_error	Контроллер — журнал	журнал	Ошибка выполнения ПУСК	
+controller.log.stop_error	Контроллер — журнал	журнал	Ошибка выполнения СТОП	
+controller.log.profile_error	Контроллер — журнал	журнал	Ошибка выполнения профиля	
+app_control.launch.already_running	app_control — сообщения	текст	уже запущено	
+app_control.shell_error.file_not_found	app_control — сообщения	ошибка	файл не найден	
+app_control.shell_error.path_not_found	app_control — сообщения	ошибка	путь не найден	
+app_control.shell_error.cancelled_uac	app_control — сообщения	ошибка	запуск отменён в окне UAC или нет прав	
+app_control.shell_error.file_busy	app_control — сообщения	ошибка	файл занят другим приложением	
+app_control.shell_error.incomplete	app_control — сообщения	ошибка	неполная операция	
+app_control.shell_error.dde_timeout	app_control — сообщения	ошибка	истекло время ожидания DDE	
+app_control.shell_error.dde_failed	app_control — сообщения	ошибка	сбой DDE	
+app_control.shell_error.dde_busy	app_control — сообщения	ошибка	DDE занят	
+app_control.shell_error.no_default_app	app_control — сообщения	ошибка	для файла нет приложения по умолчанию	
+app_control.shell_error.dll_missing	app_control — сообщения	ошибка	не найдена библиотека DLL	
+app_control.shell_error.cancelled	app_control — сообщения	ошибка	запуск отменён в окне UAC	
+app_control.shell_error.code	app_control — сообщения	ошибка	ShellExecute вернул код {code}	
+app_control.launch.protected	app_control — сообщения	ошибка	процесс входит в защищённый список	
+app_control.launch.file_not_found	app_control — сообщения	ошибка	файл не найден: {target}	
+app_control.launch.admin_requested	app_control — сообщения	сообщение	запрошены права администратора (окно UAC)	
+app_control.force.no_rights	app_control — сообщения	ошибка	{name}: нет прав на процесс {pid} (запущен от администратора?)	
+app_control.force.failed	app_control — сообщения	ошибка	{name}: не удалось принудительно закрыть {pid} (запущен от администратора?)	
+app_control.close.protected_list	app_control — сообщения	ошибка	{name}: процесс входит в защищённый список	
+app_control.close.protected	app_control — сообщения	ошибка	{name}: приложение защищено от закрытия	
+app_control.close.remaining	app_control — сообщения	журнал	{name}: процессы остались запущенными: {pids}	
+app_control.stop.dependency	app_control — сообщения	текст	{name} не закрыт: от него зависит {dependent}	
+app_control.admin_close.failed	app_control — сообщения	ошибка	не удалось закрыть приложения от администратора: {error}	
+app_control.admin_close.success	app_control — сообщения	журнал	{name}: закрыто с правами администратора	
+app_control.profile.missing	app_control — сообщения	текст	Нет в списке: {names}	
+storage.read_settings_failed	Хранилище — ошибки	журнал	Не удалось прочитать настройки: {error}	
+storage.save_settings_failed	Хранилище — ошибки	журнал	Не удалось сохранить настройки: {error}	
+storage.profile_default_name	Хранилище — профиль	текст	Профиль	
+discovery.error.pywin32	Автопоиск — журнал	ошибка	Для поиска приложений нужен pywin32. Установите его командой: .\.venv\Scripts\python.exe -m pip install pywin32	
+discovery.log.shortcut_failed	Автопоиск — журнал	журнал	Не удалось прочитать ярлык {path}: {error}	
+discovery.log.apps_folder_failed	Автопоиск — журнал	журнал	Не удалось перечислить shell:AppsFolder: {error}	
+discovery.log.packages_failed	Автопоиск — журнал	журнал	Не удалось получить список пакетов: {error}	
+discovery.log.packages_code	Автопоиск — журнал	журнал	Get-AppxPackage вернул код {code}	
+discovery.log.packages_parse	Автопоиск — журнал	журнал	Не удалось разобрать список пакетов: {error}	
+discovery.log.manual_no_object	Автопоиск — журнал	журнал	manual_apps[{index}]: ожидался объект	
+discovery.log.manual_required	Автопоиск — журнал	журнал	manual_apps[{index}]: нужны поля name и target	
+discovery.log.manual_exe	Автопоиск — журнал	журнал	manual_apps[{index}]: target должен указывать на .exe	
+discovery.log.manual_processes	Автопоиск — журнал	журнал	manual_apps[{index}]: processes должен быть списком	
+discovery.log.manual_protected	Автопоиск — журнал	журнал	manual_apps[{index}]: защищённый процесс, запись пропущена	
+discovery.log.manual_args	Автопоиск — журнал	журнал	manual_apps[{index}]: args должен быть списком	
+discovery.log.cache_read_failed	Автопоиск — журнал	журнал	Не удалось прочитать кэш {path}: {error}	
+elevation.process.label	Повышение прав (UAC) — ошибки	текст	процесс {pid}	
+elevation.error.no_object	Повышение прав (UAC) — ошибки	ошибка	ожидался JSON-объект	
+elevation.error.no_processes	Повышение прав (UAC) — ошибки	ошибка	нет списка processes	
+elevation.error.invalid_result	Повышение прав (UAC) — ошибки	ошибка	помощник вернул некорректный результат	
+elevation.error.close_failed	Повышение прав (UAC) — ошибки	ошибка	не удалось закрыть	
+elevation.error.pid_reused	Повышение прав (UAC) — ошибки	текст	процесс изменился (PID переиспользован), не трогаем	
+elevation.error.no_rights_terminate	Повышение прав (UAC) — ошибки	ошибка	нет прав даже с правами администратора	
+elevation.error.force_failed	Повышение прав (UAC) — ошибки	ошибка	не удалось завершить принудительно	
+elevation.error.shell_no_rights	Повышение прав (UAC) — ошибки	ошибка	нет прав на запуск помощника (UAC отменён?)	
+elevation.error.shell_cancelled	Повышение прав (UAC) — ошибки	ошибка	запуск отменён в окне UAC	
+elevation.error.shell_code	Повышение прав (UAC) — ошибки	ошибка	ShellExecute вернул код {code}	
+elevation.error.wait_timeout	Повышение прав (UAC) — ошибки	ошибка	помощник не ответил за {timeout} с	
+elevation.error.share_dir_failed	Повышение прав (UAC) — ошибки	ошибка	не удалось создать папку обмена: {error}	
+elevation.error.request_prepare_failed	Повышение прав (UAC) — ошибки	ошибка	не удалось подготовить запрос: {error}	
+elevation.error.request_read_failed	Повышение прав (UAC) — ошибки	ошибка	не удалось прочитать запрос: {error}	
+elevation.error.no_admin	Повышение прав (UAC) — ошибки	ошибка	нет прав администратора	
+cli.error.unhandled	CLI (main.py)	журнал	Необработанная ошибка	
+cli.error.title	CLI (main.py)	заголовок	Ошибка	
+cli.ui_argument_required	CLI (main.py)	ошибка	--ui требует значение: qt или tk	
+cli.ui_argument_unknown	CLI (main.py)	ошибка	Неизвестный интерфейс: {ui}. Доступно: qt, tk	
+icons.error.missing	Визуальный слой — ошибки иконок	ошибка	Нет иконки {name}: {error}	
+icons.error.not_svg	Визуальный слой — ошибки иконок	ошибка	{path} не похож на SVG	
+tk.status.running_locked	Tk-интерфейс (запасной) — статус	текст	запущено 🔒	
+tk.status.protected	Tk-интерфейс (запасной) — статус	текст	🔒 защищено	
+tk.status.running	Tk-интерфейс (запасной) — статус	текст	запущено	
+tk.running.title	Tk-интерфейс (запасной) — диалог запущенных	заголовок	Добавить из запущенных и окон	
+tk.running.hint	Tk-интерфейс (запасной) — диалог запущенных	текст	Процессы и приложения с открытыми окнами. Выберите одно или несколько (Ctrl или Shift). Записи, которые уже есть в списке, отмечены.	
+tk.running.column.name	Tk-интерфейс (запасной) — диалог запущенных	заголовок	Имя	
+tk.running.column.path	Tk-интерфейс (запасной) — диалог запущенных	заголовок	Путь	
+tk.running.column.window	Tk-интерфейс (запасной) — диалог запущенных	заголовок	Окно	
+tk.running.column.status	Tk-интерфейс (запасной) — диалог запущенных	заголовок	Статус	
+tk.running.cancel	Tk-интерфейс (запасной) — диалог запущенных	кнопка	Отмена	
+tk.running.add	Tk-интерфейс (запасной) — диалог запущенных	кнопка	Добавить	
+tk.running.refresh	Tk-интерфейс (запасной) — диалог запущенных	кнопка	Обновить список	
+tk.running.error_read	Tk-интерфейс (запасной) — диалог запущенных	журнал	Ошибка чтения запущенных приложений и окон	
+tk.running.error_title	Tk-интерфейс (запасной) — диалог запущенных	заголовок	Из запущенных и окон	
+tk.running.existing_status	Tk-интерфейс (запасной) — диалог запущенных	текст	уже в списке	
+tk.running.counts	Tk-интерфейс (запасной) — диалог запущенных	шаблон	Запущено и открыто: {open} | Уже в списке: {listed}	
+tk.running.no_selection	Tk-интерфейс (запасной) — диалог запущенных	сообщение	Выберите приложение.	
+tk.running.all_existing	Tk-интерфейс (запасной) — диалог запущенных	сообщение	Все выбранные приложения уже есть в списке.	
+tk.running.already_exists	Tk-интерфейс (запасной) — диалог запущенных	сообщение	Это приложение уже есть в списке.	
+tk.app.loading	Tk-интерфейс (запасной) — главное окно	текст	Загрузка списка приложений...	
+tk.app.search_label	Tk-интерфейс (запасной) — главное окно	подпись	Поиск:	
+tk.app.refresh	Tk-интерфейс (запасной) — главное окно	кнопка	Обновить список	
+tk.app.start_button	Tk-интерфейс (запасной) — главное окно	кнопка	ПУСК	
+tk.app.check_button	Tk-интерфейс (запасной) — главное окно	кнопка	Проверить	
+tk.app.select_all	Tk-интерфейс (запасной) — главное окно	кнопка	Выбрать все	
+tk.app.clear_all	Tk-интерфейс (запасной) — главное окно	кнопка	Снять все	
+tk.app.add_title	Tk-интерфейс (запасной) — главное окно	заголовок	Добавить приложение	
+tk.app.add_manual	Tk-интерфейс (запасной) — главное окно	пункт	Вручную…	
+tk.app.add_running	Tk-интерфейс (запасной) — главное окно	пункт	Из запущенных…	
+tk.app.column.name	Tk-интерфейс (запасной) — главное окно	заголовок	Приложение	
+tk.app.column.status	Tk-интерфейс (запасной) — главное окно	заголовок	Статус	
+tk.app.log_title	Tk-интерфейс (запасной) — главное окно	заголовок	Журнал	
+tk.app.counts	Tk-интерфейс (запасной) — главное окно	шаблон	Найдено: {found} | Показано: {shown} | Выбрано: {selected}	
+tk.app.add_file_filter	Tk-интерфейс (запасной) — добавление	фильтр файла	Программы	
+tk.app.add_exists	Tk-интерфейс (запасной) — добавление	сообщение	«{name}» уже есть в списке.	
+tk.app.added	Tk-интерфейс (запасной) — главное окно	журнал	Добавлено: {name}	
+tk.app.running_error_title	Tk-интерфейс (запасной) — добавление	заголовок	Из запущенных и окон	
+tk.app.running_none	Tk-интерфейс (запасной) — добавление	сообщение	Подходящих запущенных приложений и окон не найдено.	
+tk.app.running_added	Tk-интерфейс (запасной) — главное окно	журнал	Добавлено из запущенных и окон: {names}	
+tk.app.refreshing	Tk-интерфейс (запасной) — главное окно	текст	Обновление списка приложений...	
+tk.app.check_title	Tk-интерфейс (запасной) — проверка	заголовок	Проверка	
+tk.app.check_empty	Tk-интерфейс (запасной) — проверка	сообщение	Список приложений пока пуст.	
+tk.app.check_error	Tk-интерфейс (запасной) — проверка	сообщение	Ошибка пробного прогона	
+tk.app.error_title	Tk-интерфейс (запасной) — ошибки	заголовок	Ошибка	
+tk.app.check.will_launch	Tk-интерфейс (запасной) — проверка	шаблон	Будет запущено:\n{names}	
+tk.app.check.will_close	Tk-интерфейс (запасной) — проверка	шаблон	Будет закрыто:\n{names}	
+tk.app.check.already_running	Tk-интерфейс (запасной) — проверка	шаблон	Уже запущено (останется):\n{names}	
+tk.app.check.protected	Tk-интерфейс (запасной) — проверка	шаблон	Защищено от закрытия (останется):\n{names}	
+tk.app.check.no_changes	Tk-интерфейс (запасной) — проверка	текст	Изменений нет.	
+tk.app.start_title	Tk-интерфейс (запасной) — запуск	заголовок	ПУСК	
+tk.app.start_empty	Tk-интерфейс (запасной) — запуск	сообщение	Список приложений пока пуст.	
+tk.app.start_nothing_selected	Tk-интерфейс (запасной) — запуск	сообщение	Ничего не выбрано	
+tk.app.start_close_all_question	Tk-интерфейс (запасной) — запуск	вопрос	Закрыть все приложения из списка?	
+tk.app.start_warning_title	Tk-интерфейс (запасной) — запуск	заголовок	Внимание	
+tk.app.start_warning_text	Tk-интерфейс (запасной) — запуск	сообщение	ПУСК закрывает невыбранные приложения из списка без дополнительного подтверждения.\n\nНесохранённые данные могут быть потеряны. Используйте «Проверить», чтобы сначала увидеть план действий.	
+tk.app.starting	Tk-интерфейс (запасной) — запуск	текст	Выполняется...	
+tk.app.result.launched	Tk-интерфейс (запасной) — результат	журнал	Запущено: {names}	
+tk.app.result.closed	Tk-интерфейс (запасной) — результат	журнал	Закрыто: {names}	
+tk.app.result.forced_closed	Tk-интерфейс (запасной) — результат	журнал	Закрыто принудительно: {names}	
+tk.app.result.awaiting	Tk-интерфейс (запасной) — результат	журнал	Ожидает подтверждения: {names}	
+tk.app.result.already_running	Tk-интерфейс (запасной) — результат	журнал	Уже запущено: {names}	
+tk.app.result.protected_skipped	Tk-интерфейс (запасной) — результат	журнал	Защищено, не закрываем: {names}	
+tk.app.error_prefix	Tk-интерфейс (запасной) — журнал	шаблон	Ошибка: {message}	
+tk.app.result.errors_title	Tk-интерфейс (запасной) — результат	заголовок	Ошибки	
+tk.app.result.awaiting_title	Tk-интерфейс (запасной) — результат	заголовок	Ожидают подтверждения	
+tk.app.result.awaiting_text	Tk-интерфейс (запасной) — результат	сообщение	Эти приложения не закрыты: они показывают диалог сохранения или закрытие приложений в трее отключено в настройках (close_tray_apps).\n\n{names}	
+tk.app.result.no_changes	Tk-интерфейс (запасной) — результат	текст	Изменений нет.	
+tk.app.result.error_prefix	Tk-интерфейс (запасной) — результат	шаблон	Ошибка: {message}	
