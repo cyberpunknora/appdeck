@@ -2158,6 +2158,9 @@ class AppController:
         elif key == "theme":
             if value not in storage.THEME_KEYS:
                 return False
+        elif key == "accent":
+            if value not in storage.ACCENT_KEYS:
+                return False
         elif key == "sort":
             if not isinstance(value, dict):
                 return False
@@ -2183,6 +2186,25 @@ class AppController:
             ui[key] = value
             self.settings["ui"] = ui
         return self._persist_settings()
+
+    def appearance_settings(self) -> dict[str, str]:
+        """Текущие тема и акцент оформления (для живого применения)."""
+
+        settings = self.ui_settings()
+        return {
+            "theme": str(settings.get("theme", "dark")),
+            "accent": str(settings.get("accent", "mono")),
+        }
+
+    def set_theme(self, theme: str) -> bool:
+        """Выбрать тему оформления: ``system``/``dark``/``light``."""
+
+        return self.set_ui_setting("theme", theme)
+
+    def set_accent(self, accent: str) -> bool:
+        """Выбрать акцент оформления из пяти пресетов."""
+
+        return self.set_ui_setting("accent", accent)
 
     def reset_ui_settings(self) -> bool:
         """Сбросить всё оформление к умолчаниям и сохранить настройки."""

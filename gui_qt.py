@@ -48,6 +48,7 @@ from PySide6.QtGui import (
     QIcon,
     QKeySequence,
     QPainter,
+    QPixmap,
     QRegion,
     QShortcut,
 )
@@ -1245,16 +1246,20 @@ class FirstRunWindow(CenteredDialog):
         ui: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(parent)
+        ui_values = ui if isinstance(ui, dict) else {}
         application = QApplication.instance()
         if application is not None:
-            theme.apply(application)
+            theme.apply(
+                application,
+                ui_values.get("theme", "dark"),
+                ui_values.get("accent", "mono"),
+            )
+            refresh_theme()
         self.setWindowTitle("App Opener")
         self.setObjectName("firstRunWindow")
         self.setModal(True)
         self.resize(*FIRST_RUN_SIZE)
         self.setMinimumSize(*FIRST_RUN_MIN_SIZE)
-
-        ui_values = ui if isinstance(ui, dict) else {}
         self._language = (
             ui_values.get("language")
             if ui_values.get("language") in dict(
@@ -1863,6 +1868,8 @@ class SettingsDialog(CenteredDialog):
     security_setting_changed = Signal(str, bool)
     scan_source_changed = Signal(str, bool)
     language_changed = Signal(str)
+    theme_changed = Signal(str)
+    accent_changed = Signal(str)
     reset_ui_requested = Signal()
 
     def __init__(
@@ -1896,6 +1903,60 @@ class SettingsDialog(CenteredDialog):
         main.setSpacing(8)
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
+
+        appearance_heading = QLabel(
+            tr("dialog.settings.appearance.heading")
+        )
+        appearance_heading.setObjectName("settingsHeading")
+        main.addWidget(appearance_heading)
+
+        theme_row = QHBoxLayout()
+        theme_row.setSpacing(8)
+        theme_label = QLabel(tr("dialog.settings.theme.label"))
+        theme_row.addWidget(theme_label)
+        self.theme_combo = QComboBox()
+        for key in ("system", "dark", "light"):
+            self.theme_combo.addItem(
+                tr(f"dialog.settings.theme.{key}"), key
+            )
+        current_theme = settings.get("theme", "dark")
+        theme_index = self.theme_combo.findData(current_theme)
+        if theme_index >= 0:
+            self.theme_combo.setCurrentIndex(theme_index)
+        self.theme_combo.currentIndexChanged.connect(
+            self._on_theme_combo_changed
+        )
+        theme_row.addWidget(self.theme_combo)
+        theme_row.addStretch(1)
+        main.addLayout(theme_row)
+
+        accent_row = QHBoxLayout()
+        accent_row.setSpacing(8)
+        accent_label = QLabel(tr("dialog.settings.accent.label"))
+        accent_row.addWidget(accent_label)
+        self.accent_buttons: dict[str, QPushButton] = {}
+        current_accent = settings.get("accent", "mono")
+        for key in theme.ACCENT_KEYS:
+            button = QPushButton(tr(f"dialog.settings.accent.{key}"))
+            button.setObjectName("accentPreview")
+            button.setCheckable(True)
+            button.setIconSize(QSize(16, 16))
+            button.setChecked(key == current_accent)
+            button.clicked.connect(
+                lambda _checked=False, accent_key=key: (
+                    self._select_accent(accent_key)
+                )
+            )
+            self.accent_buttons[key] = button
+            accent_row.addWidget(button)
+        accent_row.addStretch(1)
+        main.addLayout(accent_row)
+        self._refresh_accent_previews(current_theme)
+
+        appearance_hint = QLabel(tr("dialog.settings.appearance.hint"))
+        appearance_hint.setObjectName("settingsHint")
+        appearance_hint.setWordWrap(True)
+        main.addWidget(appearance_hint)
 
         scan_heading = QLabel(tr("dialog.settings.scan.heading"))
         scan_heading.setObjectName("settingsHeading")
@@ -2036,9 +2097,62 @@ class SettingsDialog(CenteredDialog):
         footer.addWidget(self.close_button)
         apply_pointing_cursors(self)
 
+    def _accent_preview_icon(self, key: str, mode: str) -> QIcon:
+        accent, on_accent = theme.accent_swatch(key, mode)
+        size = 16
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(accent))
+        painter.drawEllipse(1, 1, size - 2, size - 2)
+        painter.setBrush(QColor(on_accent))
+        painter.drawEllipse(6, 6, size - 12, size - 12)
+        painter.end()
+        return QIcon(pixmap)
+
+    def _refresh_accent_previews(self, theme_choice: str) -> None:
+        resolved = theme.resolve_mode(theme_choice)
+        for key, button in self.accent_buttons.items():
+            button.setIcon(self._accent_preview_icon(key, resolved))
+
+    def _on_theme_combo_changed(self, index: int) -> None:
+        choice = self.theme_combo.itemData(index)
+        if isinstance(choice, str) and choice:
+            self._refresh_accent_previews(choice)
+            self.theme_changed.emit(choice)
+
+    def _select_accent(self, key: str) -> None:
+        for accent_key, button in self.accent_buttons.items():
+            button.blockSignals(True)
+            try:
+                button.setChecked(accent_key == key)
+            finally:
+                button.blockSignals(False)
+        self.accent_changed.emit(key)
+
     def sync_ui_settings(self, settings: dict[str, Any]) -> None:
         """Обновить флажки после сброса оформления без сигналов."""
 
+        if hasattr(self, "theme_combo"):
+            self.theme_combo.blockSignals(True)
+            try:
+                current_theme = settings.get("theme", "dark")
+                index = self.theme_combo.findData(current_theme)
+                if index >= 0:
+                    self.theme_combo.setCurrentIndex(index)
+                    self._refresh_accent_previews(current_theme)
+            finally:
+                self.theme_combo.blockSignals(False)
+        if hasattr(self, "accent_buttons"):
+            current_accent = settings.get("accent", "mono")
+            for key, button in self.accent_buttons.items():
+                button.blockSignals(True)
+                try:
+                    button.setChecked(key == current_accent)
+                finally:
+                    button.blockSignals(False)
         for checkbox, key, default in (
             (self.show_path_checkbox, "show_path", False),
             (self.show_checkboxes_checkbox, "show_checkboxes", True),
@@ -2601,6 +2715,16 @@ class ProfileAppsDelegate(QStyledItemDelegate):
             painter.fillRect(option.rect, QColor(SELECTION_BG))
         elif hovered:
             painter.fillRect(option.rect, QColor(HOVER_ROW_BG))
+        if checked and index.column() == self.check_column:
+            painter.fillRect(
+                QRect(
+                    option.rect.left(),
+                    option.rect.top(),
+                    2,
+                    option.rect.height(),
+                ),
+                QColor(theme.ACCENT),
+            )
 
         if index.column() == self.check_column:
             self._paint_check_indicator(painter, paint_option, index)
@@ -4989,11 +5113,24 @@ class AppItemDelegate(QStyledItemDelegate):
         selected = bool(index.data(SELECTED_ROLE))
         hovered = self.hover_row == index.row()
 
-        # Подсветка — на всю строку, а не только на ячейку «Статусы».
+        # Подсветка — на всю строку, а не только на ячейку «Статусы»;
+        # у выбранной строки слева 2 px полоса акцентом.
         if selected:
             painter.fillRect(option.rect, QColor(SELECTION_BG))
         elif hovered:
             painter.fillRect(option.rect, QColor(HOVER_ROW_BG))
+        if selected:
+            first_column = (
+                1 if self.view.isColumnHidden(COLUMN_CHECK) else COLUMN_CHECK
+            )
+            if index.column() == first_column:
+                strip = QRect(
+                    option.rect.left(),
+                    option.rect.top(),
+                    2,
+                    option.rect.height(),
+                )
+                painter.fillRect(strip, QColor(theme.ACCENT))
 
         if index.column() == COLUMN_CHECK:
             self._paint_check_indicator(painter, option, index)
@@ -5537,6 +5674,12 @@ class App(QMainWindow):
             # Клик мимо поиска снимает с него фокус: обычные QLabel/QFrame
             # фокус не забирают, и поле оставалось активным.
             application.installEventFilter(self)
+            try:
+                application.styleHints().colorSchemeChanged.connect(
+                    self._on_system_color_scheme_changed
+                )
+            except Exception:
+                pass
         self._restore_geometry()
         self._apply_theme()
         self._apply_ui_settings()
@@ -5719,7 +5862,7 @@ class App(QMainWindow):
 
         self.start_button = QPushButton(tr("app.start.button"))
         self.start_button.setObjectName("primaryPill")
-        self.start_button.setIcon(icons.icon("play", theme.WHITE, 14))
+        self.start_button.setIcon(icons.icon("play", theme.ON_ACCENT, 14))
         self.start_button.setIconSize(QSize(14, 14))
         self.start_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
         self.start_button.clicked.connect(self._on_start)
@@ -6677,11 +6820,33 @@ class App(QMainWindow):
             return
         self._set_app_status(app.id, key, not bool(getattr(app, key)))
 
+    def _on_system_color_scheme_changed(self, _scheme: Any = None) -> None:
+        if self.controller.ui_settings().get("theme") == "system":
+            self._apply_theme()
+
     def _apply_theme(self) -> None:
         app = QApplication.instance()
         if app is None:
             return
-        theme.apply(app)
+        settings = self.controller.ui_settings()
+        theme.apply(
+            app,
+            settings.get("theme", "dark"),
+            settings.get("accent", "mono"),
+        )
+        refresh_theme()
+        start_button = getattr(self, "start_button", None)
+        if start_button is not None:
+            start_button.setIcon(icons.icon("play", theme.ON_ACCENT, 14))
+        for widget in getattr(self, "findChildren", lambda *_a: [])(
+            SearchField
+        ):
+            refresh = getattr(widget, "refresh_theme", None)
+            if callable(refresh):
+                refresh()
+        if hasattr(self, "table"):
+            self.table.viewport().update()
+        self.update()
 
     # ---------------------------------------------------- события контроллера
 
@@ -8427,6 +8592,8 @@ class App(QMainWindow):
             )
         )
         dialog.language_changed.connect(self._on_language_changed)
+        dialog.theme_changed.connect(self._on_theme_changed)
+        dialog.accent_changed.connect(self._on_accent_changed)
         dialog.reset_ui_requested.connect(
             lambda: self._on_reset_ui_settings(dialog)
         )
@@ -8471,6 +8638,7 @@ class App(QMainWindow):
             self._log(tr("app.log.error.reset_ui"))
             return
         settings = self.controller.ui_settings()
+        self._apply_theme()
         self._apply_ui_settings()
         self.apply_saved_column_widths()
         self.resize(MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT)
@@ -8503,6 +8671,18 @@ class App(QMainWindow):
             self._log(tr("app.log.error.save_language"))
             return
         self._log(tr("app.log.language_saved"))
+
+    def _on_theme_changed(self, choice: str) -> None:
+        if not self.controller.set_theme(choice):
+            self._log(tr("app.log.error.save_theme"))
+            return
+        self._apply_theme()
+
+    def _on_accent_changed(self, accent: str) -> None:
+        if not self.controller.set_accent(accent):
+            self._log(tr("app.log.error.save_setting", key="accent"))
+            return
+        self._apply_theme()
 
     def _on_scan_source_changed(
         self,
@@ -8736,9 +8916,95 @@ class App(QMainWindow):
         super().closeEvent(event)
 
 
+def refresh_theme() -> None:
+    """Пересчитать цветовые константы модуля после смены темы/акцента."""
+
+    global ICON_TEXT, ICON_MUTED, ICON_DISABLED, ICON_FAVORITE
+    global ICON_HIDDEN, ICON_LOCK, ICON_ADMIN, ICON_RUNNING
+    global RUNNING_TEXT, ICON_DANGER, ICON_RENAME, ICON_HOVER_BG
+    global SELECTION_BG, HOVER_ROW_BG, GRID_LINE
+    global PROFILE_ACCENT, PROFILE_ERROR
+    global MASS_STATUS_ACTIONS, FIRST_RUN_FEATURE_OPTIONS
+
+    ICON_TEXT = theme.ICON_TEXT
+    ICON_MUTED = theme.ICON_MUTED
+    ICON_DISABLED = theme.ICON_DISABLED
+    ICON_FAVORITE = theme.ICON_FAVORITE
+    ICON_HIDDEN = theme.ICON_HIDDEN
+    ICON_LOCK = theme.ICON_LOCK
+    ICON_ADMIN = theme.ICON_ADMIN
+    ICON_RUNNING = theme.ICON_RUNNING
+    RUNNING_TEXT = theme.RUNNING_TEXT
+    ICON_DANGER = theme.ICON_DANGER
+    ICON_RENAME = theme.ICON_RENAME
+    ICON_HOVER_BG = theme.ICON_HOVER_BG
+    SELECTION_BG = theme.SELECTION_BG
+    HOVER_ROW_BG = theme.HOVER_ROW_BG
+    GRID_LINE = theme.GRID_LINE
+    PROFILE_ACCENT = theme.PROFILE_ACCENT
+    PROFILE_ERROR = theme.PROFILE_ERROR
+    MASS_STATUS_ACTIONS = (
+        (
+            "favorite",
+            tr("app.action.favorite.add"),
+            tr("app.status.favorite.remove"),
+            "star",
+            ICON_FAVORITE,
+        ),
+        (
+            "hidden",
+            tr("app.action.hidden.hide"),
+            tr("app.action.hidden.show"),
+            "eye-off",
+            ICON_HIDDEN,
+        ),
+        (
+            "locked",
+            tr("app.action.lock.lock"),
+            tr("app.action.lock.unlock"),
+            "lock",
+            ICON_LOCK,
+        ),
+        (
+            "run_as_admin",
+            tr("app.action.admin.enable_tooltip"),
+            tr("app.action.admin.disable"),
+            "shield",
+            ICON_ADMIN,
+        ),
+    )
+    FIRST_RUN_FEATURE_OPTIONS = (
+        (
+            "star-filled",
+            theme.ICON_FAVORITE,
+            tr("first_run.welcome.feature1.title"),
+            tr("first_run.welcome.point1"),
+        ),
+        (
+            "play",
+            theme.ICON_RUNNING,
+            tr("first_run.welcome.feature2.title"),
+            tr("first_run.welcome.point2"),
+        ),
+        (
+            "stop",
+            theme.ICON_DANGER,
+            tr("first_run.welcome.feature3.title"),
+            tr("first_run.welcome.point3"),
+        ),
+        (
+            "settings",
+            theme.ACCENT,
+            tr("first_run.welcome.feature4.title"),
+            tr("first_run.welcome.point4"),
+        ),
+    )
+
+
 def refresh_texts() -> None:
     """Пересчитать строковые константы модуля после смены языка."""
 
+    refresh_theme()
     global HEADERS, CELL_TOOLTIPS, SORT_HINT, HEADER_TOOLTIPS
     global MASS_STATUS_ACTIONS, PLAN_EMPTY_SELECTION_WARNING
     global SECURITY_SUMMARY_NOTICE, FILTER_DEFINITIONS

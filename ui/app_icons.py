@@ -188,4 +188,4 @@ class AppIconCache:
 
     @staticmethod
     def _fallback(size: int) -> QPixmap:
-        return icons.pixmap(FALLBACK_ICON, FALLBACK_COLOR, size)
+        return icons.pixmap(FALLBACK_ICON, theme.ICON_TEXT, size)

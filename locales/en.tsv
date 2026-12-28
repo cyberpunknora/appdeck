@@ -542,3 +542,15 @@ hotkeys.locked	Toggle the current row's lock
 hotkeys.hidden	Hide or show the current row
 hotkeys.admin	Toggle running as administrator
 hotkeys.remove	Remove the current manual entry
+dialog.settings.appearance.heading	Appearance
+dialog.settings.theme.label	Theme
+dialog.settings.theme.system	System
+dialog.settings.theme.dark	Dark
+dialog.settings.theme.light	Light
+dialog.settings.accent.label	Accent
+dialog.settings.accent.mono	Mono
+dialog.settings.accent.copper	Copper
+dialog.settings.accent.brass	Brass
+dialog.settings.accent.plum	Plum
+dialog.settings.accent.sage	Sage
+dialog.settings.appearance.hint	Theme and accent apply immediately.

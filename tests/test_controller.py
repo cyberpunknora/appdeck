@@ -1419,6 +1419,7 @@ class SettingsTest(ControllerTestBase):
                 "small_column_widths": {},
                 "language": "ru",
                 "theme": "dark",
+                "accent": "mono",
             },
         )
 
@@ -1427,12 +1428,16 @@ class SettingsTest(ControllerTestBase):
 
         self.assertTrue(controller.set_ui_setting("language", "en"))
         self.assertTrue(controller.set_ui_setting("theme", "light"))
+        self.assertTrue(controller.set_theme("system"))
+        self.assertTrue(controller.set_accent("sage"))
         self.assertFalse(controller.set_ui_setting("language", "de"))
         self.assertFalse(controller.set_ui_setting("theme", "blue"))
+        self.assertFalse(controller.set_ui_setting("accent", "blue"))
         self.assertFalse(controller.set_ui_setting("language", True))
         restored = self.make_controller()
         self.assertEqual(restored.ui_settings()["language"], "en")
-        self.assertEqual(restored.ui_settings()["theme"], "light")
+        self.assertEqual(restored.ui_settings()["theme"], "system")
+        self.assertEqual(restored.appearance_settings(), {"theme": "system", "accent": "sage"})
 
     def test_set_ui_setting_is_saved_immediately(self) -> None:
         controller = self.make_controller()
@@ -1622,6 +1627,7 @@ class SettingsTest(ControllerTestBase):
                 "small_column_widths": {},
                 "language": "ru",
                 "theme": "dark",
+                "accent": "mono",
             },
         )
 

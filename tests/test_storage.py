@@ -165,21 +165,24 @@ class NormalizeSettingsTest(StorageTestBase):
         normalized = normalize_settings({})["ui"]
         self.assertEqual(normalized["language"], "ru")
         self.assertEqual(normalized["theme"], "dark")
+        self.assertEqual(normalized["accent"], "mono")
 
         normalized = normalize_settings(
-            {"ui": {"language": "en", "theme": "light"}}
+            {"ui": {"language": "en", "theme": "system", "accent": "sage"}}
         )["ui"]
         self.assertEqual(normalized["language"], "en")
-        self.assertEqual(normalized["theme"], "light")
+        self.assertEqual(normalized["theme"], "system")
+        self.assertEqual(normalized["accent"], "sage")
 
         for ui in (
-            {"language": "de", "theme": "blue"},
-            {"language": 1, "theme": True},
+            {"language": "de", "theme": "blue", "accent": "blue"},
+            {"language": 1, "theme": True, "accent": 1},
         ):
             with self.subTest(ui=ui):
                 fixed = normalize_settings({"ui": ui})["ui"]
                 self.assertEqual(fixed["language"], "ru")
                 self.assertEqual(fixed["theme"], "dark")
+                self.assertEqual(fixed["accent"], "mono")
 
     def test_scan_sources_default_to_all_and_are_validated(self) -> None:
         normalized = normalize_settings(

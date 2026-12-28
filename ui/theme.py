@@ -1,99 +1,429 @@
-"""Тёмная тема приложения: токены цветов, палитра и общий QSS.
+"""Темы приложения: токены B2 Graphite, палитра Qt и общий QSS.
 
 Здесь только Qt и оформление. Бизнес-модули не импортируются, чтобы
 ``gui_qt.py`` и ``ui/`` оставались визуальным слоем. Все цвета интерфейса
 берутся отсюда: литералы в других модулях не нужны.
+
+Тема — светлая или почти чёрная тёмная (``ui.theme``: ``dark``/``light``/
+``system``), акцент — один из пяти пресетов (``ui.accent``: ``mono`` по
+умолчанию, ``copper``/``brass``/``plum``/``sage``). Токены заданы для обеих
+баз и всех пресетов; ``set_theme``/``apply`` обновляют модульные константы
+и QSS, чтобы переключение применялось без перезапуска.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt as _Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
 
-# Фон окна и поверхностей.
-BG = "#15171c"
-SURFACE = "#1c1f26"
-SURFACE_ALT = "#242832"
-SURFACE_HOVER = "#2e333e"
-SURFACE_PRESSED = "#383e4a"
+# Отступы 4/8/12/16, радиусы и шрифты — единые токены B2 Graphite.
+SPACING_SM = 4
+SPACING_MD = 8
+SPACING_LG = 12
+SPACING_XL = 16
+SPACING = (SPACING_SM, SPACING_MD, SPACING_LG, SPACING_XL)
+RADIUS_SM = 6
+RADIUS_MD = 10
+RADIUS_LG = 12
+RADIUS_XL = 16
+RADIUS_BAR = 18
+RADIUS_PILL = 999
+FONT_FAMILY = '"Inter", "Segoe UI Variable Text", "Segoe UI", sans-serif'
+FONT_UI = "Segoe UI Variable Text"
+FONT_FALLBACK = "Segoe UI"
+MONO_FAMILY = '"Cascadia Mono", "Consolas", monospace'
 
-# Границы и текст.
-BORDER = "#363c47"
-BORDER_STRONG = "#4d5665"
-TEXT = "#e6e9ee"
-TEXT_MUTED = "#9aa4b2"
-TEXT_DISABLED = "#68707d"
+THEME_MODES: tuple[str, ...] = ("system", "dark", "light")
+ACCENT_KEYS: tuple[str, ...] = ("mono", "copper", "brass", "plum", "sage")
+DEFAULT_THEME = "dark"
+DEFAULT_ACCENT = "mono"
 
-# Акцент и состояния.
-ACCENT = "#6cb6ff"
-ACCENT_HOVER = "#8cc8ff"
-ACCENT_PRESSED = "#4f9ee8"
-ACCENT_SOFT = "#1e3a5c"
-SELECTION_BG = "#203a58"
-HOVER_ROW_BG = "#22262f"
-GRID_LINE = "#2c313b"
-GREEN = "#3fb950"
-GREEN_HOVER = "#2ea043"
-GREEN_PRESSED = "#238636"
-GREEN_DISABLED = "#2f5d3c"
-RED = "#f85149"
-YELLOW = "#e3b341"
-PURPLE = "#bc8cff"
-WHITE = "#ffffff"
-SHADOW = "#000000"
-
-# Иконки в таблице и на кнопках.
-ICON_TEXT = TEXT_MUTED
-ICON_MUTED = "#7d8694"
-ICON_DISABLED = "#4a515c"
-ICON_FAVORITE = YELLOW
-ICON_HIDDEN = PURPLE
-ICON_LOCK = "#d4a72c"
-ICON_ADMIN = ACCENT
-ICON_RUNNING = GREEN
-RUNNING_TEXT = "#56d364"
-ICON_DANGER = RED
-ICON_RENAME = ACCENT
-ICON_HOVER_BG = "#343a45"
-
-PROFILE_ACCENT = ACCENT
-PROFILE_ERROR = RED
-
-TOKENS = {
-    "bg": BG,
-    "surface": SURFACE,
-    "surface_alt": SURFACE_ALT,
-    "surface_hover": SURFACE_HOVER,
-    "surface_pressed": SURFACE_PRESSED,
-    "border": BORDER,
-    "border_strong": BORDER_STRONG,
-    "text": TEXT,
-    "text_muted": TEXT_MUTED,
-    "text_disabled": TEXT_DISABLED,
-    "accent": ACCENT,
-    "accent_hover": ACCENT_HOVER,
-    "accent_pressed": ACCENT_PRESSED,
-    "accent_soft": ACCENT_SOFT,
-    "selection_bg": SELECTION_BG,
-    "hover_row": HOVER_ROW_BG,
-    "grid": GRID_LINE,
-    "green": GREEN,
-    "green_hover": GREEN_HOVER,
-    "green_pressed": GREEN_PRESSED,
-    "green_disabled": GREEN_DISABLED,
-    "red": RED,
-    "yellow": YELLOW,
-    "purple": PURPLE,
-    "white": WHITE,
+# База не зависит от акцента (docs/design/final.css, 18.0b).
+_BASE: dict[str, dict[str, str]] = {
+    "light": {
+        "page": "#e8e6e2",
+        "bg": "#f6f5f3",
+        "surface": "#fcfcfb",
+        "surface_solid": "#ffffff",
+        "surface_alt": "#f0eeea",
+        "surface_hover": "#f1f1f0",
+        "surface_pressed": "#e9e9e8",
+        "border": "#e5e5e4",
+        "border_strong": "#cccccb",
+        "text": "#1b1a18",
+        "text_muted": "#62605b",
+        "text_disabled": "#8c8982",
+        "selection_bg": "#f1f1f0",
+        "hover_row": "#f5f5f4",
+        "grid": "#ededec",
+        "success": "#4a7357",
+        "success_soft": "#edf2ee",
+        "danger": "#a24b40",
+        "danger_soft": "#f5ecea",
+        "warning": "#8c6a2f",
+        "favorite": "#8c6a2f",
+        "shadow": "#000000",
+        "white": "#ffffff",
+    },
+    "dark": {
+        "page": "#060607",
+        "bg": "#0d0d0e",
+        "surface": "#131314",
+        "surface_solid": "#18181a",
+        "surface_alt": "#1a1a1c",
+        "surface_hover": "#202021",
+        "surface_pressed": "#272728",
+        "border": "#262627",
+        "border_strong": "#3d3d3e",
+        "text": "#f0f0f0",
+        "text_muted": "#a3a3a4",
+        "text_disabled": "#6e6e6f",
+        "selection_bg": "#202021",
+        "hover_row": "#1b1b1c",
+        "grid": "#212122",
+        "success": "#8fae96",
+        "success_soft": "#252f27",
+        "danger": "#cf8a80",
+        "danger_soft": "#2c2524",
+        "warning": "#c2a067",
+        "favorite": "#c2a067",
+        "shadow": "#000000",
+        "white": "#ffffff",
+    },
 }
+
+# Пресеты акцента: accent, hover, pressed, soft, border, on_accent.
+_ACCENTS: dict[str, dict[str, dict[str, str]]] = {
+    "light": {
+        "mono": {
+            "accent": "#1c1b19",
+            "accent_hover": "#33312e",
+            "accent_pressed": "#0e0e0d",
+            "accent_soft": "#efeeed",
+            "accent_border": "#c6c6c5",
+            "on_accent": "#fbfbfa",
+        },
+        "copper": {
+            "accent": "#9a5a35",
+            "accent_hover": "#844a29",
+            "accent_pressed": "#6f3d21",
+            "accent_soft": "#f2ece7",
+            "accent_border": "#dac3b6",
+            "on_accent": "#ffffff",
+        },
+        "brass": {
+            "accent": "#87682d",
+            "accent_hover": "#725820",
+            "accent_pressed": "#5e4819",
+            "accent_soft": "#f0ede6",
+            "accent_border": "#d4cab5",
+            "on_accent": "#ffffff",
+        },
+        "plum": {
+            "accent": "#7a4e6b",
+            "accent_hover": "#674059",
+            "accent_pressed": "#55344a",
+            "accent_soft": "#efebed",
+            "accent_border": "#d0c1ca",
+            "on_accent": "#ffffff",
+        },
+        "sage": {
+            "accent": "#486a52",
+            "accent_hover": "#3c5a45",
+            "accent_pressed": "#314a38",
+            "accent_soft": "#eaedea",
+            "accent_border": "#bfcac2",
+            "on_accent": "#ffffff",
+        },
+    },
+    "dark": {
+        "mono": {
+            "accent": "#e9e7e2",
+            "accent_hover": "#ffffff",
+            "accent_pressed": "#d5d2cb",
+            "accent_soft": "#232323",
+            "accent_border": "#464645",
+            "on_accent": "#141415",
+        },
+        "copper": {
+            "accent": "#c98f6b",
+            "accent_hover": "#d8a17f",
+            "accent_pressed": "#b57c59",
+            "accent_soft": "#2b231f",
+            "accent_border": "#584235",
+            "on_accent": "#1a0f08",
+        },
+        "brass": {
+            "accent": "#c4a56a",
+            "accent_hover": "#d4b883",
+            "accent_pressed": "#b08f55",
+            "accent_soft": "#2a261f",
+            "accent_border": "#534833",
+            "on_accent": "#1a1508",
+        },
+        "plum": {
+            "accent": "#b08ca4",
+            "accent_hover": "#c3a1b7",
+            "accent_pressed": "#9a778f",
+            "accent_soft": "#292428",
+            "accent_border": "#4f414b",
+            "on_accent": "#1a0f17",
+        },
+        "sage": {
+            "accent": "#8faa96",
+            "accent_hover": "#a3bca9",
+            "accent_pressed": "#7c9683",
+            "accent_soft": "#242826",
+            "accent_border": "#404943",
+            "on_accent": "#0f1711",
+        },
+    },
+}
+
+# Совместимость с прежними именами токенов.
+_current_mode = DEFAULT_THEME
+_current_accent = DEFAULT_ACCENT
+
+BG = ""
+SURFACE = ""
+SURFACE_ALT = ""
+SURFACE_HOVER = ""
+SURFACE_PRESSED = ""
+BORDER = ""
+BORDER_STRONG = ""
+TEXT = ""
+TEXT_MUTED = ""
+TEXT_DISABLED = ""
+TEXT_2 = ""
+TEXT_3 = ""
+PAGE = ""
+SURFACE_SOLID = ""
+ACCENT = ""
+ACCENT_HOVER = ""
+ACCENT_PRESSED = ""
+ACCENT_SOFT = ""
+ACCENT_BORDER = ""
+ON_ACCENT = ""
+SELECTION_BG = ""
+HOVER_ROW_BG = ""
+GRID_LINE = ""
+GREEN = ""
+GREEN_HOVER = ""
+GREEN_PRESSED = ""
+GREEN_DISABLED = ""
+RED = ""
+YELLOW = ""
+PURPLE = ""
+WHITE = ""
+SHADOW = ""
+SUCCESS = ""
+SUCCESS_DISABLED = ""
+DANGER = ""
+WARNING = ""
+FAVORITE = ""
+ICON_TEXT = ""
+ICON_MUTED = ""
+ICON_DISABLED = ""
+ICON_FAVORITE = ""
+ICON_HIDDEN = ""
+ICON_LOCK = ""
+ICON_ADMIN = ""
+ICON_RUNNING = ""
+RUNNING_TEXT = ""
+ICON_DANGER = ""
+ICON_RENAME = ""
+ICON_HOVER_BG = ""
+PROFILE_ACCENT = ""
+PROFILE_ERROR = ""
+TOKENS: dict[str, str] = {}
+
+
+def _apply_tokens(mode: str, accent: str) -> None:
+    """Обновить модульные константы под выбранные тему и акцент."""
+
+    global BG, SURFACE, SURFACE_ALT, SURFACE_HOVER, SURFACE_PRESSED
+    global BORDER, BORDER_STRONG, TEXT, TEXT_MUTED, TEXT_DISABLED, TEXT_2
+    global TEXT_3, PAGE, SURFACE_SOLID, ACCENT, ACCENT_HOVER, ACCENT_PRESSED
+    global ACCENT_SOFT, ACCENT_BORDER, ON_ACCENT, SELECTION_BG, HOVER_ROW_BG
+    global GRID_LINE, GREEN, GREEN_HOVER, GREEN_PRESSED, GREEN_DISABLED
+    global RED, YELLOW, PURPLE, WHITE, SHADOW, SUCCESS, SUCCESS_DISABLED
+    global DANGER, WARNING, FAVORITE, ICON_TEXT, ICON_MUTED, ICON_DISABLED
+    global ICON_FAVORITE, ICON_HIDDEN, ICON_LOCK, ICON_ADMIN, ICON_RUNNING
+    global RUNNING_TEXT, ICON_DANGER, ICON_RENAME, ICON_HOVER_BG
+    global PROFILE_ACCENT, PROFILE_ERROR, TOKENS
+
+    base = _BASE[mode]
+    palette = _ACCENTS[mode][accent]
+
+    PAGE = base["page"]
+    BG = base["bg"]
+    SURFACE = base["surface"]
+    SURFACE_SOLID = base["surface_solid"]
+    SURFACE_ALT = base["surface_alt"]
+    SURFACE_HOVER = base["surface_hover"]
+    SURFACE_PRESSED = base["surface_pressed"]
+    BORDER = base["border"]
+    BORDER_STRONG = base["border_strong"]
+    TEXT = base["text"]
+    TEXT_MUTED = base["text_muted"]
+    TEXT_DISABLED = base["text_disabled"]
+    TEXT_2 = base["text_muted"]
+    TEXT_3 = base["text_disabled"]
+    SELECTION_BG = base["selection_bg"]
+    HOVER_ROW_BG = base["hover_row"]
+    GRID_LINE = base["grid"]
+    SHADOW = base["shadow"]
+    WHITE = base["white"]
+
+    ACCENT = palette["accent"]
+    ACCENT_HOVER = palette["accent_hover"]
+    ACCENT_PRESSED = palette["accent_pressed"]
+    ACCENT_SOFT = palette["accent_soft"]
+    ACCENT_BORDER = palette["accent_border"]
+    ON_ACCENT = palette["on_accent"]
+
+    SUCCESS = base["success"]
+    DANGER = base["danger"]
+    WARNING = base["warning"]
+    FAVORITE = base["favorite"]
+    GREEN = SUCCESS
+    GREEN_HOVER = ACCENT_HOVER
+    GREEN_PRESSED = ACCENT_PRESSED
+    GREEN_DISABLED = ACCENT_BORDER
+    RED = DANGER
+    YELLOW = WARNING
+    PURPLE = DANGER
+
+    ICON_TEXT = TEXT_MUTED
+    ICON_MUTED = TEXT_DISABLED if mode == "dark" else "#8c8982"
+    ICON_DISABLED = "#5a5a5c" if mode == "dark" else "#b6b4af"
+    ICON_FAVORITE = FAVORITE
+    ICON_HIDDEN = WARNING
+    ICON_LOCK = FAVORITE
+    ICON_ADMIN = ACCENT
+    ICON_RUNNING = SUCCESS
+    RUNNING_TEXT = SUCCESS
+    ICON_DANGER = DANGER
+    ICON_RENAME = ACCENT
+    ICON_HOVER_BG = SURFACE_HOVER
+
+    PROFILE_ACCENT = ACCENT
+    PROFILE_ERROR = DANGER
+
+    TOKENS = {
+        "page": PAGE,
+        "bg": BG,
+        "surface": SURFACE,
+        "surface_solid": SURFACE_SOLID,
+        "surface_alt": SURFACE_ALT,
+        "surface_hover": SURFACE_HOVER,
+        "surface_pressed": SURFACE_PRESSED,
+        "border": BORDER,
+        "border_strong": BORDER_STRONG,
+        "text": TEXT,
+        "text_muted": TEXT_MUTED,
+        "text_disabled": TEXT_DISABLED,
+        "accent": ACCENT,
+        "accent_hover": ACCENT_HOVER,
+        "accent_pressed": ACCENT_PRESSED,
+        "accent_soft": ACCENT_SOFT,
+        "accent_border": ACCENT_BORDER,
+        "on_accent": ON_ACCENT,
+        "selection_bg": SELECTION_BG,
+        "hover_row": HOVER_ROW_BG,
+        "grid": GRID_LINE,
+        "success": SUCCESS,
+        "danger": DANGER,
+        "warning": WARNING,
+        "favorite": FAVORITE,
+        "green": GREEN,
+        "green_hover": GREEN_HOVER,
+        "green_pressed": GREEN_PRESSED,
+        "green_disabled": GREEN_DISABLED,
+        "red": RED,
+        "yellow": YELLOW,
+        "purple": PURPLE,
+        "white": WHITE,
+        "shadow": SHADOW,
+        "font": FONT_FAMILY,
+        "mono": MONO_FAMILY,
+        "radius_sm": f"{RADIUS_SM}px",
+        "radius_md": f"{RADIUS_MD}px",
+        "radius_lg": f"{RADIUS_LG}px",
+        "radius_xl": f"{RADIUS_XL}px",
+        "radius_bar": f"{RADIUS_BAR}px",
+        "radius_pill": f"{RADIUS_PILL}px",
+    }
+
+
+def normalize_mode(mode: object) -> str:
+    """``system``/``dark``/``light``; неизвестное — к умолчанию."""
+
+    return mode if mode in THEME_MODES else DEFAULT_THEME
+
+
+def normalize_accent(accent: object) -> str:
+    """Один из пяти пресетов; неизвестное — ``mono``."""
+
+    return accent if accent in ACCENT_KEYS else DEFAULT_ACCENT
+
+
+def system_prefers_dark() -> bool:
+    """Указала ли система тёмное оформление (неизвестно — тёмная)."""
+
+    app = QApplication.instance()
+    if app is None:
+        return True
+    try:
+        scheme = app.styleHints().colorScheme()
+        return scheme != _Qt.ColorScheme.Light
+    except Exception:
+        return True
+
+
+def resolve_mode(mode: object) -> str:
+    """Итоговая тема: ``system`` раскрывается в ``dark``/``light``."""
+
+    chosen = normalize_mode(mode)
+    if chosen == "system":
+        return "dark" if system_prefers_dark() else "light"
+    return chosen
+
+
+def current_mode() -> str:
+    return _current_mode
+
+
+def current_accent() -> str:
+    return _current_accent
+
+
+def accent_swatch(key: str, mode: str | None = None) -> tuple[str, str]:
+    """Цвет акцента и текста на нём для кнопки-превью в настройках."""
+
+    palette_mode = mode if mode in ("light", "dark") else resolve_mode("dark")
+    palette = _ACCENTS[palette_mode][normalize_accent(key)]
+    return palette["accent"], palette["on_accent"]
+
+
+def set_theme(mode: object = DEFAULT_THEME, accent: object = DEFAULT_ACCENT) -> str:
+    """Запомнить выбор и пересчитать токены; возвращает итоговую тему."""
+
+    global _current_mode, _current_accent
+    _current_mode = normalize_mode(mode)
+    _current_accent = normalize_accent(accent)
+    resolved = resolve_mode(_current_mode)
+    _apply_tokens(resolved, _current_accent)
+    return resolved
 
 
 def build_palette() -> QPalette:
-    """Палитра Qt: тёмные фоны и светлый текст, включая disabled-состояния."""
+    """Палитра Qt под текущие токены, включая disabled-состояния."""
 
     palette = QPalette()
     colors = {
@@ -108,14 +438,14 @@ def build_palette() -> QPalette:
         QPalette.ColorRole.ButtonText: TEXT,
         QPalette.ColorRole.BrightText: RED,
         QPalette.ColorRole.Link: ACCENT,
-        QPalette.ColorRole.Highlight: SELECTION_BG,
-        QPalette.ColorRole.HighlightedText: TEXT,
+        QPalette.ColorRole.Highlight: ACCENT,
+        QPalette.ColorRole.HighlightedText: ON_ACCENT,
         QPalette.ColorRole.PlaceholderText: TEXT_MUTED,
         QPalette.ColorRole.Light: SURFACE_HOVER,
         QPalette.ColorRole.Midlight: BORDER,
         QPalette.ColorRole.Mid: BORDER_STRONG,
-        QPalette.ColorRole.Dark: BG,
-        QPalette.ColorRole.Shadow: "#0b0d10",
+        QPalette.ColorRole.Dark: PAGE,
+        QPalette.ColorRole.Shadow: SHADOW,
     }
     for role, color in colors.items():
         palette.setColor(role, QColor(color))
@@ -139,17 +469,34 @@ def stylesheet() -> str:
     return QSS % values
 
 
-def apply(app: QApplication) -> None:
+def apply(
+    app: QApplication,
+    mode: object | None = None,
+    accent: object | None = None,
+) -> None:
     """Применить тему ко всему приложению, включая диалоги и меню."""
 
+    if mode is None:
+        mode = _current_mode
+    if accent is None:
+        accent = _current_accent
+    resolved = set_theme(mode, accent)
+    qss = stylesheet()
+    signature = (resolved, _current_accent, qss)
+    if getattr(app, "_opener_theme_signature", None) == signature:
+        return
+    app._opener_theme_signature = signature
     app.setStyle("Fusion")
     app.setPalette(build_palette())
-    app.setStyleSheet(stylesheet())
+    app.setStyleSheet(qss)
+
+
+_apply_tokens(DEFAULT_THEME, DEFAULT_ACCENT)
 
 
 QSS = """
     QWidget {
-        font-family: "Segoe UI";
+        font-family: %(font)s;
         font-size: 10pt;
         color: %(text)s;
     }
@@ -161,7 +508,7 @@ QSS = """
     }
     QMenu {
         background: %(surface_alt)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         padding: 4px;
     }
     QMenu::item {
@@ -198,16 +545,16 @@ QSS = """
     }
     QLineEdit, QPlainTextEdit {
         background: %(surface)s;
-        border: 1px solid %(border)s;
-        border-radius: 5px;
+        border: 1px solid %(border_strong)s;
+        border-radius: 6px;
         padding: 4px 8px;
         min-height: 20px;
         color: %(text)s;
-        selection-background-color: %(selection_bg)s;
+        selection-background-color: %(accent_soft)s;
         selection-color: %(text)s;
     }
     QPlainTextEdit {
-        font-family: "Cascadia Mono", "Consolas", monospace;
+        font-family: %(mono)s;
         font-size: 9pt;
         border-radius: 4px;
     }
@@ -220,12 +567,12 @@ QSS = """
     }
     QFrame#searchField {
         background: %(surface)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 18px;
     }
     QFrame#searchField:hover {
         background: %(surface_hover)s;
-        border-color: %(border_strong)s;
+        border-color: %(accent_border)s;
     }
     QFrame#searchField[focused="true"] {
         background: %(surface)s;
@@ -281,7 +628,7 @@ QSS = """
     }
     QPushButton, QToolButton {
         background: %(surface_alt)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 5px;
         padding: 4px 12px;
         min-height: 20px;
@@ -289,13 +636,13 @@ QSS = """
     }
     QPushButton:hover, QToolButton:hover {
         background: %(surface_hover)s;
-        border-color: %(border_strong)s;
+        border-color: %(accent_border)s;
     }
     QPushButton:pressed, QToolButton:pressed {
         background: %(surface_pressed)s;
     }
     QPushButton:checked, QToolButton:checked {
-        background: %(selection_bg)s;
+        background: %(accent_soft)s;
         border-color: %(accent)s;
     }
     QPushButton:disabled, QToolButton:disabled {
@@ -340,6 +687,21 @@ QSS = """
     }
     QLabel#settingsHint {
         color: %(text_muted)s;
+    }
+    QPushButton#accentPreview {
+        background: %(surface_alt)s;
+        border: 1px solid %(border_strong)s;
+        border-radius: 10px;
+        padding: 4px;
+        color: %(text)s;
+    }
+    QPushButton#accentPreview:hover {
+        background: %(surface_hover)s;
+        border-color: %(accent_border)s;
+    }
+    QPushButton#accentPreview:checked {
+        background: %(accent_soft)s;
+        border: 2px solid %(accent)s;
     }
     QDialog#firstRunWindow {
         background: %(bg)s;
@@ -393,7 +755,7 @@ QSS = """
         border-color: %(border_strong)s;
     }
     QFrame#choiceCard[selected="true"] {
-        background: %(selection_bg)s;
+        background: %(accent_soft)s;
         border: 1px solid %(accent)s;
     }
     QFrame#choiceCard:focus {
@@ -416,7 +778,7 @@ QSS = """
         background: %(accent)s;
         border: none;
         border-radius: 10px;
-        color: %(bg)s;
+        color: %(on_accent)s;
         font-size: 11pt;
         font-weight: 600;
         padding: 0 32px;
@@ -429,7 +791,7 @@ QSS = """
     }
     QPushButton#firstRunBack {
         background: transparent;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 10px;
         color: %(text)s;
         font-size: 10.5pt;
@@ -437,7 +799,7 @@ QSS = """
     }
     QPushButton#firstRunBack:hover {
         background: %(surface_hover)s;
-        border-color: %(border_strong)s;
+        border-color: %(accent_border)s;
     }
     QPushButton#firstRunBack:pressed {
         background: %(surface_pressed)s;
@@ -452,22 +814,22 @@ QSS = """
         border-radius: 20px;
     }
     QPushButton#primaryPill {
-        background: %(green)s;
+        background: %(accent)s;
         border: none;
         border-radius: 16px;
-        color: %(white)s;
+        color: %(on_accent)s;
         padding: 0 16px;
         font-weight: 600;
     }
     QPushButton#primaryPill:hover {
-        background: %(green_hover)s;
+        background: %(accent_hover)s;
     }
     QPushButton#primaryPill:pressed {
-        background: %(green_pressed)s;
+        background: %(accent_pressed)s;
     }
     QPushButton#primaryPill:disabled {
-        background: %(green_disabled)s;
-        color: %(text_muted)s;
+        background: %(accent_soft)s;
+        color: %(text_disabled)s;
     }
     QPushButton#ghostPill {
         background: transparent;
@@ -503,7 +865,9 @@ QSS = """
         background: %(surface_pressed)s;
     }
     QPushButton#filtersToggle:checked, QPushButton#panelToggle:checked {
-        background: %(surface_hover)s;
+        background: %(accent_soft)s;
+        border-color: %(accent_border)s;
+        color: %(accent)s;
     }
     QPushButton#bottomRefreshButton:disabled {
         background: transparent;
@@ -514,13 +878,13 @@ QSS = """
     }
     QFrame#bottomBar {
         background: %(surface)s;
-        border: 1px solid %(border)s;
-        border-radius: 14px;
+        border: 1px solid %(border_strong)s;
+        border-radius: %(radius_bar)s;
     }
     QFrame#detailsPopup {
         background: %(surface)s;
         border: 1px solid %(border_strong)s;
-        border-radius: 14px;
+        border-radius: %(radius_xl)s;
     }
     QWidget#detailsHead {
         background: transparent;
@@ -613,26 +977,26 @@ QSS = """
         padding: 0;
     }
     QLabel#summaryNotice {
-        color: %(yellow)s;
+        color: %(warning)s;
         background: %(surface_alt)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 6px;
         font-size: 9pt;
         padding: 6px 8px;
         margin-bottom: 6px;
     }
     QLabel#summaryEmptyState {
-        color: %(yellow)s;
+        color: %(warning)s;
         font-size: 10.5pt;
         padding: 12px;
     }
     QPlainTextEdit#logView {
         background: %(surface_alt)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 8px;
         padding: 8px;
         color: %(text)s;
-        selection-background-color: %(selection_bg)s;
+        selection-background-color: %(accent_soft)s;
         selection-color: %(text)s;
     }
     QPlainTextEdit#logView:focus {
@@ -640,18 +1004,18 @@ QSS = """
     }
     QTextBrowser#helpBrowser {
         background: %(surface_alt)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 8px;
         padding: 12px;
         color: %(text)s;
-        selection-background-color: %(selection_bg)s;
+        selection-background-color: %(accent_soft)s;
         selection-color: %(text)s;
     }
     QTextBrowser#helpBrowser:focus {
         border-color: %(accent)s;
     }
     QLabel#hotkeyKeys {
-        font-family: "Cascadia Mono", "Consolas", monospace;
+        font-family: %(mono)s;
         font-size: 9pt;
         font-weight: 600;
         color: %(accent)s;
@@ -661,7 +1025,7 @@ QSS = """
     }
     QPushButton#filterChip {
         background: %(surface_alt)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 15px;
         padding: 0;
         min-height: 28px;
@@ -669,20 +1033,20 @@ QSS = """
     }
     QPushButton#filterChip:hover {
         background: %(surface_hover)s;
-        border-color: %(border_strong)s;
+        border-color: %(accent_border)s;
         color: %(text)s;
     }
     QPushButton#filterChip:pressed {
         background: %(surface_pressed)s;
     }
     QPushButton#filterChip:checked {
-        background: %(selection_bg)s;
+        background: %(accent)s;
         border-color: %(accent)s;
-        color: %(accent)s;
+        color: %(on_accent)s;
     }
     QPushButton#filterClearChip {
         background: %(surface_alt)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 15px;
         padding: 0;
         min-width: 28px;
@@ -692,7 +1056,7 @@ QSS = """
     }
     QPushButton#filterClearChip:hover {
         background: %(surface_hover)s;
-        border-color: %(border_strong)s;
+        border-color: %(accent_border)s;
     }
     QPushButton#filterClearChip:pressed {
         background: %(surface_pressed)s;
@@ -703,7 +1067,7 @@ QSS = """
         font-size: 9pt;
     }
     QLabel#filterChipCaption[active="true"] {
-        color: %(accent)s;
+        color: %(on_accent)s;
         font-weight: 600;
     }
     QLabel#filterChipCount {
@@ -712,7 +1076,7 @@ QSS = """
         font-size: 8pt;
     }
     QLabel#filterChipCount[active="true"] {
-        color: %(accent)s;
+        color: %(on_accent)s;
     }
     QFrame#profilesPlaque {
         background: %(surface_alt)s;
@@ -747,7 +1111,7 @@ QSS = """
         font-weight: 600;
     }
     QPushButton#profileCreateChip:hover {
-        background: %(selection_bg)s;
+        background: %(accent_soft)s;
         color: %(accent)s;
     }
     QPushButton#profileCreateChip:pressed {
@@ -766,24 +1130,24 @@ QSS = """
         background: %(surface_pressed)s;
     }
     QPushButton#primary {
-        background: %(green)s;
+        background: %(accent)s;
         border: none;
         border-radius: 5px;
-        color: %(white)s;
+        color: %(on_accent)s;
         padding: 5px 16px;
         font-weight: 600;
     }
     QPushButton#primary:hover {
-        background: %(green_hover)s;
+        background: %(accent_hover)s;
     }
     QPushButton#primary:pressed {
-        background: %(green_pressed)s;
+        background: %(accent_pressed)s;
     }
     QPushButton#dangerButton {
-        color: %(red)s;
+        color: %(danger)s;
     }
     QLabel#profileError {
-        color: %(red)s;
+        color: %(danger)s;
     }
     QLabel#profileCount {
         color: %(text_muted)s;
@@ -841,14 +1205,14 @@ QSS = """
     }
     QPushButton#profilePickButton {
         background: transparent;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 15px;
         color: %(accent)s;
         padding: 0 12px;
         font-weight: 600;
     }
     QPushButton#profilePickButton:hover {
-        background: %(selection_bg)s;
+        background: %(accent_soft)s;
         border-color: %(accent)s;
     }
     QPushButton#profilePickButton:pressed {
@@ -856,18 +1220,18 @@ QSS = """
     }
     QPushButton#profileModeChip {
         background: transparent;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 13px;
         color: %(text_muted)s;
         padding: 0 10px;
     }
     QPushButton#profileModeChip:hover {
         background: %(surface_hover)s;
-        border-color: %(border_strong)s;
+        border-color: %(accent_border)s;
         color: %(text)s;
     }
     QPushButton#profileModeChip:checked {
-        background: %(selection_bg)s;
+        background: %(accent_soft)s;
         border-color: %(accent)s;
         color: %(accent)s;
         font-weight: 600;
@@ -875,8 +1239,8 @@ QSS = """
     QTableView {
         background: %(surface)s;
         alternate-background-color: %(surface_alt)s;
-        border: 1px solid %(border)s;
-        border-radius: 4px;
+        border: 1px solid %(border_strong)s;
+        border-radius: %(radius_lg)s;
         selection-background-color: %(selection_bg)s;
         selection-color: %(text)s;
         outline: none;
@@ -901,8 +1265,8 @@ QSS = """
         border-color: %(accent)s;
     }
     QTableView::indicator:checked, QCheckBox::indicator:checked {
-        background: %(green)s;
-        border-color: %(green_hover)s;
+        background: %(accent)s;
+        border-color: %(accent)s;
         image: url("%(check_icon)s");
     }
     QTableView::indicator:disabled, QCheckBox::indicator:disabled {
@@ -934,7 +1298,7 @@ QSS = """
     }
     QComboBox {
         background: %(surface_alt)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 5px;
         padding: 3px 8px;
         color: %(text)s;
@@ -942,8 +1306,8 @@ QSS = """
     QComboBox QAbstractItemView {
         background: %(surface_alt)s;
         color: %(text)s;
-        border: 1px solid %(border)s;
-        selection-background-color: %(selection_bg)s;
+        border: 1px solid %(border_strong)s;
+        selection-background-color: %(accent_soft)s;
         selection-color: %(text)s;
     }
     QScrollBar:vertical {
@@ -952,12 +1316,12 @@ QSS = """
         margin: 0;
     }
     QScrollBar::handle:vertical {
-        background: %(surface_hover)s;
+        background: %(border_strong)s;
         min-height: 24px;
         border-radius: 6px;
     }
     QScrollBar::handle:vertical:hover {
-        background: %(border_strong)s;
+        background: %(text_disabled)s;
     }
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
         height: 0;
@@ -971,12 +1335,12 @@ QSS = """
         margin: 0;
     }
     QScrollBar::handle:horizontal {
-        background: %(surface_hover)s;
+        background: %(border_strong)s;
         min-width: 24px;
         border-radius: 6px;
     }
     QScrollBar::handle:horizontal:hover {
-        background: %(border_strong)s;
+        background: %(text_disabled)s;
     }
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
         width: 0;

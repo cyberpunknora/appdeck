@@ -176,6 +176,21 @@ class SearchField(QFrame):
     def text(self) -> str:
         return self.edit.text()
 
+    def refresh_theme(self) -> None:
+        """Обновить иконки после смены темы или акцента."""
+
+        self.icon_label.setPixmap(
+            icons.pixmap("search", theme.ICON_MUTED, 14)
+        )
+        self.clear_button.setIcon(
+            icons.icon(
+                "x",
+                theme.ICON_TEXT,
+                12,
+                disabled_color=theme.ICON_DISABLED,
+            )
+        )
+
     def clear(self) -> None:
         self.edit.clear()
 

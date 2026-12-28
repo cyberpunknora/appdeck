@@ -20,7 +20,7 @@ BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = BASE_DIR / "settings.json"
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 
-SETTINGS_SCHEMA_VERSION = 8
+SETTINGS_SCHEMA_VERSION = 9
 
 # Ширины колонок: стандартизированные значения (кратны 10 px), снятые с
 # ручной настройки; пользователь может менять каждую
@@ -98,15 +98,16 @@ UI_DEFAULTS: dict[str, Any] = {
     # Ширины колонок общих таблиц выбора (пикер профиля, запущенные окна);
     # пусто — колонки подгоняются по содержимому.
     "small_column_widths": {},
-    # Язык и тема: выбор сохраняется уже сейчас (онбординг), само
-    # переключение подключается в следующих шагах (S7 и дизайн).
+    # Язык, тема и акцент оформления (шаги S7 и 18a).
     "language": "ru",
     "theme": "dark",
+    "accent": "mono",
 }
 
-# Допустимые значения ui.language и ui.theme (заглушки на будущее).
+# Допустимые значения ui.language, ui.theme и ui.accent.
 LANGUAGE_KEYS: tuple[str, ...] = ("ru", "en")
-THEME_KEYS: tuple[str, ...] = ("dark", "light")
+THEME_KEYS: tuple[str, ...] = ("system", "dark", "light")
+ACCENT_KEYS: tuple[str, ...] = ("mono", "copper", "brass", "plum", "sage")
 
 # Настройки безопасности. По умолчанию системная защита и список
 # never_close_processes из apps.json действуют; разрешение можно включить
@@ -637,6 +638,8 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         ui["language"] = UI_DEFAULTS["language"]
     if ui.get("theme") not in THEME_KEYS:
         ui["theme"] = UI_DEFAULTS["theme"]
+    if ui.get("accent") not in ACCENT_KEYS:
+        ui["accent"] = UI_DEFAULTS["accent"]
     raw_sort = ui.get("sort")
     if (
         old_schema

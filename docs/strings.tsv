@@ -542,3 +542,15 @@ hotkeys.locked	Горячие клавиши	описание	Переключи
 hotkeys.hidden	Горячие клавиши	описание	Скрыть или показать текущую строку	
 hotkeys.admin	Горячие клавиши	описание	Переключить запуск от администратора	
 hotkeys.remove	Горячие клавиши	описание	Удалить ручную запись текущей строки	
+dialog.settings.appearance.heading	Диалог «Настройки» — внешний вид	заголовок	Внешний вид	
+dialog.settings.theme.label	Диалог «Настройки» — внешний вид	подпись	Тема	
+dialog.settings.theme.system	Диалог «Настройки» — внешний вид	опция	Системная	
+dialog.settings.theme.dark	Диалог «Настройки» — внешний вид	опция	Тёмная	
+dialog.settings.theme.light	Диалог «Настройки» — внешний вид	опция	Светлая	
+dialog.settings.accent.label	Диалог «Настройки» — внешний вид	подпись	Акцент	
+dialog.settings.accent.mono	Диалог «Настройки» — внешний вид	опция	Моно	
+dialog.settings.accent.copper	Диалог «Настройки» — внешний вид	опция	Медь	
+dialog.settings.accent.brass	Диалог «Настройки» — внешний вид	опция	Латунь	
+dialog.settings.accent.plum	Диалог «Настройки» — внешний вид	опция	Слива	
+dialog.settings.accent.sage	Диалог «Настройки» — внешний вид	опция	Шалфей	
+dialog.settings.appearance.hint	Диалог «Настройки» — внешний вид	подсказка	Тема и акцент применяются сразу.	

@@ -542,3 +542,15 @@ hotkeys.locked	Переключить замок текущей строки
 hotkeys.hidden	Скрыть или показать текущую строку
 hotkeys.admin	Переключить запуск от администратора
 hotkeys.remove	Удалить ручную запись текущей строки
+dialog.settings.appearance.heading	Внешний вид
+dialog.settings.theme.label	Тема
+dialog.settings.theme.system	Системная
+dialog.settings.theme.dark	Тёмная
+dialog.settings.theme.light	Светлая
+dialog.settings.accent.label	Акцент
+dialog.settings.accent.mono	Моно
+dialog.settings.accent.copper	Медь
+dialog.settings.accent.brass	Латунь
+dialog.settings.accent.plum	Слива
+dialog.settings.accent.sage	Шалфей
+dialog.settings.appearance.hint	Тема и акцент применяются сразу.
