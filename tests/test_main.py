@@ -103,6 +103,8 @@ class FreshEnvironmentTest(unittest.TestCase):
             captured["ui"] = controller.ui_settings()
             captured["profiles"] = list(controller.profiles)
             captured["selected"] = set(controller.selected_ids)
+            captured["first_run"] = controller.is_first_run
+            captured["scan_sources"] = controller.scan_sources()
             controller.set_ui_setting("show_path", True)
 
         old_cache = discovery.CACHE_PATH
@@ -127,6 +129,16 @@ class FreshEnvironmentTest(unittest.TestCase):
         )
         self.assertEqual(captured["profiles"], [])
         self.assertEqual(captured["selected"], set())
+        self.assertTrue(captured["first_run"])
+        self.assertEqual(
+            captured["scan_sources"],
+            {
+                "shortcuts": True,
+                "registry": True,
+                "uwp": True,
+                "portable": True,
+            },
+        )
         default_ui = captured["ui"]
         assert isinstance(default_ui, dict)
         self.assertFalse(default_ui["show_path"])

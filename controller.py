@@ -24,6 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
+import discovery
 import perf
 import storage
 from app_control import (
@@ -55,6 +56,7 @@ from app_control import (
 )
 from discovery import (
     cache_refreshed_at,
+    has_cache,
     is_system_protected,
     load_cache,
     load_or_discover,
@@ -70,6 +72,9 @@ DEFAULT_PROFILE_CLOSE_MODE = storage.DEFAULT_PROFILE_CLOSE_MODE
 # (gui_qt) берёт их отсюда, не импортируя storage напрямую.
 COLUMN_WIDTH_DEFAULTS = storage.COLUMN_WIDTH_DEFAULTS
 DIALOG_SIZE_DEFAULTS = storage.DIALOG_SIZE_DEFAULTS
+LANGUAGE_KEYS = storage.LANGUAGE_KEYS
+SCAN_SOURCE_DEFAULTS = storage.SCAN_SOURCE_DEFAULTS
+THEME_KEYS = storage.THEME_KEYS
 SMALL_COLUMN_WIDTH_DEFAULTS = storage.SMALL_COLUMN_WIDTH_DEFAULTS
 MIN_COLUMN_WIDTH = storage.MIN_COLUMN_WIDTH
 MIN_DIALOG_SIDE = storage.MIN_DIALOG_SIDE
@@ -531,6 +536,10 @@ class AppController:
         self._sort_names: dict[str, str] = {}
         self._sort_targets: dict[str, str] = {}
         self.busy = False
+        self.busy_reason = ""
+        # True у загрузки/скана/обновления: таблица прячется под спиннер;
+        # у СТАРТ/СТОП/профиля строки остаются видны.
+        self.busy_hides_rows = False
         self._app_busy: set[str] = set()
         self._snapshot_in_flight = False
         self.last_refresh_at: datetime | None = cache_time()
@@ -550,10 +559,57 @@ class AppController:
             self._load_cached = load_cache
         else:
             self._load_cached = None
+        # Первый запуск: нет ни settings.json, ни кэша автопоиска. Флаг
+        # запоминается при создании: после выбора источников настройки уже
+        # записаны, а экран выбора показывается один раз.
+        standard_cache = (
+            load_cached is load_cache
+            or (load_cached is None and discover is load_or_discover)
+        )
+        self._first_run = not self.settings_path.exists() and not (
+            standard_cache and has_cache()
+        )
         self._settings_writer: _SettingsWriter | None = (
             _SettingsWriter(self.settings_path) if deferred_saves else None
         )
         self._lock = threading.RLock()
+
+    @property
+    def is_first_run(self) -> bool:
+        """Первый запуск (на момент создания контроллера не было настроек и кэша)."""
+
+        return self._first_run
+
+    def icon_cache_dir(self) -> Path:
+        """Папка дискового кэша иконок рядом с кэшем автопоиска."""
+
+        return discovery.CACHE_PATH.parent / "icons_cache"
+
+    def scan_sources(self) -> dict[str, bool]:
+        """Включённые группы источников автопоиска."""
+
+        with self._lock:
+            return storage.normalize_scan_sources(
+                self.settings.get("scan_sources")
+            )
+
+    def set_scan_sources(self, sources: Any) -> bool:
+        """Сохранить выбор источников. Пересканирование запускает вызывающий."""
+
+        if isinstance(sources, Mapping):
+            raw: dict[str, Any] = dict(sources)
+        else:
+            try:
+                enabled = {str(item) for item in sources}
+            except TypeError:
+                return False
+            raw = {
+                key: key in enabled for key in storage.SCAN_SOURCE_DEFAULTS
+            }
+        value = storage.normalize_scan_sources(raw)
+        with self._lock:
+            self.settings["scan_sources"] = value
+        return self._persist_settings()
 
     # ---------------------------------------------------------------- загрузка
 
@@ -592,19 +648,34 @@ class AppController:
         perf.measure("prefill_cache", started, detail=f"{len(cached)} apps")
         return True
 
+    def _discover_for_scan(self, force: bool) -> list[AppInfo]:
+        """Скан с учётом выбранных источников (для стандартного discovery)."""
+
+        if self._discover is load_or_discover:
+            return load_or_discover(force, sources=self.scan_sources())
+        return self._discover(force)
+
     def load_apps(self, force: bool = False) -> bool:
         """Загрузить приложения в фоне. False — уже идёт другая операция."""
 
+        if force:
+            reason = "Обновление списка…"
+        elif self._first_run and not self._apps_loaded:
+            reason = "Сканирование источников…"
+        else:
+            reason = "Загрузка приложений…"
         with self._lock:
             if self.busy:
                 return False
             self.busy = True
+            self.busy_reason = reason
+            self.busy_hides_rows = True
         self._emit("busy", True)
 
         def worker() -> None:
             started = perf.now()
             try:
-                apps = self._discover(force)
+                apps = self._discover_for_scan(force)
             except Exception as error:  # ошибка скана не должна падать в потоке
                 LOG.exception("Ошибка загрузки приложений")
                 self._emit("error", str(error))
@@ -1654,6 +1725,8 @@ class AppController:
             if self.busy:
                 return False
             self.busy = True
+            self.busy_reason = "Запуск выбранных приложений…"
+            self.busy_hides_rows = False
             selected = set(self.selected_ids)
             apps = list(self.apps)
         close_options = self.close_options()
@@ -1686,6 +1759,8 @@ class AppController:
             if self.busy:
                 return False
             self.busy = True
+            self.busy_reason = "Закрытие выбранных приложений…"
+            self.busy_hides_rows = False
             selected = set(self.selected_ids)
             apps = list(self.apps)
         close_options = self.close_options()
@@ -1735,6 +1810,8 @@ class AppController:
             ):
                 return False
             self.busy = True
+            self.busy_reason = "Запуск профиля…"
+            self.busy_hides_rows = False
         self._persist_settings()
         close_options = self.close_options()
         self._emit("busy", True)
@@ -2048,6 +2125,12 @@ class AppController:
         elif key == "active_filter":
             if value not in storage.FILTER_KEYS:
                 return False
+        elif key == "language":
+            if value not in storage.LANGUAGE_KEYS:
+                return False
+        elif key == "theme":
+            if value not in storage.THEME_KEYS:
+                return False
         elif key == "sort":
             if not isinstance(value, dict):
                 return False
@@ -2212,4 +2295,6 @@ class AppController:
     def _set_idle(self) -> None:
         with self._lock:
             self.busy = False
+            self.busy_reason = ""
+            self.busy_hides_rows = False
         self._emit("busy", False)

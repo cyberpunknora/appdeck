@@ -19,6 +19,7 @@ from storage import (
     MIN_COLUMN_WIDTH,
     PROFILE_COLORS,
     PROFILE_NAME_MAX_LENGTH,
+    SCAN_SOURCE_DEFAULTS,
     SECURITY_DEFAULTS,
     SETTINGS_SCHEMA_VERSION,
     StorageError,
@@ -131,7 +132,56 @@ class NormalizeSettingsTest(StorageTestBase):
             True,
         )
 
-    def test_unknown_ui_keys_are_kept(self) -> None:
+    def test_scan_sources_default_to_all_and_are_validated(self) -> None:
+        self.assertEqual(
+            normalize_settings({})["scan_sources"],
+            dict(SCAN_SOURCE_DEFAULTS),
+        )
+        self.assertEqual(
+            normalize_settings({"scan_sources": "all"})["scan_sources"],
+            dict(SCAN_SOURCE_DEFAULTS),
+        )
+        normalized = normalize_settings(
+            {
+                "scan_sources": {
+                    "shortcuts": False,
+                    "uwp": "нет",
+                    "portable": 0,
+                    "unknown": False,
+                }
+            }
+        )["scan_sources"]
+        self.assertEqual(
+            normalized,
+            {
+                "shortcuts": False,
+                "registry": True,
+                "uwp": True,
+                "portable": True,
+            },
+        )
+
+    def test_language_and_theme_defaults_and_validation(self) -> None:
+        normalized = normalize_settings({})["ui"]
+        self.assertEqual(normalized["language"], "ru")
+        self.assertEqual(normalized["theme"], "dark")
+
+        normalized = normalize_settings(
+            {"ui": {"language": "en", "theme": "light"}}
+        )["ui"]
+        self.assertEqual(normalized["language"], "en")
+        self.assertEqual(normalized["theme"], "light")
+
+        for ui in (
+            {"language": "de", "theme": "blue"},
+            {"language": 1, "theme": True},
+        ):
+            with self.subTest(ui=ui):
+                fixed = normalize_settings({"ui": ui})["ui"]
+                self.assertEqual(fixed["language"], "ru")
+                self.assertEqual(fixed["theme"], "dark")
+
+    def test_scan_sources_default_to_all_and_are_validated(self) -> None:
         normalized = normalize_settings(
             {"ui": {"details_open": True, "theme": "dark"}}
         )

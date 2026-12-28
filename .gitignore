@@ -5,8 +5,10 @@ __pycache__/
 .env.*
 !.env.example
 apps_cache.json
+icons_cache/
 settings.json
 *.log
 Thumbs.db
 .opencode/memory/handoff.md
 .opencode/memory/plan.md
+.opencode/memory/handoff-archive.md

@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import subprocess
+from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,6 +40,10 @@ BASE_DIR = Path(__file__).resolve().parent
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 CACHE_PATH = BASE_DIR / "apps_cache.json"
 CACHE_VERSION = 14
+
+# Группы источников автопоиска (ключи должны совпадать со
+# storage.SCAN_SOURCE_KEYS). Ручные записи из apps.json загружаются всегда.
+SCAN_SOURCE_KEYS = ("shortcuts", "registry", "uwp", "portable")
 
 LOG = logging.getLogger(__name__)
 
@@ -1235,17 +1240,45 @@ def _merge_apps(auto_apps: list[AppInfo], manual_apps: list[AppInfo]) -> list[Ap
     return sorted(merged.values(), key=lambda app: app.name.casefold())
 
 
-def discover_apps(config: dict[str, Any] | None = None) -> list[AppInfo]:
-    """Полный скан: ярлыки, UWP, реестр и ручные записи."""
+def normalize_scan_sources(sources: Any) -> set[str]:
+    """Включённые группы источников; неизвестные ключи отбрасываются."""
+
+    if sources is None:
+        return set(SCAN_SOURCE_KEYS)
+    if isinstance(sources, Mapping):
+        return {
+            key for key in SCAN_SOURCE_KEYS if bool(sources.get(key, False))
+        }
+    if isinstance(sources, str):
+        sources = (sources,)
+    try:
+        items = list(sources)
+    except TypeError:
+        return set(SCAN_SOURCE_KEYS)
+    return {str(item) for item in items if str(item) in SCAN_SOURCE_KEYS}
+
+
+def discover_apps(
+    config: dict[str, Any] | None = None,
+    sources: Any = None,
+) -> list[AppInfo]:
+    """Скан выбранных групп источников и ручных записей.
+
+    ``sources=None`` — все группы (ярлыки, реестр, UWP, портативные).
+    Ручные записи из ``apps.json`` загружаются всегда.
+    """
 
     config = config or load_manual_config()
     never_close = _never_close_names(config)
     manual_apps = _manual_apps(config, never_close)
+    enabled = normalize_scan_sources(sources)
 
+    auto_apps: list[AppInfo] = []
     if pythoncom is not None:
         pythoncom.CoInitialize()
     try:
-        auto_apps = _discover_shortcuts(config, never_close)
+        if "shortcuts" in enabled:
+            auto_apps.extend(_discover_shortcuts(config, never_close))
         # Ручные записи не должны скрывать UWP-версию того же приложения:
         # иначе добавленный вручную notepad.exe навсегда вытесняет Store-
         # приложение Notepad из автопоиска. Дубликат затем отбросит
@@ -1257,30 +1290,35 @@ def discover_apps(config: dict[str, Any] | None = None) -> list[AppInfo]:
         }
         reserved_names = {app.name.casefold() for app in [*manual_apps, *auto_apps]}
 
-        uwp_apps = _discover_uwp_apps(config, reserved_processes)
-        auto_apps.extend(uwp_apps)
-        for app in uwp_apps:
-            reserved_processes.update(
-                process.casefold() for process in app.process_names
-            )
-            reserved_names.add(app.name.casefold())
-
-        portable_apps = _discover_portable(config, never_close)
-        auto_apps.extend(portable_apps)
-        for app in portable_apps:
-            reserved_processes.update(
-                process.casefold() for process in app.process_names
-            )
-            reserved_names.add(app.name.casefold())
-
-        for discover in (_discover_app_paths, _discover_uninstall):
-            found = discover(config, never_close, reserved_processes, reserved_names)
-            auto_apps.extend(found)
-            for app in found:
+        if "uwp" in enabled:
+            uwp_apps = _discover_uwp_apps(config, reserved_processes)
+            auto_apps.extend(uwp_apps)
+            for app in uwp_apps:
                 reserved_processes.update(
                     process.casefold() for process in app.process_names
                 )
                 reserved_names.add(app.name.casefold())
+
+        if "portable" in enabled:
+            portable_apps = _discover_portable(config, never_close)
+            auto_apps.extend(portable_apps)
+            for app in portable_apps:
+                reserved_processes.update(
+                    process.casefold() for process in app.process_names
+                )
+                reserved_names.add(app.name.casefold())
+
+        if "registry" in enabled:
+            for discover in (_discover_app_paths, _discover_uninstall):
+                found = discover(
+                    config, never_close, reserved_processes, reserved_names
+                )
+                auto_apps.extend(found)
+                for app in found:
+                    reserved_processes.update(
+                        process.casefold() for process in app.process_names
+                    )
+                    reserved_names.add(app.name.casefold())
     finally:
         if pythoncom is not None:
             pythoncom.CoUninitialize()
@@ -1376,8 +1414,21 @@ def cache_refreshed_at() -> datetime | None:
     return value
 
 
-def load_or_discover(force: bool = False) -> list[AppInfo]:
-    """Загрузить кэш или выполнить скан. Ручные записи применяются всегда."""
+def has_cache() -> bool:
+    """Есть ли файл кэша автопоиска (без проверки его содержимого)."""
+
+    return CACHE_PATH.exists()
+
+
+def load_or_discover(
+    force: bool = False,
+    sources: Any = None,
+) -> list[AppInfo]:
+    """Загрузить кэш или выполнить скан. Ручные записи применяются всегда.
+
+    ``sources`` используется только при реальном скане (``force`` или нет
+    кэша): кэш уже содержит результат предыдущего скана.
+    """
 
     config = load_manual_config()
     never_close = _never_close_names(config)
@@ -1387,6 +1438,6 @@ def load_or_discover(force: bool = False) -> list[AppInfo]:
         if cached is not None:
             return _merge_apps(cached, _manual_apps(config, never_close))
 
-    apps = discover_apps(config)
+    apps = discover_apps(config, sources)
     save_cache(apps)
     return apps

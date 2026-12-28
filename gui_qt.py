@@ -112,6 +112,7 @@ from controller import (
     PROFILE_CLOSE_MODES,
     PROFILE_COLORS,
     Profile,
+    SCAN_SOURCE_DEFAULTS,
     SMALL_COLUMN_WIDTH_DEFAULTS,
     StatusSnapshot,
     sort_apps,
@@ -119,6 +120,7 @@ from controller import (
 from ui import icons, theme
 from ui.app_icons import APP_ICON_SIZE, AppIconCache
 from ui.widgets import (
+    BusyOverlay,
     FilterChip,
     FilterChipScroll,
     FilterClearChip,
@@ -150,6 +152,67 @@ DIALOG_CONTENT_MARGINS = (16, 16, 16, 12)
 DIALOG_CONTENT_SPACING = 10
 DIALOG_FOOTER_SPACING = 8
 CHECK_COLUMN_WIDTH = COLUMN_WIDTH_DEFAULTS["check"]
+ICON_PRELOAD_BUDGET_MS = 7.0
+ICON_PRELOAD_INTERVAL_MS = 0
+# Осознанный размер онбординга: 720×740 (мин. 600×640) — 2×2 карточки
+# знакомства и 4 карточки источников помещаются с воздухом, при этом окно
+# не выходит за рабочую область 1080p при масштабе 125% (1536×864).
+FIRST_RUN_SIZE = (720, 740)
+FIRST_RUN_MIN_SIZE = (600, 640)
+FIRST_RUN_MARGINS = (64, 40, 64, 32)
+FIRST_RUN_FEATURE_OPTIONS = (
+    (
+        "star-filled",
+        theme.ICON_FAVORITE,
+        "Выбор приложений",
+        "Отметьте галочками нужные приложения в списке.",
+    ),
+    (
+        "play",
+        theme.ICON_RUNNING,
+        "СТАРТ",
+        "Нажмите «СТАРТ» — запустятся только выбранные.",
+    ),
+    (
+        "stop",
+        theme.ICON_DANGER,
+        "СТОП",
+        "«СТОП» закроет только отмеченные запущенные приложения.",
+    ),
+    (
+        "settings",
+        theme.ACCENT,
+        "Профили",
+        "Профили запускают готовый набор приложений одним кликом.",
+    ),
+)
+FIRST_RUN_SOURCE_OPTIONS = (
+    ("shortcuts", "Ярлыки", "меню «Пуск», рабочий стол и панель задач"),
+    ("registry", "Реестр", "записи App Paths и Uninstall"),
+    ("uwp", "Приложения Store (UWP)", "установленные из Microsoft Store"),
+    (
+        "portable",
+        "Портативные приложения",
+        "папки с деинсталлятором на дисках — дольше всего",
+    ),
+)
+FIRST_RUN_LANGUAGE_OPTIONS = (
+    ("ru", "Русский", "основной язык интерфейса"),
+    ("en", "English", "перевод подключится позже"),
+)
+FIRST_RUN_THEME_OPTIONS = (
+    ("dark", "Тёмная", "как сейчас"),
+    ("light", "Светлая", "подключится позже"),
+)
+FIRST_RUN_STEPS = 3
+FIRST_RUN_DOT_SIZE = 8
+FIRST_RUN_DOT_GAP = 8
+FIRST_RUN_CARD_MARGINS = (18, 12, 18, 12)
+FIRST_RUN_HINT_INDENT = 22
+FIRST_RUN_START_HEIGHT = 44
+FIRST_RUN_START_MIN_WIDTH = 180
+FIRST_RUN_BACK_MIN_WIDTH = 110
+FIRST_RUN_TRANSITION_MS = 140
 
 # Ключи ui.dialog_sizes (значения-умолчания — в storage через controller).
 DIALOG_SETTINGS = "settings"
@@ -1021,6 +1084,483 @@ class CenteredDialog(QDialog):
             )
 
 
+class ChoiceCard(QFrame):
+    """Кликабельная карточка с галочкой: клик в любом месте переключает.
+
+    Для групп с одним выбором ``radio=True``: повторный клик не снимает
+    отметку, переключение выполняет владелец группы.
+    """
+
+    def __init__(
+        self,
+        caption: str,
+        hint_text: str = "",
+        *,
+        checked: bool = False,
+        radio: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("choiceCard")
+        self.setProperty("selected", bool(checked))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._radio = radio
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(*FIRST_RUN_CARD_MARGINS)
+        layout.setSpacing(2)
+
+        self.checkbox = QCheckBox(caption)
+        self.checkbox.setObjectName("firstRunSource")
+        self.checkbox.setChecked(bool(checked))
+        # Клик по галочке не должен обрабатываться дважды: карточка ловит
+        # нажатие целиком, а галочка только показывает состояние.
+        self.checkbox.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        self.checkbox.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.checkbox.toggled.connect(self._sync_selected)
+        layout.addWidget(self.checkbox)
+
+        if hint_text:
+            hint = QLabel(hint_text)
+            hint.setObjectName("firstRunSourceHint")
+            hint.setContentsMargins(FIRST_RUN_HINT_INDENT, 0, 0, 0)
+            hint.setWordWrap(True)
+            layout.addWidget(hint)
+
+    def isChecked(self) -> bool:
+        return self.checkbox.isChecked()
+
+    def setChecked(self, checked: bool) -> None:
+        self.checkbox.setChecked(bool(checked))
+
+    def _sync_selected(self, checked: bool) -> None:
+        self.setProperty("selected", bool(checked))
+        style = self.style()
+        if style is not None:
+            style.unpolish(self)
+            style.polish(self)
+
+    def toggle(self) -> None:
+        if self._radio:
+            if not self.checkbox.isChecked():
+                self.checkbox.setChecked(True)
+        else:
+            self.checkbox.setChecked(not self.checkbox.isChecked())
+
+    def mouseReleaseEvent(self, event: Any) -> None:
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self.rect().contains(event.position().toPoint())
+        ):
+            self.toggle()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event: Any) -> None:
+        if event.key() in (
+            Qt.Key.Key_Space,
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+        ):
+            self.toggle()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class WizardDots(QWidget):
+    """Точки прогресса шагов онбординга."""
+
+    def __init__(self, count: int, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._count = max(1, count)
+        self._current = 0
+        self.setFixedSize(
+            self._count * FIRST_RUN_DOT_SIZE
+            + (self._count - 1) * FIRST_RUN_DOT_GAP,
+            FIRST_RUN_DOT_SIZE,
+        )
+
+    def set_current(self, index: int) -> None:
+        if index != self._current:
+            self._current = index
+            self.update()
+
+    def paintEvent(self, event: Any) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for index in range(self._count):
+            color = (
+                theme.ACCENT if index == self._current else theme.BORDER_STRONG
+            )
+            painter.setBrush(QColor(color))
+            x = index * (FIRST_RUN_DOT_SIZE + FIRST_RUN_DOT_GAP)
+            painter.drawEllipse(x, 0, FIRST_RUN_DOT_SIZE, FIRST_RUN_DOT_SIZE)
+        painter.end()
+
+
+class FirstRunWindow(CenteredDialog):
+    """Многошаговый экран первого запуска.
+
+    Шаги: знакомство → язык и тема (заглушки выбора, сохраняются в
+    settings) → источники сканирования. Внизу «Назад»/«Далее», на
+    последнем шаге — «Начать». Закрытие окна отменяет запуск.
+    """
+
+    def __init__(
+        self,
+        sources: dict[str, Any] | None = None,
+        parent: QWidget | None = None,
+        *,
+        ui: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        application = QApplication.instance()
+        if application is not None:
+            theme.apply(application)
+        self.setWindowTitle("App Opener")
+        self.setObjectName("firstRunWindow")
+        self.setModal(True)
+        self.resize(*FIRST_RUN_SIZE)
+        self.setMinimumSize(*FIRST_RUN_MIN_SIZE)
+
+        ui_values = ui if isinstance(ui, dict) else {}
+        self._language = (
+            ui_values.get("language")
+            if ui_values.get("language") in dict(
+                (key, True) for key, _cap, _hint in FIRST_RUN_LANGUAGE_OPTIONS
+            )
+            else "ru"
+        )
+        self._theme_choice = (
+            ui_values.get("theme")
+            if ui_values.get("theme") in dict(
+                (key, True) for key, _cap, _hint in FIRST_RUN_THEME_OPTIONS
+            )
+            else "dark"
+        )
+        self.current_step = 0
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(*FIRST_RUN_MARGINS)
+        layout.setSpacing(0)
+
+        self.step_stack = QStackedWidget()
+        self.step_stack.setObjectName("firstRunStack")
+        self._stack_opacity = QGraphicsOpacityEffect(self.step_stack)
+        self._stack_opacity.setOpacity(1.0)
+        self.step_stack.setGraphicsEffect(self._stack_opacity)
+        self._transition = QPropertyAnimation(
+            self._stack_opacity, b"opacity", self
+        )
+        self._transition.setDuration(FIRST_RUN_TRANSITION_MS)
+        self._transition.setEasingCurve(QEasingCurve.Type.OutCubic)
+        layout.addWidget(self.step_stack, 1)
+
+        self.welcome_page = self._build_welcome_page()
+        self.appearance_page = self._build_appearance_page()
+        self.sources_page = self._build_sources_page(sources)
+        for page in (
+            self.welcome_page,
+            self.appearance_page,
+            self.sources_page,
+        ):
+            self.step_stack.addWidget(page)
+
+        dots_row = QHBoxLayout()
+        dots_row.addStretch(1)
+        self.step_dots = WizardDots(FIRST_RUN_STEPS)
+        dots_row.addWidget(self.step_dots)
+        dots_row.addStretch(1)
+        layout.addSpacing(18)
+        layout.addLayout(dots_row)
+        layout.addSpacing(18)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(DIALOG_FOOTER_SPACING)
+        self.back_button = QPushButton("Назад")
+        self.back_button.setObjectName("firstRunBack")
+        self.back_button.setFixedHeight(FIRST_RUN_START_HEIGHT)
+        self.back_button.setMinimumWidth(FIRST_RUN_BACK_MIN_WIDTH)
+        self.back_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_button.clicked.connect(self._on_back)
+        footer.addWidget(self.back_button)
+        footer.addStretch(1)
+
+        self.next_button = QPushButton("Далее")
+        self.next_button.setObjectName("firstRunStart")
+        self.next_button.setFixedHeight(FIRST_RUN_START_HEIGHT)
+        self.next_button.setMinimumWidth(FIRST_RUN_START_MIN_WIDTH)
+        self.next_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_button.clicked.connect(self._on_next)
+        footer.addWidget(self.next_button)
+
+        self.start_button = QPushButton("Начать")
+        self.start_button.setObjectName("firstRunStart")
+        self.start_button.setFixedHeight(FIRST_RUN_START_HEIGHT)
+        self.start_button.setMinimumWidth(FIRST_RUN_START_MIN_WIDTH)
+        self.start_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.start_button.setDefault(True)
+        self.start_button.clicked.connect(self.accept)
+        footer.addWidget(self.start_button)
+        layout.addLayout(footer)
+        apply_pointing_cursors(self)
+        self._go_to_step(0, animate=False)
+
+    @staticmethod
+    def _new_page() -> tuple[QWidget, QVBoxLayout]:
+        page = QWidget()
+        page.setObjectName("firstRunPage")
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(0)
+        return page, page_layout
+
+    @staticmethod
+    def _centered_label(text: str, object_name: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName(object_name)
+        label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        label.setWordWrap(True)
+        return label
+
+    def _build_welcome_page(self) -> QWidget:
+        page, page_layout = self._new_page()
+        page_layout.addStretch(1)
+        page_layout.addWidget(
+            self._centered_label(
+                "Добро пожаловать в App Opener", "firstRunTitle"
+            )
+        )
+        page_layout.addSpacing(8)
+        page_layout.addWidget(
+            self._centered_label(
+                "Все установленные приложения — в одном списке: "
+                "отмечайте нужные и запускайте одной кнопкой.",
+                "firstRunSubtitle",
+            )
+        )
+        page_layout.addSpacing(26)
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(12)
+        for index, (icon_name, color, title, text) in enumerate(
+            FIRST_RUN_FEATURE_OPTIONS
+        ):
+            card = QFrame()
+            card.setObjectName("featureCard")
+            card_layout = QHBoxLayout(card)
+            card_layout.setContentsMargins(16, 14, 16, 14)
+            card_layout.setSpacing(12)
+
+            badge = QLabel()
+            badge.setObjectName("featureIcon")
+            badge.setFixedSize(36, 36)
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            badge.setPixmap(icons.pixmap(icon_name, color, 18))
+            card_layout.addWidget(
+                badge, 0, Qt.AlignmentFlag.AlignTop
+            )
+
+            text_layout = QVBoxLayout()
+            text_layout.setContentsMargins(0, 0, 0, 0)
+            text_layout.setSpacing(3)
+            title_label = QLabel(title)
+            title_label.setObjectName("featureTitle")
+            title_label.setWordWrap(True)
+            description = QLabel(text)
+            description.setObjectName("featureText")
+            description.setWordWrap(True)
+            text_layout.addWidget(title_label)
+            text_layout.addWidget(description)
+            text_layout.addStretch(1)
+            card_layout.addLayout(text_layout, 1)
+            grid.addWidget(card, index // 2, index % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        page_layout.addLayout(grid)
+        page_layout.addStretch(1)
+        return page
+
+    def _build_appearance_page(self) -> QWidget:
+        page, page_layout = self._new_page()
+        page_layout.addStretch(1)
+        page_layout.addWidget(
+            self._centered_label("Язык и тема", "firstRunTitle")
+        )
+        page_layout.addSpacing(8)
+        page_layout.addWidget(
+            self._centered_label(
+                "Выберите, как будет выглядеть приложение. "
+                "Это можно изменить позже в настройках.",
+                "firstRunSubtitle",
+            )
+        )
+        page_layout.addSpacing(26)
+
+        language_title = QLabel("Язык")
+        language_title.setObjectName("firstRunSection")
+        page_layout.addWidget(language_title)
+        page_layout.addSpacing(8)
+        self.language_cards: dict[str, ChoiceCard] = {}
+        language_row = QHBoxLayout()
+        language_row.setSpacing(10)
+        for key, caption, hint_text in FIRST_RUN_LANGUAGE_OPTIONS:
+            card = ChoiceCard(
+                caption,
+                hint_text,
+                checked=key == self._language,
+                radio=True,
+            )
+            card.checkbox.toggled.connect(
+                lambda checked, group="language", choice=key: (
+                    self._on_radio_toggled(group, choice, checked)
+                )
+            )
+            self.language_cards[key] = card
+            language_row.addWidget(card, 1)
+        page_layout.addLayout(language_row)
+        page_layout.addSpacing(20)
+
+        theme_title = QLabel("Тема")
+        theme_title.setObjectName("firstRunSection")
+        page_layout.addWidget(theme_title)
+        page_layout.addSpacing(8)
+        self.theme_cards: dict[str, ChoiceCard] = {}
+        theme_row = QHBoxLayout()
+        theme_row.setSpacing(10)
+        for key, caption, hint_text in FIRST_RUN_THEME_OPTIONS:
+            card = ChoiceCard(
+                caption,
+                hint_text,
+                checked=key == self._theme_choice,
+                radio=True,
+            )
+            card.checkbox.toggled.connect(
+                lambda checked, group="theme", choice=key: (
+                    self._on_radio_toggled(group, choice, checked)
+                )
+            )
+            self.theme_cards[key] = card
+            theme_row.addWidget(card, 1)
+        page_layout.addLayout(theme_row)
+        page_layout.addSpacing(22)
+
+        note = QLabel(
+            "Перевод и светлая тема подключаются в следующих обновлениях — "
+            "выбор уже сохранится."
+        )
+        note.setObjectName("firstRunNote")
+        note.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        note.setWordWrap(True)
+        page_layout.addWidget(note)
+        page_layout.addStretch(1)
+        return page
+
+    def _build_sources_page(
+        self, sources: dict[str, Any] | None
+    ) -> QWidget:
+        page, page_layout = self._new_page()
+        page_layout.addStretch(1)
+        page_layout.addWidget(
+            self._centered_label("Источники приложений", "firstRunTitle")
+        )
+        page_layout.addSpacing(8)
+        page_layout.addWidget(
+            self._centered_label(
+                "Выберите, откуда искать установленные приложения. "
+                "Это можно изменить позже в настройках.",
+                "firstRunSubtitle",
+            )
+        )
+        page_layout.addSpacing(22)
+
+        chosen = sources if isinstance(sources, dict) else {}
+        self.source_cards: dict[str, ChoiceCard] = {}
+        self.source_checkboxes: dict[str, QCheckBox] = {}
+        for key, caption, hint_text in FIRST_RUN_SOURCE_OPTIONS:
+            card = ChoiceCard(
+                caption,
+                hint_text,
+                checked=bool(
+                    chosen.get(key, SCAN_SOURCE_DEFAULTS.get(key, True))
+                ),
+            )
+            self.source_cards[key] = card
+            self.source_checkboxes[key] = card.checkbox
+            page_layout.addWidget(card)
+            page_layout.addSpacing(10)
+
+        note = QLabel("Ручные записи из apps.json загружаются всегда.")
+        note.setObjectName("firstRunNote")
+        note.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        note.setWordWrap(True)
+        page_layout.addSpacing(4)
+        page_layout.addWidget(note)
+        page_layout.addStretch(1)
+        return page
+
+    def _on_radio_toggled(
+        self, group: str, key: str, checked: bool
+    ) -> None:
+        if not checked:
+            return
+        cards = self.language_cards if group == "language" else self.theme_cards
+        if group == "language":
+            self._language = key
+        else:
+            self._theme_choice = key
+        for other_key, card in cards.items():
+            if other_key != key and card.isChecked():
+                card.setChecked(False)
+
+    def _go_to_step(self, index: int, *, animate: bool = True) -> None:
+        index = max(0, min(FIRST_RUN_STEPS - 1, index))
+        self.current_step = index
+        self.step_stack.setCurrentIndex(index)
+        self.step_dots.set_current(index)
+        self.back_button.setVisible(index > 0)
+        self.next_button.setVisible(index < FIRST_RUN_STEPS - 1)
+        self.start_button.setVisible(index == FIRST_RUN_STEPS - 1)
+        if animate:
+            self._transition.stop()
+            self._stack_opacity.setOpacity(0.35)
+            self._transition.setStartValue(0.35)
+            self._transition.setEndValue(1.0)
+            self._transition.start()
+        else:
+            self._stack_opacity.setOpacity(1.0)
+
+    def _on_back(self) -> None:
+        self._go_to_step(self.current_step - 1)
+
+    def _on_next(self) -> None:
+        self._go_to_step(self.current_step + 1)
+
+    def sources(self) -> dict[str, bool]:
+        """Выбранные источники сканирования (ключи как в settings.json)."""
+
+        return {
+            key: checkbox.isChecked()
+            for key, checkbox in self.source_checkboxes.items()
+        }
+
+    def language(self) -> str:
+        return self._language
+
+    def theme_choice(self) -> str:
+        return self._theme_choice
+
+    def appearance(self) -> dict[str, str]:
+        return {"language": self._language, "theme": self._theme_choice}
+
+
 class FieldFocusDismisser(QObject):
     """Клик мимо поля в диалоге снимает с него фокус в пользу цели."""
 
@@ -1247,6 +1787,7 @@ class SettingsDialog(CenteredDialog):
 
     setting_changed = Signal(str, bool)
     security_setting_changed = Signal(str, bool)
+    scan_source_changed = Signal(str, bool)
     reset_ui_requested = Signal()
 
     def __init__(
@@ -1255,6 +1796,7 @@ class SettingsDialog(CenteredDialog):
         parent: QWidget | None = None,
         *,
         security: dict[str, Any] | None = None,
+        scan_sources: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(parent)
         self._suppress_security_toggle = False
@@ -1264,7 +1806,52 @@ class SettingsDialog(CenteredDialog):
         self.resize(width, height)
         self.setMinimumSize(460, 320)
 
-        main = build_dialog_layout(self, spacing=8)
+        outer = build_dialog_layout(self, spacing=8)
+        scroll = QScrollArea()
+        scroll.setObjectName("settingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        content = QWidget()
+        content.setObjectName("settingsContent")
+        main = QVBoxLayout(content)
+        main.setContentsMargins(0, 0, 8, 0)
+        main.setSpacing(8)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+
+        scan_heading = QLabel("Сканирование")
+        scan_heading.setObjectName("settingsHeading")
+        main.addWidget(scan_heading)
+
+        chosen_sources = scan_sources if isinstance(scan_sources, dict) else {}
+        self.scan_source_checkboxes: dict[str, QCheckBox] = {}
+        for key, caption, hint_text in FIRST_RUN_SOURCE_OPTIONS:
+            checkbox = QCheckBox(f"{caption}: {hint_text}")
+            checkbox.setChecked(
+                bool(
+                    chosen_sources.get(
+                        key, SCAN_SOURCE_DEFAULTS.get(key, True)
+                    )
+                )
+            )
+            checkbox.toggled.connect(
+                lambda checked, source_key=key: (
+                    self.scan_source_changed.emit(source_key, checked)
+                )
+            )
+            self.scan_source_checkboxes[key] = checkbox
+            main.addWidget(checkbox)
+
+        scan_hint = QLabel(
+            "Ручные записи из apps.json загружаются всегда. Изменения "
+            "применятся при следующем обновлении списка."
+        )
+        scan_hint.setObjectName("settingsHint")
+        scan_hint.setWordWrap(True)
+        main.addWidget(scan_hint)
 
         heading = QLabel("Интерфейс")
         heading.setObjectName("settingsHeading")
@@ -1331,7 +1918,7 @@ class SettingsDialog(CenteredDialog):
             ),
         )
         self.reset_ui_button.clicked.connect(self._on_reset_ui_clicked)
-        footer = build_dialog_footer(main, leading=(self.reset_ui_button,))
+        footer = build_dialog_footer(outer, leading=(self.reset_ui_button,))
         self.close_button = dialog_button("Закрыть")
         self.close_button.clicked.connect(self.accept)
         footer.addWidget(self.close_button)
@@ -4692,7 +5279,21 @@ class App(QMainWindow):
         self._last_snapshot: ProcessSnapshot | None = None
         self._snapshot_app_ids: set[str] | None = None
         self._first_frame_marked = False
-        self._icon_cache = AppIconCache()
+        cache_dir = getattr(controller, "icon_cache_dir", None)
+        try:
+            icon_cache_dir = (
+                Path(cache_dir()) if callable(cache_dir) else None
+            )
+        except Exception:
+            icon_cache_dir = None
+        self._icon_cache = AppIconCache(cache_dir=icon_cache_dir)
+        self._icon_preload_queue: list[str] = []
+        self._icon_preload_index = 0
+        self._icon_preload_active = False
+        self._icon_preload_overlay = False
+        self._icon_preload_timer = QTimer(self)
+        self._icon_preload_timer.setInterval(ICON_PRELOAD_INTERVAL_MS)
+        self._icon_preload_timer.timeout.connect(self._preload_icons_step)
         self._plan_fallback_icon = QIcon(
             self._icon_cache.fallback_pixmap()
         )
@@ -5020,6 +5621,8 @@ class App(QMainWindow):
         layout.addWidget(self.table, 1)
         self.bottom_bar = self._build_bottom_bar()
         layout.addWidget(self.bottom_bar)
+        self.busy_overlay = BusyOverlay(self.table.viewport())
+        self.busy_overlay.setGeometry(self.table.viewport().rect())
         self.filter_host = self._build_filter_dock(self.table.viewport())
         self.popup_host = self._build_details_popup(central)
         self.table.scrolled.connect(self._layout_overlays)
@@ -5302,6 +5905,11 @@ class App(QMainWindow):
         )
         self.filter_host.raise_()
         self.popup_host.raise_()
+        overlay = getattr(self, "busy_overlay", None)
+        if overlay is not None:
+            overlay.setGeometry(viewport.rect())
+            if overlay.active:
+                overlay.raise_()
 
     def _apply_popup_mask(self) -> None:
         """Оставить интерактивной только карточку, без прозрачной тени.
@@ -5883,6 +6491,7 @@ class App(QMainWindow):
                 fit_columns=source_changed,
                 sort=source_changed,
             )
+            self._start_icon_preload()
         elif event.kind == "result":
             self._on_result(event.payload)
         elif event.kind == "error":
@@ -5891,7 +6500,12 @@ class App(QMainWindow):
             self._log(str(event.payload))
         elif event.kind == "busy":
             busy = bool(event.payload)
-            self._set_busy(busy)
+            reason = (
+                str(getattr(self.controller, "busy_reason", "") or "")
+                if busy
+                else ""
+            )
+            self._set_busy(busy, reason)
             if not busy:
                 # Событие result приходит до busy=False, поэтому снимок
                 # после операции делаем здесь, когда контроллер уже свободен.
@@ -6243,6 +6857,7 @@ class App(QMainWindow):
                 app.id for app in self.controller.apps
             )
             self._apply_filter(fit_columns=True)
+            self._start_icon_preload()
         return loaded
 
     def _apply_filter(
@@ -7528,10 +8143,16 @@ class App(QMainWindow):
             self.controller.ui_settings(),
             self,
             security=self.controller.security_settings(),
+            scan_sources=self._scan_sources(),
         )
         dialog.setting_changed.connect(self._on_setting_changed)
         dialog.security_setting_changed.connect(
             self._on_security_setting_changed
+        )
+        dialog.scan_source_changed.connect(
+            lambda key, value, d=dialog: self._on_scan_source_changed(
+                key, value, d
+            )
         )
         dialog.reset_ui_requested.connect(
             lambda: self._on_reset_ui_settings(dialog)
@@ -7597,6 +8218,26 @@ class App(QMainWindow):
             self._log(f"Не удалось сохранить настройку «{key}»")
             return
         self._apply_ui_settings()
+
+    def _scan_sources(self) -> dict[str, bool]:
+        getter = getattr(self.controller, "scan_sources", None)
+        if callable(getter):
+            return dict(getter())
+        return dict(SCAN_SOURCE_DEFAULTS)
+
+    def _on_scan_source_changed(
+        self,
+        key: str,
+        value: bool,
+        parent: QWidget | None = None,
+    ) -> None:
+        setter = getattr(self.controller, "set_scan_sources", None)
+        if not callable(setter):
+            return
+        sources = self._scan_sources()
+        sources[key] = value
+        if not setter(sources):
+            self._log("Не удалось сохранить источники сканирования")
 
     def _apply_ui_settings(self) -> None:
         """Применить настройки интерфейса к уже построенному окну."""
@@ -7664,7 +8305,7 @@ class App(QMainWindow):
     def _refresh_statuses(self) -> None:
         self._refresh_running()
 
-    def _set_busy(self, busy: bool) -> None:
+    def _set_busy(self, busy: bool, reason: str | None = None) -> None:
         for button in (self.refresh_button, self.add_button):
             button.setEnabled(not busy)
         self.clear_selection_button.setEnabled(
@@ -7673,8 +8314,100 @@ class App(QMainWindow):
         self._update_start_button(busy)
         self._update_stop_button(busy)
         self._update_history_buttons()
+        if not busy and not self._icon_preload_active:
+            self._icon_preload_overlay = False
+        self._update_busy_overlay(reason if busy else None)
         if not busy:
             self._schedule_plan_update()
+
+    # ------------------------------------------------- предзагрузка иконок
+
+    def _update_busy_overlay(self, reason: str | None = None) -> None:
+        overlay = getattr(self, "busy_overlay", None)
+        if overlay is None:
+            return
+        busy = bool(getattr(self.controller, "busy", False))
+        hides = bool(getattr(self.controller, "busy_hides_rows", False))
+        if busy and hides:
+            message = reason or str(
+                getattr(self.controller, "busy_reason", "") or ""
+            )
+            if self._icon_preload_active and self._icon_preload_overlay:
+                message = self._icon_preload_message()
+            overlay.start(message)
+            self._icon_preload_overlay = True
+            return
+        if self._icon_preload_active and self._icon_preload_overlay:
+            overlay.start(self._icon_preload_message())
+            return
+        overlay.stop()
+
+    def _icon_preload_message(self) -> str:
+        done = min(self._icon_preload_index, len(self._icon_preload_queue))
+        total = len(self._icon_preload_queue)
+        if total:
+            return f"Загрузка значков… {done} из {total}"
+        return "Загрузка значков…"
+
+    def _start_icon_preload(self) -> None:
+        """Поставить в очередь все недостающие иконки списка."""
+
+        overlay = getattr(self, "busy_overlay", None)
+        busy = bool(getattr(self.controller, "busy", False))
+        hides = bool(getattr(self.controller, "busy_hides_rows", False))
+        show_overlay = busy and hides
+        targets: list[str] = []
+        seen: set[str] = set()
+        for app in getattr(self.controller, "apps", []) or []:
+            target = getattr(app, "icon_path", "") or app.target
+            if not target or target in seen:
+                continue
+            seen.add(target)
+            if self._icon_cache.lookup(target) is None:
+                targets.append(target)
+        self._icon_preload_timer.stop()
+        self._icon_preload_queue = targets
+        self._icon_preload_index = 0
+        self._icon_preload_overlay = show_overlay
+        if not targets:
+            self._icon_preload_active = False
+            if overlay is not None and not (busy and hides):
+                self._update_busy_overlay()
+            return
+        self._icon_preload_active = True
+        self._update_busy_overlay()
+        self._icon_preload_timer.start()
+
+    def _preload_icons_step(self) -> None:
+        total = len(self._icon_preload_queue)
+        if self._icon_preload_index >= total:
+            self._finish_icon_preload()
+            return
+        started = time.perf_counter()
+        changed = False
+        while self._icon_preload_index < total:
+            target = self._icon_preload_queue[self._icon_preload_index]
+            self._icon_preload_index += 1
+            self._icon_cache.pixmap(target)
+            changed = True
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            if elapsed_ms >= ICON_PRELOAD_BUDGET_MS:
+                break
+        if changed and not self._icon_preload_overlay:
+            self.table.viewport().update()
+        if self._icon_preload_index >= total:
+            self._finish_icon_preload()
+        elif self._icon_preload_overlay:
+            self._update_busy_overlay()
+
+    def _finish_icon_preload(self) -> None:
+        self._icon_preload_timer.stop()
+        self._icon_preload_active = False
+        overlay = getattr(self, "busy_overlay", None)
+        if overlay is not None:
+            self._update_busy_overlay()
+        self._icon_preload_overlay = False
+        self.table.viewport().update()
 
     def _log(self, message: str) -> None:
         timestamp = datetime.now().strftime("%H:%M:%S")

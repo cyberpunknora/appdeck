@@ -96,7 +96,15 @@ UI_DEFAULTS: dict[str, Any] = {
     # Ширины колонок общих таблиц выбора (пикер профиля, запущенные окна);
     # пусто — колонки подгоняются по содержимому.
     "small_column_widths": {},
+    # Язык и тема: выбор сохраняется уже сейчас (онбординг), само
+    # переключение подключается в следующих шагах (S7 и дизайн).
+    "language": "ru",
+    "theme": "dark",
 }
+
+# Допустимые значения ui.language и ui.theme (заглушки на будущее).
+LANGUAGE_KEYS: tuple[str, ...] = ("ru", "en")
+THEME_KEYS: tuple[str, ...] = ("dark", "light")
 
 # Настройки безопасности. По умолчанию системная защита и список
 # never_close_processes из apps.json действуют; разрешение можно включить
@@ -104,6 +112,15 @@ UI_DEFAULTS: dict[str, Any] = {
 # PROTECTED_PROCESSES).
 SECURITY_DEFAULTS: dict[str, Any] = {
     "allow_close_system_protected": False,
+}
+
+# Источники автопоиска приложений. Ключи совпадают с
+# discovery.SCAN_SOURCE_KEYS; ручные записи из apps.json загружаются всегда.
+SCAN_SOURCE_DEFAULTS: dict[str, bool] = {
+    "shortcuts": True,
+    "registry": True,
+    "uwp": True,
+    "portable": True,
 }
 
 # Допустимые значения ui.active_filter: ключ чипа.
@@ -537,6 +554,18 @@ def normalize_security(value: Any) -> dict[str, Any]:
     return result
 
 
+def normalize_scan_sources(value: Any) -> dict[str, bool]:
+    """Источники сканирования: известные булевы ключи, по умолчанию всё включено."""
+
+    result = dict(SCAN_SOURCE_DEFAULTS)
+    if not isinstance(value, dict):
+        return result
+    for key, default in SCAN_SOURCE_DEFAULTS.items():
+        item = value.get(key, default)
+        result[key] = item if type(item) is bool else default
+    return result
+
+
 def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     """Привести настройки к текущей схеме, не теряя незнакомые ключи.
 
@@ -598,6 +627,10 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         raw_widths = None
     ui["column_widths"] = normalize_column_widths(raw_widths)
     ui["active_filter"] = normalize_filter_key(ui.get("active_filter"))
+    if ui.get("language") not in LANGUAGE_KEYS:
+        ui["language"] = UI_DEFAULTS["language"]
+    if ui.get("theme") not in THEME_KEYS:
+        ui["theme"] = UI_DEFAULTS["theme"]
     raw_sort = ui.get("sort")
     if (
         old_schema
@@ -623,6 +656,9 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     )
     normalized["profiles"] = normalize_profiles(normalized.get("profiles"))
     normalized["security"] = normalize_security(normalized.get("security"))
+    normalized["scan_sources"] = normalize_scan_sources(
+        normalized.get("scan_sources")
+    )
 
     version = normalized.get("schema_version")
     if (

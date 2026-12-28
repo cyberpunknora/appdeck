@@ -8,11 +8,20 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QColor, QIcon
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QPropertyAnimation,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+)
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -43,6 +52,12 @@ SUMMARY_COLUMN_WIDTH = 260
 SUMMARY_COLUMN_GAP = 24
 SUMMARY_ROW_HEIGHT = 26
 SUMMARY_ICON_SIZE = 16
+BUSY_SPINNER_SIZE = 40
+BUSY_SPINNER_WIDTH = 3
+BUSY_SPINNER_SWEEP = 280
+BUSY_SPINNER_STEP_DEG = 9
+BUSY_SPINNER_FRAME_MS = 16
+BUSY_OVERLAY_FADE_MS = 160
 
 
 def round_icon_button(icon: QIcon, tooltip: str) -> QToolButton:
@@ -597,6 +612,150 @@ class SummaryColumn(QFrame):
         if 0 <= row < len(self._item_targets):
             return self._item_targets[row]
         return None
+
+
+class BusyOverlay(QWidget):
+    """Оверлей загрузки поверх таблицы: круговая анимация и причина.
+
+    Полностью закрывает строки непрозрачным фоном, пока идёт скан или
+    обновление, и плавно исчезает после завершения. Отрисовка своя, без
+    тяжёлых виджетов: дуга поворачивается таймером 16 мс.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("busyOverlay")
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        self._angle = 0
+        self._message = ""
+        self._active = False
+        self._hide_after = False
+        self._opacity = QGraphicsOpacityEffect(self)
+        self._opacity.setOpacity(0.0)
+        self.setGraphicsEffect(self._opacity)
+        self._animation = QPropertyAnimation(
+            self._opacity, b"opacity", self
+        )
+        self._animation.setDuration(BUSY_OVERLAY_FADE_MS)
+        self._animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self._animation.finished.connect(self._on_fade_finished)
+        self._timer = QTimer(self)
+        self._timer.setInterval(BUSY_SPINNER_FRAME_MS)
+        self._timer.timeout.connect(self._advance)
+        self.hide()
+
+    @property
+    def active(self) -> bool:
+        """Оверлей запрошен показывать (включая затухание)."""
+
+        return self._active
+
+    def message(self) -> str:
+        return self._message
+
+    def set_message(self, message: str) -> None:
+        text = message or ""
+        if text == self._message:
+            return
+        self._message = text
+        if self.isVisible():
+            self.update()
+
+    def start(self, message: str | None = None) -> None:
+        """Показать оверлей (с плавным появлением) и запустить анимацию."""
+
+        if message is not None:
+            self.set_message(message)
+        self._active = True
+        if not self._timer.isActive():
+            self._timer.start()
+        if not self.isVisible():
+            self._opacity.setOpacity(0.0)
+            self.show()
+        self.raise_()
+        self._fade_to(1.0, hide_after=False)
+
+    def stop(self) -> None:
+        """Плавно скрыть оверлей и остановить анимацию."""
+
+        self._active = False
+        self._timer.stop()
+        if not self.isVisible():
+            return
+        self._fade_to(0.0, hide_after=True)
+
+    def _fade_to(self, target: float, *, hide_after: bool) -> None:
+        self._animation.stop()
+        self._hide_after = hide_after
+        current = self._opacity.opacity()
+        if abs(current - target) < 0.01:
+            self._opacity.setOpacity(target)
+            if hide_after:
+                self.hide()
+            return
+        self._animation.setStartValue(current)
+        self._animation.setEndValue(target)
+        self._animation.start()
+
+    def _on_fade_finished(self) -> None:
+        if self._hide_after and not self._active:
+            self.hide()
+            self._opacity.setOpacity(0.0)
+
+    def _advance(self) -> None:
+        self._angle = (self._angle + BUSY_SPINNER_STEP_DEG) % 360
+        self.update()
+
+    def paintEvent(self, event: Any) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.fillRect(self.rect(), QColor(theme.SURFACE))
+
+        width = self.width()
+        height = self.height()
+        has_message = bool(self._message)
+        center_y = height / 2 - (14 if has_message else 0)
+        radius = BUSY_SPINNER_SIZE / 2
+        box = QRectF(
+            width / 2 - radius,
+            center_y - radius,
+            BUSY_SPINNER_SIZE,
+            BUSY_SPINNER_SIZE,
+        )
+        track = QPen(
+            QColor(theme.BORDER),
+            BUSY_SPINNER_WIDTH,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+        )
+        painter.setPen(track)
+        painter.drawEllipse(box)
+
+        arc = QPen(
+            QColor(theme.ACCENT),
+            BUSY_SPINNER_WIDTH,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+        )
+        painter.setPen(arc)
+        start_angle = int((90 - self._angle) * 16)
+        span_angle = int(-BUSY_SPINNER_SWEEP * 16)
+        painter.drawArc(box, start_angle, span_angle)
+
+        if has_message:
+            painter.setPen(QColor(theme.TEXT_MUTED))
+            text_rect = QRectF(
+                16,
+                center_y + radius + 12,
+                max(0, width - 32),
+                24,
+            )
+            painter.drawText(
+                text_rect,
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
+                self._message,
+            )
+        painter.end()
 
 
 class SummaryPanel(QWidget):

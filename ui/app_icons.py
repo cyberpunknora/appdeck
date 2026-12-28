@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -41,10 +43,12 @@ class AppIconCache:
         *,
         size: int = APP_ICON_SIZE,
         max_entries: int = APP_ICON_CACHE_SIZE,
+        cache_dir: str | Path | None = None,
     ) -> None:
         self._provider = provider
         self._size = size
         self._max_entries = max(1, max_entries)
+        self._cache_dir = Path(cache_dir) if cache_dir else None
         self._cache: OrderedDict[tuple[str, int, float], QPixmap] = (
             OrderedDict()
         )
@@ -107,11 +111,53 @@ class AppIconCache:
             self._cache.move_to_end(key)
             return cached
 
+        disk_path = self._disk_path(text, logical_size, ratio)
+        if disk_path is not None and disk_path.is_file():
+            cached = QPixmap(str(disk_path))
+            if not cached.isNull():
+                cached.setDevicePixelRatio(ratio)
+                self._store(key, cached)
+                return cached
+
         result = self._load(text, logical_size, ratio)
-        self._cache[key] = result
+        self._store(key, result)
+        if disk_path is not None:
+            self._save_disk(disk_path, result)
+        return result
+
+    def _store(self, key: tuple[str, int, float], pixmap: QPixmap) -> None:
+        self._cache[key] = pixmap
+        self._cache.move_to_end(key)
         if len(self._cache) > self._max_entries:
             self._cache.popitem(last=False)
-        return result
+
+    def _disk_path(
+        self, target: str, size: int, ratio: float
+    ) -> Path | None:
+        """Путь PNG в дисковом кэше с учётом mtime и размера файла."""
+
+        if self._cache_dir is None or not self.is_file_target(target):
+            return None
+        try:
+            stat = os.stat(target)
+        except OSError:
+            return None
+        raw = (
+            f"{target.casefold()}|{stat.st_mtime_ns}|{stat.st_size}|"
+            f"{size}|{ratio:.3f}"
+        )
+        digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()
+        return self._cache_dir / f"{digest}.png"
+
+    @staticmethod
+    def _save_disk(path: Path, pixmap: QPixmap) -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp = path.with_suffix(".tmp")
+            if pixmap.save(str(temp), "PNG"):
+                os.replace(temp, path)
+        except OSError:
+            pass
 
     def _load(self, target: str, size: int, ratio: float) -> QPixmap:
         if self.is_file_target(target):

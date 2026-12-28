@@ -135,6 +135,28 @@ def run_tk(controller: AppController) -> None:
     root.mainloop()
 
 
+def first_run_sources(
+    controller: AppController,
+) -> dict[str, object] | None:
+    """Экран первого запуска: источники, язык и тема или None при отмене."""
+
+    from PySide6.QtWidgets import QDialog
+
+    from gui_qt import FirstRunWindow
+
+    setup = FirstRunWindow(
+        controller.scan_sources(), ui=controller.ui_settings()
+    )
+    if setup.exec() != QDialog.DialogCode.Accepted:
+        return None
+    appearance = setup.appearance()
+    return {
+        "scan_sources": setup.sources(),
+        "language": appearance["language"],
+        "theme": appearance["theme"],
+    }
+
+
 def run_qt(controller: AppController) -> None:
     started = perf.now()
     from PySide6.QtWidgets import QApplication
@@ -147,6 +169,18 @@ def run_qt(controller: AppController) -> None:
     application = QApplication([sys.argv[0]])
     perf.measure("qt_application", started)
     install_exception_hook()
+    if getattr(controller, "is_first_run", False):
+        selection = first_run_sources(controller)
+        if selection is None:
+            return
+        if not controller.set_ui_setting(
+            "language", str(selection["language"])
+        ):
+            LOG.warning("Не удалось сохранить язык интерфейса")
+        if not controller.set_ui_setting("theme", str(selection["theme"])):
+            LOG.warning("Не удалось сохранить тему")
+        if not controller.set_scan_sources(selection["scan_sources"]):
+            LOG.warning("Не удалось сохранить источники сканирования")
     started = perf.now()
     window = QtApp(controller)
     perf.measure("window_init", started)

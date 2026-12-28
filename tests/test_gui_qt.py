@@ -126,6 +126,7 @@ from gui_qt import (  # noqa: E402
     ICON_RENAME,
     ICON_TEXT,
     DIALOG_SETTINGS,
+    FirstRunWindow,
     App,
     AppTableModel,
     AppTableView,
@@ -192,6 +193,15 @@ class FakeController:
         self.profile_plan: PlanOverview | None = None
         self._profile_counter = 0
         self.prefill_result = False
+        self.load_calls: list[bool] = []
+        self.busy_reason = ""
+        self.busy_hides_rows = False
+        self.scan: dict[str, bool] = {
+            "shortcuts": True,
+            "registry": True,
+            "uwp": True,
+            "portable": True,
+        }
 
     def start(self) -> bool:
         return False
@@ -370,7 +380,22 @@ class FakeController:
         return True
 
     def load_apps(self, force: bool = False) -> bool:
+        self.load_calls.append(force)
         return False
+
+    def scan_sources(self) -> dict[str, bool]:
+        return dict(self.scan)
+
+    def set_scan_sources(self, sources: Any) -> bool:
+        if not isinstance(sources, dict):
+            return False
+        for key, value in self.scan.items():
+            chosen = sources.get(key, value)
+            if type(chosen) is not bool:
+                return False
+            self.scan[key] = chosen
+        self.saved += 1
+        return True
 
     def find_by_target(self, target: str) -> AppInfo | None:
         normalized = os.path.normcase(os.path.normpath(target))
@@ -524,6 +549,8 @@ class FakeController:
                 if isinstance(ui.get("small_column_widths"), dict)
                 else {}
             ),
+            "language": ui.get("language", "ru"),
+            "theme": ui.get("theme", "dark"),
         }
 
     def sort_apps(
@@ -565,6 +592,12 @@ class FakeController:
             "filters_open",
         ):
             if not isinstance(value, bool):
+                return False
+        elif key == "language":
+            if value not in ("ru", "en"):
+                return False
+        elif key == "theme":
+            if value not in ("dark", "light"):
                 return False
         elif key == "active_filter":
             if value not in (
@@ -2405,6 +2438,236 @@ class GuiQtTest(unittest.TestCase):
         label = first.defaultWidget()
         self.assertEqual(label.objectName(), "menuHeader")
         self.assertEqual(label.text(), "Блокнот")
+
+
+    def test_first_run_window_has_centered_sources_and_start_button(self) -> None:
+        window = FirstRunWindow()
+        self.addCleanup(window.deleteLater)
+
+        self.assertEqual(window.windowTitle(), "App Opener")
+        self.assertEqual(window.objectName(), "firstRunWindow")
+        self.assertEqual(
+            list(window.source_checkboxes),
+            ["shortcuts", "registry", "uwp", "portable"],
+        )
+        self.assertTrue(
+            all(box.isChecked() for box in window.source_checkboxes.values())
+        )
+        self.assertEqual(
+            window.sources(),
+            {"shortcuts": True, "registry": True, "uwp": True, "portable": True},
+        )
+        self.assertEqual(window.start_button.text(), "Начать")
+        self.assertEqual(window.start_button.objectName(), "firstRunStart")
+        self.assertTrue(window.start_button.isDefault())
+        self.assertEqual(QApplication.instance().styleSheet().count("firstRunTitle"), 1)
+
+        window.source_checkboxes["portable"].setChecked(False)
+        self.assertFalse(window.sources()["portable"])
+
+    def test_first_run_window_accepts_and_restores_saved_sources(self) -> None:
+        window = FirstRunWindow(
+            {"shortcuts": True, "registry": False, "uwp": True, "portable": False}
+        )
+        self.addCleanup(window.deleteLater)
+        self.assertTrue(window.source_checkboxes["shortcuts"].isChecked())
+        self.assertFalse(window.source_checkboxes["registry"].isChecked())
+        self.assertFalse(window.source_checkboxes["portable"].isChecked())
+
+        window.start_button.click()
+        self.assertEqual(window.result(), QDialog.DialogCode.Accepted)
+
+    def test_settings_dialog_shows_scan_sources_and_emits_changes(self) -> None:
+        dialog = SettingsDialog(
+            {},
+            self.window,
+            scan_sources={
+                "shortcuts": True,
+                "registry": False,
+                "uwp": True,
+                "portable": True,
+            },
+        )
+        self.addCleanup(dialog.deleteLater)
+        emitted: list[tuple[str, bool]] = []
+        dialog.scan_source_changed.connect(
+            lambda key, value: emitted.append((key, value))
+        )
+
+        self.assertFalse(dialog.scan_source_checkboxes["registry"].isChecked())
+        dialog.scan_source_checkboxes["registry"].setChecked(True)
+        dialog.scan_source_checkboxes["uwp"].setChecked(False)
+
+        self.assertEqual(
+            emitted, [("registry", True), ("uwp", False)]
+        )
+
+    def test_scan_source_change_saves_without_dialog_or_rescan(self) -> None:
+        with patch("gui_qt.QMessageBox.question") as ask:
+            self.window._on_scan_source_changed("uwp", False, self.window)
+
+        ask.assert_not_called()
+        self.assertFalse(self.controller.scan["uwp"])
+        self.assertEqual(self.controller.load_calls, [])
+
+        self.window._on_scan_source_changed("uwp", True, self.window)
+        self.assertTrue(self.controller.scan["uwp"])
+        self.assertEqual(self.controller.load_calls, [])
+
+    def test_busy_overlay_covers_rows_during_scan_only(self) -> None:
+        self.assertFalse(self.window.busy_overlay.active)
+        self.assertTrue(self.window.busy_overlay.isHidden())
+
+        self.controller.busy = True
+        self.controller.busy_hides_rows = True
+        self.controller.busy_reason = "Обновление списка…"
+        self.window._handle_event(ControllerEvent("busy", True))
+        self.assertTrue(self.window.busy_overlay.active)
+        self.assertFalse(self.window.busy_overlay.isHidden())
+        self.assertEqual(
+            self.window.busy_overlay.message(), "Обновление списка…"
+        )
+        self.assertEqual(
+            self.window.busy_overlay.geometry(),
+            self.window.table.viewport().rect(),
+        )
+
+        self.controller.busy = False
+        self.controller.busy_hides_rows = False
+        self.controller.busy_reason = ""
+        self.window._handle_event(ControllerEvent("busy", False))
+        self.assertFalse(self.window.busy_overlay.active)
+
+    def test_busy_run_does_not_hide_rows(self) -> None:
+        self.controller.busy = True
+        self.controller.busy_hides_rows = False
+        self.controller.busy_reason = "Запуск выбранных приложений…"
+        self.window._handle_event(ControllerEvent("busy", True))
+        self.assertFalse(self.window.busy_overlay.active)
+        self.assertFalse(self.window.start_button.isEnabled())
+        self.controller.busy = False
+        self.controller.busy_reason = ""
+        self.window._handle_event(ControllerEvent("busy", False))
+
+    def test_first_run_window_is_clickable_multistep_wizard(self) -> None:
+        window = FirstRunWindow(ui={"language": "en", "theme": "light"})
+        self.addCleanup(window.deleteLater)
+        window.show()
+        self.application.processEvents()
+
+        self.assertEqual(window.current_step, 0)
+        self.assertFalse(window.back_button.isVisible())
+        self.assertFalse(window.start_button.isVisible())
+        self.assertTrue(window.next_button.isVisible())
+        window.next_button.click()
+        self.assertEqual(window.current_step, 1)
+        self.assertTrue(window.language_cards["en"].isChecked())
+        self.assertTrue(window.theme_cards["light"].isChecked())
+
+        card = window.language_cards["ru"]
+        QTest.mouseClick(
+            card, Qt.MouseButton.LeftButton, pos=card.rect().center()
+        )
+        self.assertTrue(window.language_cards["ru"].isChecked())
+        self.assertFalse(window.language_cards["en"].isChecked())
+        self.assertEqual(window.language(), "ru")
+
+        theme_card = window.theme_cards["dark"]
+        QTest.mouseClick(
+            theme_card, Qt.MouseButton.LeftButton, pos=theme_card.rect().center()
+        )
+        self.assertEqual(window.theme_choice(), "dark")
+        self.assertEqual(window.appearance(), {"language": "ru", "theme": "dark"})
+
+        window.next_button.click()
+        self.assertEqual(window.current_step, 2)
+        self.assertTrue(window.start_button.isVisible())
+        self.assertFalse(window.next_button.isVisible())
+        self.assertTrue(window.back_button.isVisible())
+
+        source_card = window.source_cards["portable"]
+        self.assertTrue(window.source_checkboxes["portable"].isChecked())
+        QTest.mouseClick(
+            source_card,
+            Qt.MouseButton.LeftButton,
+            pos=source_card.rect().center(),
+        )
+        self.assertFalse(window.source_checkboxes["portable"].isChecked())
+
+        window.back_button.click()
+        self.assertEqual(window.current_step, 1)
+        window.next_button.click()
+        self.assertEqual(window.current_step, 2)
+        window.start_button.click()
+        self.assertEqual(window.result(), QDialog.DialogCode.Accepted)
+
+    def test_icon_preload_loads_all_and_keeps_overlay_until_done(self) -> None:
+        self.controller.apps = list(APPS)
+        self.controller.busy = True
+        self.controller.busy_hides_rows = True
+        self.window._start_icon_preload()
+        self.assertTrue(self.window._icon_preload_active)
+        self.assertTrue(self.window.busy_overlay.active)
+        self.assertEqual(
+            len(self.window._icon_preload_queue),
+            len({app.icon_path or app.target for app in APPS}),
+        )
+        self.window._preload_icons_step()
+        self.assertFalse(self.window._icon_preload_active)
+        for app in APPS:
+            target = app.icon_path or app.target
+            self.assertIsNotNone(self.window._icon_cache.lookup(target))
+
+    def test_first_run_sources_returns_none_on_cancel(self) -> None:
+        import main as main_module
+
+        class RejectedWindow:
+            def __init__(self, _sources: Any, **_options: Any) -> None:
+                pass
+
+            def exec(self) -> int:
+                return int(QDialog.DialogCode.Rejected)
+
+            def sources(self) -> dict[str, bool]:
+                return {"shortcuts": True}
+
+            def appearance(self) -> dict[str, str]:
+                return {"language": "ru", "theme": "dark"}
+
+        with patch("gui_qt.FirstRunWindow", RejectedWindow):
+            result = main_module.first_run_sources(self.controller)  # type: ignore[arg-type]
+        self.assertIsNone(result)
+
+        accepted = {
+            "shortcuts": True,
+            "registry": False,
+            "uwp": True,
+            "portable": True,
+        }
+
+        class AcceptedWindow:
+            def __init__(self, _sources: Any, **_options: Any) -> None:
+                pass
+
+            def exec(self) -> int:
+                return int(QDialog.DialogCode.Accepted)
+
+            def sources(self) -> dict[str, bool]:
+                return dict(accepted)
+
+            def appearance(self) -> dict[str, str]:
+                return {"language": "en", "theme": "light"}
+
+        with patch("gui_qt.FirstRunWindow", AcceptedWindow):
+            result = main_module.first_run_sources(self.controller)  # type: ignore[arg-type]
+        self.assertEqual(
+            result,
+            {
+                "scan_sources": accepted,
+                "language": "en",
+                "theme": "light",
+            },
+        )
 
 
 class FilterChipsTest(unittest.TestCase):

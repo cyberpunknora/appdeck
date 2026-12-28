@@ -1417,8 +1417,22 @@ class SettingsTest(ControllerTestBase):
                 "geometry": "",
                 "dialog_sizes": dict(DIALOG_SIZE_DEFAULTS),
                 "small_column_widths": {},
+                "language": "ru",
+                "theme": "dark",
             },
         )
+
+    def test_language_and_theme_are_saved_and_validated(self) -> None:
+        controller = self.make_controller()
+
+        self.assertTrue(controller.set_ui_setting("language", "en"))
+        self.assertTrue(controller.set_ui_setting("theme", "light"))
+        self.assertFalse(controller.set_ui_setting("language", "de"))
+        self.assertFalse(controller.set_ui_setting("theme", "blue"))
+        self.assertFalse(controller.set_ui_setting("language", True))
+        restored = self.make_controller()
+        self.assertEqual(restored.ui_settings()["language"], "en")
+        self.assertEqual(restored.ui_settings()["theme"], "light")
 
     def test_set_ui_setting_is_saved_immediately(self) -> None:
         controller = self.make_controller()
@@ -1606,6 +1620,8 @@ class SettingsTest(ControllerTestBase):
                 "geometry": "",
                 "dialog_sizes": dict(DIALOG_SIZE_DEFAULTS),
                 "small_column_widths": {},
+                "language": "ru",
+                "theme": "dark",
             },
         )
 
@@ -2065,6 +2081,153 @@ class SecuritySettingsTest(ControllerTestBase):
         controller.set_security_setting("allow_close_system_protected", True)
         after = controller.plan_draft_profile([], [], "all_others", snapshot)
         self.assertEqual([app.id for app in after.to_close], ["cmd"])
+
+
+class ScanSourcesTest(ControllerTestBase):
+    def test_defaults_and_persistence(self) -> None:
+        controller = self.make_controller()
+
+        self.assertEqual(
+            controller.scan_sources(),
+            {
+                "shortcuts": True,
+                "registry": True,
+                "uwp": True,
+                "portable": True,
+            },
+        )
+        self.assertTrue(
+            controller.set_scan_sources(
+                {"shortcuts": False, "uwp": "нет", "bogus": True}
+            )
+        )
+        self.assertEqual(
+            controller.scan_sources(),
+            {
+                "shortcuts": False,
+                "registry": True,
+                "uwp": True,
+                "portable": True,
+            },
+        )
+        self.assertEqual(
+            load_settings(self.settings_path)["scan_sources"],
+            {
+                "shortcuts": False,
+                "registry": True,
+                "uwp": True,
+                "portable": True,
+            },
+        )
+        self.assertTrue(controller.set_scan_sources(["registry", "portable"]))
+        self.assertEqual(
+            controller.scan_sources(),
+            {
+                "shortcuts": False,
+                "registry": True,
+                "uwp": False,
+                "portable": True,
+            },
+        )
+        self.assertFalse(controller.set_scan_sources(42))
+
+    def test_first_run_detection(self) -> None:
+        self.assertTrue(self.make_controller().is_first_run)
+
+        save_settings(self.settings_path, {"schema_version": 8})
+        self.assertFalse(self.make_controller().is_first_run)
+
+        self.settings_path.unlink()
+        with mock.patch.object(controller_module, "has_cache", return_value=True):
+            controller = AppController(
+                settings_path=self.settings_path,
+                apps_path=self.apps_path,
+                discover=controller_module.load_or_discover,
+                apply=apply_actions,
+                apply_close=apply_close_actions,
+                apply_profile=apply_profile_actions,
+                snapshot=lambda: ProcessSnapshot(),
+                spawn=run_inline,
+                list_running=lambda: [],
+                list_windows=lambda: [],
+                cache_time=lambda: None,
+            )
+        self.assertFalse(controller.is_first_run)
+
+    def test_standard_discovery_receives_configured_sources(self) -> None:
+        calls: list[tuple[bool, object]] = []
+
+        def fake_standard(force: bool = False, sources=None) -> list[AppInfo]:
+            calls.append((force, sources))
+            return [NOTEPAD]
+
+        with mock.patch.object(
+            controller_module, "load_or_discover", side_effect=fake_standard
+        ):
+            standard = controller_module.load_or_discover
+            controller = AppController(
+                settings_path=self.settings_path,
+                apps_path=self.apps_path,
+                discover=standard,
+                apply=apply_actions,
+                apply_close=apply_close_actions,
+                apply_profile=apply_profile_actions,
+                snapshot=lambda: ProcessSnapshot(),
+                spawn=run_inline,
+                list_running=lambda: [],
+                list_windows=lambda: [],
+                cache_time=lambda: None,
+            )
+            controller.set_scan_sources(
+                {"shortcuts": True, "registry": False, "uwp": False, "portable": True}
+            )
+            controller.load_apps(force=True)
+            drain(controller)
+
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0][0])
+        self.assertEqual(
+            calls[0][1],
+            {"shortcuts": True, "registry": False, "uwp": False, "portable": True},
+        )
+        # Убедиться, что выключенные пункты реально отфильтровываются
+        # при передаче словаря в discovery (баг «возвращает всё»).
+        import discovery
+
+        self.assertEqual(
+            discovery.normalize_scan_sources(calls[0][1]),
+            {"shortcuts", "portable"},
+        )
+
+    def test_busy_reason_is_reported_and_cleared(self) -> None:
+        workers: list = []
+        controller = self.make_controller([NOTEPAD], spawn=workers.append)
+
+        self.assertTrue(controller.load_apps(force=True))
+        self.assertEqual(controller.busy_reason, "Обновление списка…")
+        self.assertTrue(controller.busy_hides_rows)
+        events = drain(controller)
+        self.assertEqual(events[0].kind, "busy")
+
+        workers[0]()
+        self.assertFalse(controller.busy)
+        self.assertEqual(controller.busy_reason, "")
+        self.assertFalse(controller.busy_hides_rows)
+
+        workers = []
+        controller = self.make_controller([NOTEPAD], spawn=workers.append)
+        controller.start()
+        workers[-1]()
+        drain(controller)
+        controller.toggle(NOTEPAD.id)
+        self.assertTrue(controller.run())
+        self.assertEqual(
+            controller.busy_reason, "Запуск выбранных приложений…"
+        )
+        self.assertFalse(controller.busy_hides_rows)
+        workers[-1]()
+        self.assertEqual(controller.busy_reason, "")
+        self.assertFalse(controller.busy)
 
 
 class BatchStatusTest(ControllerTestBase):

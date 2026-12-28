@@ -30,6 +30,8 @@ TEXT_DISABLED = "#68707d"
 
 # Акцент и состояния.
 ACCENT = "#6cb6ff"
+ACCENT_HOVER = "#8cc8ff"
+ACCENT_PRESSED = "#4f9ee8"
 ACCENT_SOFT = "#1e3a5c"
 SELECTION_BG = "#203a58"
 HOVER_ROW_BG = "#22262f"
@@ -73,6 +75,8 @@ TOKENS = {
     "text_muted": TEXT_MUTED,
     "text_disabled": TEXT_DISABLED,
     "accent": ACCENT,
+    "accent_hover": ACCENT_HOVER,
+    "accent_pressed": ACCENT_PRESSED,
     "accent_soft": ACCENT_SOFT,
     "selection_bg": SELECTION_BG,
     "hover_row": HOVER_ROW_BG,
@@ -337,6 +341,107 @@ QSS = """
     QLabel#settingsHint {
         color: %(text_muted)s;
     }
+    QDialog#firstRunWindow {
+        background: %(bg)s;
+    }
+    QLabel#firstRunTitle {
+        color: %(text)s;
+        font-size: 21pt;
+        font-weight: 600;
+    }
+    QLabel#firstRunSubtitle {
+        color: %(text_muted)s;
+        font-size: 10.5pt;
+    }
+    QWidget#firstRunPage, QStackedWidget#firstRunStack {
+        background: transparent;
+    }
+    QLabel#firstRunSection {
+        color: %(text_muted)s;
+        font-size: 9pt;
+        font-weight: 600;
+    }
+    QFrame#featureCard {
+        background: %(surface)s;
+        border: 1px solid %(border)s;
+        border-radius: 12px;
+    }
+    QFrame#featureCard:hover {
+        background: %(surface_alt)s;
+        border-color: %(border_strong)s;
+    }
+    QLabel#featureIcon {
+        background: %(surface_alt)s;
+        border-radius: 10px;
+    }
+    QLabel#featureTitle {
+        color: %(text)s;
+        font-size: 10.5pt;
+        font-weight: 600;
+    }
+    QLabel#featureText {
+        color: %(text_muted)s;
+        font-size: 9pt;
+    }
+    QFrame#choiceCard {
+        background: %(surface)s;
+        border: 1px solid %(border)s;
+        border-radius: 10px;
+    }
+    QFrame#choiceCard:hover {
+        background: %(surface_alt)s;
+        border-color: %(border_strong)s;
+    }
+    QFrame#choiceCard[selected="true"] {
+        background: %(selection_bg)s;
+        border: 1px solid %(accent)s;
+    }
+    QFrame#choiceCard:focus {
+        border-color: %(accent)s;
+    }
+    QCheckBox#firstRunSource {
+        color: %(text)s;
+        font-size: 11pt;
+        font-weight: 600;
+    }
+    QLabel#firstRunSourceHint {
+        color: %(text_muted)s;
+        font-size: 9pt;
+    }
+    QLabel#firstRunNote {
+        color: %(text_muted)s;
+        font-size: 9pt;
+    }
+    QPushButton#firstRunStart {
+        background: %(accent)s;
+        border: none;
+        border-radius: 10px;
+        color: %(bg)s;
+        font-size: 11pt;
+        font-weight: 600;
+        padding: 0 32px;
+    }
+    QPushButton#firstRunStart:hover {
+        background: %(accent_hover)s;
+    }
+    QPushButton#firstRunStart:pressed {
+        background: %(accent_pressed)s;
+    }
+    QPushButton#firstRunBack {
+        background: transparent;
+        border: 1px solid %(border)s;
+        border-radius: 10px;
+        color: %(text)s;
+        font-size: 10.5pt;
+        padding: 0 20px;
+    }
+    QPushButton#firstRunBack:hover {
+        background: %(surface_hover)s;
+        border-color: %(border_strong)s;
+    }
+    QPushButton#firstRunBack:pressed {
+        background: %(surface_pressed)s;
+    }
     QLabel#emptyState {
         color: %(text_muted)s;
         font-size: 11pt;
@@ -458,6 +563,12 @@ QSS = """
     }
     QWidget#detailsBody {
         background: transparent;
+    }
+    QScrollArea#settingsScroll, QScrollArea#settingsScroll > QWidget,
+    QScrollArea#settingsScroll > QWidget > QWidget,
+    QWidget#settingsContent {
+        background: transparent;
+        border: none;
     }
     QScrollArea#filterScroll, QScrollArea#filterScroll > QWidget,
     QScrollArea#filterScroll > QWidget > QWidget, QWidget#filterChips {

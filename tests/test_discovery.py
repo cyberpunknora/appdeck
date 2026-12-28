@@ -1073,5 +1073,198 @@ class CacheTimestampTest(unittest.TestCase):
         )
 
 
+class ScanSourcesTest(unittest.TestCase):
+    def test_default_sources_run_all_groups(self) -> None:
+        shortcut = make_app("Short", r"C:\Apps\short.exe")
+        uwp = make_app("Uwp", r"C:\Apps\uwp.exe", source="uwp")
+        portable = make_app("Port", r"C:\Apps\port.exe", source="portable")
+        app_path = make_app("Path", r"C:\Apps\path.exe", source="registry_app_paths")
+        uninstall = make_app(
+            "Uninst", r"C:\Apps\uninst.exe", source="registry_uninstall"
+        )
+        with (
+            mock.patch.object(discovery_module, "pythoncom", None),
+            mock.patch(
+                "discovery._discover_shortcuts", return_value=[shortcut]
+            ) as shortcuts,
+            mock.patch("discovery._discover_uwp_apps", return_value=[uwp]) as uwp_fn,
+            mock.patch(
+                "discovery._discover_portable", return_value=[portable]
+            ) as portable_fn,
+            mock.patch(
+                "discovery._discover_app_paths", return_value=[app_path]
+            ) as paths,
+            mock.patch(
+                "discovery._discover_uninstall", return_value=[uninstall]
+            ) as uninstall_fn,
+        ):
+            apps = discover_apps({"manual_apps": []}, None)
+
+        self.assertTrue(shortcuts.called)
+        self.assertTrue(uwp_fn.called)
+        self.assertTrue(portable_fn.called)
+        self.assertTrue(paths.called)
+        self.assertTrue(uninstall_fn.called)
+        self.assertEqual(
+            {app.source for app in apps},
+            {
+                "start_menu",
+                "uwp",
+                "portable",
+                "registry_app_paths",
+                "registry_uninstall",
+            },
+        )
+
+    def test_only_selected_groups_run_and_manual_always_loaded(self) -> None:
+        manual = make_app("Manual", r"C:\Tools\manual.exe", source="manual")
+        shortcut = make_app("Short", r"C:\Apps\short.exe")
+        with (
+            mock.patch.object(discovery_module, "pythoncom", None),
+            mock.patch(
+                "discovery._discover_shortcuts", return_value=[shortcut]
+            ) as shortcuts,
+            mock.patch("discovery._discover_uwp_apps") as uwp_fn,
+            mock.patch("discovery._discover_portable") as portable_fn,
+            mock.patch("discovery._discover_app_paths") as paths,
+            mock.patch("discovery._discover_uninstall") as uninstall_fn,
+            mock.patch(
+                "discovery._manual_apps", return_value=[manual]
+            ) as manual_fn,
+        ):
+            apps = discover_apps({}, sources={"shortcuts"})
+
+        self.assertTrue(shortcuts.called)
+        self.assertTrue(manual_fn.called)
+        for skipped in (uwp_fn, portable_fn, paths, uninstall_fn):
+            skipped.assert_not_called()
+        self.assertEqual({app.id for app in apps}, {shortcut.id, manual.id})
+
+    def test_empty_sources_still_load_manual_apps(self) -> None:
+        manual = make_app("Manual", r"C:\Tools\manual.exe", source="manual")
+        with (
+            mock.patch.object(discovery_module, "pythoncom", None),
+            mock.patch("discovery._discover_shortcuts") as shortcuts,
+            mock.patch("discovery._discover_uwp_apps") as uwp_fn,
+            mock.patch("discovery._discover_portable") as portable_fn,
+            mock.patch("discovery._discover_app_paths") as paths,
+            mock.patch("discovery._discover_uninstall") as uninstall_fn,
+            mock.patch("discovery._manual_apps", return_value=[manual]),
+        ):
+            apps = discover_apps({}, sources=())
+
+        for skipped in (shortcuts, uwp_fn, portable_fn, paths, uninstall_fn):
+            skipped.assert_not_called()
+        self.assertEqual([app.id for app in apps], [manual.id])
+
+    def test_mapping_sources_use_only_enabled_values(self) -> None:
+        self.assertEqual(
+            discovery_module.normalize_scan_sources(
+                {
+                    "shortcuts": True,
+                    "registry": False,
+                    "uwp": True,
+                    "portable": False,
+                }
+            ),
+            {"shortcuts", "uwp"},
+        )
+        self.assertEqual(
+            discovery_module.normalize_scan_sources({"bogus": True}),
+            set(),
+        )
+
+        shortcut = make_app("Short", r"C:\Apps\short.exe")
+        with (
+            mock.patch.object(discovery_module, "pythoncom", None),
+            mock.patch(
+                "discovery._discover_shortcuts", return_value=[shortcut]
+            ) as shortcuts,
+            mock.patch("discovery._discover_uwp_apps") as uwp_fn,
+            mock.patch("discovery._discover_portable") as portable_fn,
+            mock.patch("discovery._discover_app_paths") as paths,
+            mock.patch("discovery._discover_uninstall") as uninstall_fn,
+        ):
+            apps = discover_apps(
+                {"manual_apps": []},
+                sources={
+                    "shortcuts": True,
+                    "registry": False,
+                    "uwp": False,
+                    "portable": False,
+                },
+            )
+
+        self.assertTrue(shortcuts.called)
+        for skipped in (uwp_fn, portable_fn, paths, uninstall_fn):
+            skipped.assert_not_called()
+        self.assertEqual([app.id for app in apps], [shortcut.id])
+
+    def test_unknown_sources_are_ignored_and_none_means_all(self) -> None:
+        self.assertEqual(
+            discovery_module.normalize_scan_sources(None),
+            set(discovery_module.SCAN_SOURCE_KEYS),
+        )
+        self.assertEqual(
+            discovery_module.normalize_scan_sources(["uwp", "bogus", 3]),
+            {"uwp"},
+        )
+        self.assertEqual(
+            discovery_module.normalize_scan_sources("shortcuts"),
+            {"shortcuts"},
+        )
+        self.assertEqual(
+            discovery_module.normalize_scan_sources(42),
+            set(discovery_module.SCAN_SOURCE_KEYS),
+        )
+        self.assertEqual(
+            discovery_module.normalize_scan_sources("bogus"), set()
+        )
+
+    def test_load_or_discover_passes_sources_only_on_real_scan(self) -> None:
+        cached = make_app("Cached", r"C:\Apps\cached.exe")
+        fresh = make_app("Fresh", r"C:\Apps\fresh.exe")
+        from discovery import load_or_discover
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        cache_path = Path(temp.name) / "apps_cache.json"
+        with (
+            mock.patch.object(discovery_module, "CACHE_PATH", cache_path),
+            mock.patch.object(
+                discovery_module, "load_manual_config", return_value={}
+            ),
+            mock.patch.object(discovery_module, "save_cache") as save,
+            mock.patch.object(
+                discovery_module, "discover_apps", return_value=[fresh]
+            ) as discover,
+        ):
+            self.assertEqual([app.id for app in load_or_discover(False, {"uwp"})], [fresh.id])
+            discover.assert_called_once_with({}, {"uwp"})
+            save.assert_called_once()
+
+            save_cache([cached])
+            discover.reset_mock()
+            save.reset_mock()
+            self.assertEqual(
+                [app.id for app in load_or_discover(False, {"uwp"})],
+                [cached.id],
+            )
+            discover.assert_not_called()
+            save.assert_not_called()
+
+            load_or_discover(True, {"registry"})
+            discover.assert_called_once_with({}, {"registry"})
+
+    def test_has_cache_reflects_cache_file(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        cache_path = Path(temp.name) / "apps_cache.json"
+        with mock.patch.object(discovery_module, "CACHE_PATH", cache_path):
+            self.assertFalse(discovery_module.has_cache())
+            cache_path.write_text("{}", encoding="utf-8")
+            self.assertTrue(discovery_module.has_cache())
+
+
 if __name__ == "__main__":
     unittest.main()

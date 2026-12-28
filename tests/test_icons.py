@@ -269,6 +269,41 @@ class IconsTest(unittest.TestCase):
         self.assertGreaterEqual(app_icons.APP_ICON_CACHE_SIZE, 512)
         self.assertLessEqual(app_icons.APP_ICON_CACHE_SIZE, 1024)
 
+    def test_app_icon_disk_cache_reuses_png_without_provider(self) -> None:
+        provider = _FakeProvider()
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "tool.exe"
+            target.write_bytes(b"")
+            cache_dir = Path(folder) / "icons_cache"
+            first_cache = app_icons.AppIconCache(
+                provider, cache_dir=cache_dir
+            )
+            first = first_cache.pixmap(str(target))
+            self.assertFalse(first.isNull())
+            self.assertEqual(len(provider.calls), 1)
+            self.assertEqual(len(list(cache_dir.glob("*.png"))), 1)
+
+            provider.calls.clear()
+            second_cache = app_icons.AppIconCache(
+                provider, cache_dir=cache_dir
+            )
+            second = second_cache.pixmap(str(target))
+            self.assertFalse(second.isNull())
+            self.assertEqual(provider.calls, [])
+            center = second.toImage().pixelColor(
+                second.width() // 2, second.height() // 2
+            )
+            self.assertEqual(center.name(), "#0969da")
+
+            # Изменение файла меняет ключ кэша: берётся новая иконка.
+            target.write_bytes(b"changed")
+            os.utime(target, ns=(1, 1))
+            third_cache = app_icons.AppIconCache(
+                provider, cache_dir=cache_dir
+            )
+            third_cache.pixmap(str(target))
+            self.assertEqual(len(provider.calls), 1)
+
     def test_app_icon_honors_custom_size(self) -> None:
         cache = app_icons.AppIconCache()
 
