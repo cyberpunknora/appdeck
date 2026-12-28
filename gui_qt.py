@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import lru_cache
+from html import escape as html_escape
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -79,6 +80,7 @@ from PySide6.QtWidgets import (
     QTableView,
     QTableWidget,
     QTableWidgetItem,
+    QTextBrowser,
     QToolButton,
     QToolTip,
     QVBoxLayout,
@@ -220,6 +222,7 @@ DIALOG_SETTINGS = "settings"
 DIALOG_PROFILE_EDITOR = "profile_editor"
 DIALOG_PROFILE_PICKER = "profile_picker"
 DIALOG_RUNNING_APPS = "running_apps"
+DIALOG_HELP = "help"
 COLUMN_WIDTH_SAVE_DELAY_MS = 500
 SORT_SAVE_DELAY_MS = 200
 SORT_APPLY_DEBOUNCE_MS = 60
@@ -385,6 +388,26 @@ FILTER_DEFINITIONS = (
     ("protected", tr("app.filters.chip.protected")),
     ("admin", tr("app.filters.chip.admin")),
     ("hidden", tr("app.filters.chip.hidden")),
+)
+
+# Фиксированный набор горячих клавиш (S8): показывается в справке и
+# настройках, переназначения пока нет. Порядок — от частых к остальным.
+HOTKEY_ENTRIES: tuple[tuple[str, str], ...] = (
+    ("Ctrl+Z", tr("hotkeys.undo")),
+    ("Ctrl+Y", tr("hotkeys.redo")),
+    ("Ctrl+F", tr("hotkeys.search")),
+    ("Esc", tr("hotkeys.escape")),
+    ("F2", tr("hotkeys.rename")),
+    ("Enter", tr("hotkeys.start")),
+    ("F5", tr("hotkeys.refresh")),
+    ("Space", tr("hotkeys.toggle")),
+    ("Ctrl+A", tr("hotkeys.select_all")),
+    ("F1", tr("hotkeys.help")),
+    ("Ctrl+,", tr("hotkeys.settings")),
+    ("Ctrl+L", tr("hotkeys.locked")),
+    ("Ctrl+H", tr("hotkeys.hidden")),
+    ("Ctrl+Shift+A", tr("hotkeys.admin")),
+    ("Delete", tr("hotkeys.remove")),
 )
 
 # Капсула профилей и редактор. Палитра цветов профиля — из controller
@@ -1687,6 +1710,9 @@ class RunningAppsDialog(CenteredDialog):
 
         self.reload_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
         self.reload_shortcut.activated.connect(self.reload)
+        self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
+        self.search_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self.search_shortcut.activated.connect(self.search_field.focus_edit)
 
         self.search_edit.textChanged.connect(self.model.set_filter)
         self.model.check_changed.connect(self._on_check_changed)
@@ -1772,6 +1798,58 @@ class RunningAppsDialog(CenteredDialog):
             )
             return False
         return True
+
+
+def help_html() -> str:
+    """HTML-содержимое справки: полный список горячих клавиш (S8)."""
+
+    rows = "".join(
+        "<tr>"
+        f'<td style="padding: 4px 16px 4px 0; color: {theme.ACCENT}; '
+        'font-family: Consolas, monospace;">'
+        f"{html_escape(sequence)}</td>"
+        f'<td style="padding: 4px 0;">{html_escape(description)}</td>'
+        "</tr>"
+        for sequence, description in HOTKEY_ENTRIES
+    )
+    return (
+        f"<h2>{html_escape(tr('dialog.help.hotkeys_heading'))}</h2>"
+        f"<p>{html_escape(tr('dialog.help.hotkeys_hint'))}</p>"
+        f'<table cellspacing="0" cellpadding="0" width="100%">{rows}</table>'
+    )
+
+
+class HelpDialog(CenteredDialog):
+    """Окно справки: пока раздел горячих клавиш (S8).
+
+    В шаге 18d сюда добавятся темы и справка по функциям; список клавиш
+    берётся из общего ``HOTKEY_ENTRIES``, чтобы не расходиться с
+    настройками.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(tr("dialog.help.title"))
+        self.setModal(True)
+        width, height = DIALOG_SIZE_DEFAULTS[DIALOG_HELP]
+        self.resize(width, height)
+        self.setMinimumSize(420, 360)
+
+        main = build_dialog_layout(self)
+        self.browser = QTextBrowser()
+        self.browser.setObjectName("helpBrowser")
+        self.browser.setOpenExternalLinks(True)
+        self.browser.setHtml(help_html())
+        self.browser.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        main.addWidget(self.browser, 1)
+
+        footer = build_dialog_footer(main)
+        self.close_button = dialog_button(tr("common.close"), primary=True)
+        self.close_button.clicked.connect(self.accept)
+        self.close_button.setDefault(True)
+        footer.addWidget(self.close_button)
+        apply_pointing_cursors(self)
+        self.initial_focus_widget = self.browser
 
 
 class SettingsDialog(CenteredDialog):
@@ -1913,6 +1991,35 @@ class SettingsDialog(CenteredDialog):
         hint.setObjectName("settingsHint")
         hint.setWordWrap(True)
         main.addWidget(hint)
+
+        hotkeys_heading = QLabel(tr("dialog.settings.hotkeys.heading"))
+        hotkeys_heading.setObjectName("settingsHeading")
+        main.addWidget(hotkeys_heading)
+
+        hotkeys_hint = QLabel(tr("dialog.settings.hotkeys.hint"))
+        hotkeys_hint.setObjectName("settingsHint")
+        hotkeys_hint.setWordWrap(True)
+        main.addWidget(hotkeys_hint)
+
+        self.hotkey_labels: list[tuple[QLabel, QLabel]] = []
+        hotkeys_grid = QGridLayout()
+        hotkeys_grid.setHorizontalSpacing(12)
+        hotkeys_grid.setVerticalSpacing(4)
+        hotkeys_grid.setColumnStretch(1, 1)
+        for row, (sequence, description) in enumerate(HOTKEY_ENTRIES):
+            keys_label = QLabel(sequence)
+            keys_label.setObjectName("hotkeyKeys")
+            keys_label.setTextFormat(Qt.TextFormat.PlainText)
+            desc_label = QLabel(description)
+            desc_label.setObjectName("hotkeyDescription")
+            desc_label.setTextFormat(Qt.TextFormat.PlainText)
+            desc_label.setWordWrap(True)
+            hotkeys_grid.addWidget(
+                keys_label, row, 0, Qt.AlignmentFlag.AlignTop
+            )
+            hotkeys_grid.addWidget(desc_label, row, 1)
+            self.hotkey_labels.append((keys_label, desc_label))
+        main.addLayout(hotkeys_grid)
 
         main.addStretch(1)
 
@@ -2975,6 +3082,7 @@ class CheckableTable(QTableView):
                 row = index.row()
                 item_id = model.row_id(row)
                 if item_id is not None and not model.is_row_excluded(row):
+                    self._set_current_keep_scroll(index)
                     target = not model.is_row_checked(row)
                     self._drag_active = True
                     self._drag_target = target
@@ -3004,6 +3112,42 @@ class CheckableTable(QTableView):
         self._drag_scroll_started = False
         self._drag_scroll_timer.stop()
         self.drag_finished.emit()
+
+    def _set_current_keep_scroll(self, index: QModelIndex) -> None:
+        """Сделать строку текущей, не сдвигая прокрутку таблицы."""
+
+        horizontal = self.horizontalScrollBar().value()
+        vertical = self.verticalScrollBar().value()
+        self.setCurrentIndex(index)
+        if self.horizontalScrollBar().value() != horizontal:
+            self.horizontalScrollBar().setValue(horizontal)
+        if self.verticalScrollBar().value() != vertical:
+            self.verticalScrollBar().setValue(vertical)
+
+    def keyPressEvent(self, event: Any) -> None:
+        """Space переключает галочку текущей строки (как в главной таблице)."""
+
+        if event.key() == Qt.Key.Key_Space:
+            index = self.currentIndex()
+            model = self.model()
+            if (
+                index.isValid()
+                and model is not None
+                and hasattr(model, "row_id")
+            ):
+                row = index.row()
+                item_id = model.row_id(row)
+                if item_id is not None and not model.is_row_excluded(row):
+                    target = not model.is_row_checked(row)
+                    self.rows_dragged.emit([item_id], target)
+                    event.accept()
+                    return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            # Enter не перехватываем: пусть событие дойдёт до диалога и
+            # нажмёт кнопку по умолчанию («Сохранить»/«Добавить»).
+            event.ignore()
+            return
+        super().keyPressEvent(event)
 
 
 class ProfileAppsTable(CheckableTable):
@@ -3473,6 +3617,9 @@ class ProfileAppPickerDialog(CenteredDialog):
         self.save_button.clicked.connect(self.accept)
         footer.addWidget(self.save_button)
 
+        self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
+        self.search_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self.search_shortcut.activated.connect(self.search_field.focus_edit)
         self.search_edit.textChanged.connect(self.model.set_filter)
         self.model.check_changed.connect(self._on_check_changed)
         apply_pointing_cursors(self)
@@ -5484,6 +5631,15 @@ class App(QMainWindow):
         top.insertWidget(top.indexOf(self.search_field), self.add_button)
         top.addStretch(1)
 
+        self.help_button = QToolButton()
+        self.help_button.setObjectName("helpButton")
+        self.help_button.setIcon(icons.icon("help", ICON_TEXT))
+        self.help_button.setIconSize(QSize(17, 17))
+        self.help_button.setFixedSize(PLAQUE_HEIGHT, PLAQUE_HEIGHT)
+        self.help_button.setToolTip(tr("app.help.tooltip"))
+        self.help_button.clicked.connect(self._on_help)
+        top.addWidget(self.help_button)
+
         self.settings_button = QToolButton()
         self.settings_button.setObjectName("settingsButton")
         self.settings_button.setIcon(icons.icon("settings", ICON_TEXT))
@@ -6357,10 +6513,18 @@ class App(QMainWindow):
             shortcut.activated.connect(handler)
             self.table_shortcuts.append(shortcut)
 
-        search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
-        search_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-        search_shortcut.activated.connect(self._focus_search)
-        self.window_shortcuts = [search_shortcut]
+        self.window_shortcuts: list[QShortcut] = []
+        window_bindings: tuple[tuple[str, Callable[[], None]], ...] = (
+            ("Ctrl+F", self._focus_search),
+            ("F5", self._on_refresh),
+            ("F1", self._on_help),
+            ("Ctrl+,", self._on_settings),
+        )
+        for sequence, handler in window_bindings:
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(handler)
+            self.window_shortcuts.append(shortcut)
 
     def _focus_search(self) -> None:
         """Ctrl+F: фокус в поле поиска с выделением запроса."""
@@ -8240,6 +8404,12 @@ class App(QMainWindow):
 
     # -------------------------------------------------------------- настройки
 
+    def _on_help(self) -> None:
+        dialog = HelpDialog(self)
+        apply_dialog_size(dialog, self._ui_dialog_sizes(), DIALOG_HELP)
+        dialog.exec()
+        self._remember_dialog_size(dialog, DIALOG_HELP)
+
     def _on_settings(self) -> None:
         dialog = SettingsDialog(
             self.controller.ui_settings(),
@@ -8573,7 +8743,7 @@ def refresh_texts() -> None:
     global MASS_STATUS_ACTIONS, PLAN_EMPTY_SELECTION_WARNING
     global SECURITY_SUMMARY_NOTICE, FILTER_DEFINITIONS
     global PROFILE_TABLE_HEADERS, PROFILE_CLOSE_MODE_LABELS
-    global RUNNING_TABLE_HEADERS
+    global RUNNING_TABLE_HEADERS, HOTKEY_ENTRIES
     global FIRST_RUN_FEATURE_OPTIONS, FIRST_RUN_SOURCE_OPTIONS
     global FIRST_RUN_LANGUAGE_OPTIONS, FIRST_RUN_THEME_OPTIONS
 
@@ -8655,6 +8825,23 @@ def refresh_texts() -> None:
         tr("common.table.header.path"),
         tr("common.table.header.window"),
         "",
+    )
+    HOTKEY_ENTRIES = (
+        ("Ctrl+Z", tr("hotkeys.undo")),
+        ("Ctrl+Y", tr("hotkeys.redo")),
+        ("Ctrl+F", tr("hotkeys.search")),
+        ("Esc", tr("hotkeys.escape")),
+        ("F2", tr("hotkeys.rename")),
+        ("Enter", tr("hotkeys.start")),
+        ("F5", tr("hotkeys.refresh")),
+        ("Space", tr("hotkeys.toggle")),
+        ("Ctrl+A", tr("hotkeys.select_all")),
+        ("F1", tr("hotkeys.help")),
+        ("Ctrl+,", tr("hotkeys.settings")),
+        ("Ctrl+L", tr("hotkeys.locked")),
+        ("Ctrl+H", tr("hotkeys.hidden")),
+        ("Ctrl+Shift+A", tr("hotkeys.admin")),
+        ("Delete", tr("hotkeys.remove")),
     )
     FIRST_RUN_FEATURE_OPTIONS = (
         (

@@ -534,6 +534,7 @@ class NormalizeSettingsTest(StorageTestBase):
                 "profile_editor": DIALOG_SIZE_DEFAULTS["profile_editor"],
                 "profile_picker": DIALOG_SIZE_DEFAULTS["profile_picker"],
                 "running_apps": (1200, 800),
+                "help": DIALOG_SIZE_DEFAULTS["help"],
             },
         )
         normalized = normalize_settings(

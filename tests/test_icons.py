@@ -39,6 +39,7 @@ EXPECTED = {
     "refresh",
     "settings",
     "search",
+    "help",
     "app",
 }
 

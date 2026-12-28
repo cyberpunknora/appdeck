@@ -43,6 +43,7 @@ DIALOG_SIZE_DEFAULTS: dict[str, tuple[int, int]] = {
     "profile_editor": (700, 400),
     "profile_picker": (780, 440),
     "running_apps": (840, 480),
+    "help": (640, 560),
 }
 MIN_DIALOG_SIDE = 200
 MAX_DIALOG_SIDE = 4000

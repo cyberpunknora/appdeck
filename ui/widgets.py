@@ -179,6 +179,12 @@ class SearchField(QFrame):
     def clear(self) -> None:
         self.edit.clear()
 
+    def focus_edit(self) -> None:
+        """Перевести фокус в поле и выделить запрос (Ctrl+F в диалогах)."""
+
+        self.edit.setFocus()
+        self.edit.selectAll()
+
     def _on_text_changed(self, text: str) -> None:
         self.clear_button.setVisible(bool(text))
 
@@ -197,6 +203,15 @@ class SearchField(QFrame):
                 self._set_focused(True)
             elif event.type() == QEvent.Type.FocusOut:
                 self._set_focused(False)
+            elif (
+                event.type() == QEvent.Type.KeyPress
+                and event.key() == Qt.Key.Key_Escape
+                and self.edit.text()
+            ):
+                # Первый Esc очищает запрос, не закрывая диалог; второй
+                # (при пустом поле) доходит до диалога и закрывает его.
+                self.edit.clear()
+                return True
         elif watched is self:
             if (
                 event.type() == QEvent.Type.MouseButtonPress

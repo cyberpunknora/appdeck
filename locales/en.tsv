@@ -521,3 +521,24 @@ first_run.welcome.feature4.title	Profiles
 dialog.settings.language	Interface language
 dialog.settings.language.hint	The language will apply after restarting the application.
 app.log.language_saved	Language saved: it will apply after restarting the application
+app.help.tooltip	Help (F1)
+dialog.help.title	Help
+dialog.help.hotkeys_heading	Keyboard shortcuts
+dialog.help.hotkeys_hint	Shortcuts work in the main window; in dialogs, Enter confirms, Esc closes the window, and F5 refreshes the list.
+dialog.settings.hotkeys.heading	Keyboard shortcuts
+dialog.settings.hotkeys.hint	A fixed set: reassigning shortcuts is not supported yet.
+hotkeys.undo	Undo the last change
+hotkeys.redo	Redo the undone change
+hotkeys.search	Focus the search field
+hotkeys.escape	Clear search or selection; close dialog
+hotkeys.rename	Rename the current row
+hotkeys.start	Launch checked applications (START)
+hotkeys.refresh	Refresh the application list
+hotkeys.toggle	Check or uncheck the current row
+hotkeys.select_all	Check all visible applications
+hotkeys.help	Open help
+hotkeys.settings	Open settings
+hotkeys.locked	Toggle the current row's lock
+hotkeys.hidden	Hide or show the current row
+hotkeys.admin	Toggle running as administrator
+hotkeys.remove	Remove the current manual entry

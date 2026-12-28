@@ -132,6 +132,8 @@ from gui_qt import (  # noqa: E402
     AppTableView,
     CenteredCheckHeader,
     HISTORY_LIMIT,
+    HOTKEY_ENTRIES,
+    HelpDialog,
     ProfileAppPickerDialog,
     ProfileEditorDialog,
     RunningAppsDelegate,
@@ -3606,7 +3608,7 @@ class SelectionAndHistoryTest(unittest.TestCase):
         self.assertFalse(header.isSeparator())
         label = header.defaultWidget()
         self.assertEqual(label.objectName(), "menuHeader")
-        self.assertEqual(label.text(), "Выделенные приложения: 2")
+        self.assertEqual(label.text(), "Выбранные приложения: 2")
         self.assertEqual(
             self._action(menu, "favorite").text(),
             "Добавить в избранное",
@@ -6926,6 +6928,38 @@ class RunningAppsDialogTest(unittest.TestCase):
         finally:
             dialog.deleteLater()
 
+    def test_escape_clears_search_before_closing(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            self.show_dialog(dialog)
+            dialog.search_edit.setText("Chrome")
+            QTest.keyClick(dialog.search_edit, Qt.Key.Key_Escape)
+            self.application.processEvents()
+            self.assertEqual(dialog.search_edit.text(), "")
+            self.assertTrue(dialog.isVisible())
+
+            QTest.keyClick(dialog.search_edit, Qt.Key.Key_Escape)
+            self.application.processEvents()
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Rejected)
+            self.assertFalse(dialog.isVisible())
+        finally:
+            dialog.deleteLater()
+
+    def test_enter_in_table_adds_via_default_button(self) -> None:
+        dialog = self.make_dialog()
+        try:
+            self.show_dialog(dialog)
+            self.click_row(dialog, "Chrome")
+            dialog.table.setFocus()
+            QTest.keyClick(dialog.table, Qt.Key.Key_Return)
+            self.application.processEvents()
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+            self.assertEqual(
+                [app.name for app in dialog.added_items], ["Chrome"]
+            )
+        finally:
+            dialog.deleteLater()
+
     def test_refresh_button_has_icon_on_left(self) -> None:
         dialog = self.make_dialog()
         try:
@@ -8894,6 +8928,297 @@ class S4aComponentsTest(unittest.TestCase):
             for dialog in (picker, editor, running, settings):
                 dialog.close()
                 dialog.deleteLater()
+
+
+class HotkeysTest(unittest.TestCase):
+    """S8: фиксированный набор горячих клавиш, справка и настройки."""
+
+    REQUIRED = (
+        "Ctrl+Z",
+        "Ctrl+Y",
+        "Ctrl+F",
+        "Esc",
+        "F2",
+        "Enter",
+        "F5",
+        "Space",
+        "Ctrl+A",
+        "F1",
+        "Ctrl+,",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.controller = FakeController(APPS)
+        self.window = App(self.controller)  # type: ignore[arg-type]
+        self.window.resize(1000, 560)
+        self.window._apply_filter()
+        self.window.show()
+        self.window.activateWindow()
+        self.window.table.setFocus()
+        self.application.processEvents()
+
+    def tearDown(self) -> None:
+        self.window.close()
+        self.window.deleteLater()
+
+    def _key(self, widget: Any, key: Qt.Key, modifier: Any = None) -> None:
+        if modifier is None:
+            modifier = Qt.KeyboardModifier.NoModifier
+        QTest.keyClick(widget, key, modifier)
+        self.application.processEvents()
+
+    def test_full_list_contains_required_shortcuts(self) -> None:
+        keys = [sequence for sequence, _description in HOTKEY_ENTRIES]
+        for sequence in self.REQUIRED:
+            self.assertIn(sequence, keys)
+        for sequence, description in HOTKEY_ENTRIES:
+            self.assertTrue(description.strip(), sequence)
+            self.assertFalse(description.startswith("hotkeys."), sequence)
+
+    def test_shortcuts_are_scoped_to_window_or_table(self) -> None:
+        window_keys = {
+            shortcut.key(): shortcut
+            for shortcut in self.window.window_shortcuts
+        }
+        for sequence in ("Ctrl+F", "F5", "F1", "Ctrl+,"):
+            key = QKeySequence(sequence)
+            self.assertIn(key, window_keys, sequence)
+            shortcut = window_keys[key]
+            self.assertEqual(
+                shortcut.context(), Qt.ShortcutContext.WindowShortcut
+            )
+            self.assertIs(shortcut.parent(), self.window)
+
+        table_keys = {
+            shortcut.key(): shortcut
+            for shortcut in self.window.table_shortcuts
+        }
+        for sequence in ("F2", "Return", "Space", "Ctrl+A", "Esc", "Ctrl+Z", "Ctrl+Y"):
+            key = QKeySequence(sequence)
+            self.assertIn(key, table_keys, sequence)
+            shortcut = table_keys[key]
+            self.assertEqual(
+                shortcut.context(), Qt.ShortcutContext.WidgetShortcut
+            )
+            self.assertIs(shortcut.parent(), self.window.table)
+
+    def test_f5_refreshes_application_list(self) -> None:
+        self.controller.load_calls.clear()
+
+        self._key(self.window, Qt.Key.Key_F5)
+
+        self.assertIn(True, self.controller.load_calls)
+
+    def test_f1_opens_help_and_ctrl_comma_opens_settings(self) -> None:
+        with (
+            patch("gui_qt.HelpDialog.exec", return_value=0) as help_exec,
+            patch("gui_qt.SettingsDialog.exec", return_value=0) as settings_exec,
+        ):
+            self._key(self.window, Qt.Key.Key_F1)
+            help_exec.assert_called_once_with()
+            settings_exec.assert_not_called()
+
+            self._key(
+                self.window,
+                Qt.Key.Key_Comma,
+                Qt.KeyboardModifier.ControlModifier,
+            )
+            settings_exec.assert_called_once_with()
+            help_exec.assert_called_once_with()
+
+    def test_help_button_sits_left_of_settings(self) -> None:
+        button = self.window.help_button
+        self.assertEqual(button.objectName(), "helpButton")
+        self.assertIn("F1", button.toolTip())
+        self.assertFalse(button.icon().isNull())
+        self.assertLess(
+            button.mapTo(self.window, QPoint(0, 0)).x(),
+            self.window.settings_button.mapTo(self.window, QPoint(0, 0)).x(),
+        )
+        with patch("gui_qt.HelpDialog.exec", return_value=0) as help_exec:
+            button.click()
+            self.application.processEvents()
+        help_exec.assert_called_once_with()
+
+    def test_help_dialog_shows_full_hotkey_list(self) -> None:
+        dialog = HelpDialog()
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.windowTitle(), "Справка")
+        self.assertEqual(dialog.browser.objectName(), "helpBrowser")
+        text = dialog.browser.toPlainText()
+        self.assertIn("Горячие клавиши", text)
+        for sequence, description in HOTKEY_ENTRIES:
+            self.assertIn(sequence, text)
+            self.assertIn(description, text)
+        self.assertEqual(dialog.close_button.text(), "Закрыть")
+
+    def test_settings_dialog_shows_full_hotkey_list(self) -> None:
+        dialog = SettingsDialog(self.controller.ui_settings(), self.window)
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(len(dialog.hotkey_labels), len(HOTKEY_ENTRIES))
+        for (keys_label, desc_label), (sequence, description) in zip(
+            dialog.hotkey_labels, HOTKEY_ENTRIES
+        ):
+            self.assertEqual(keys_label.objectName(), "hotkeyKeys")
+            self.assertEqual(desc_label.objectName(), "hotkeyDescription")
+            self.assertEqual(keys_label.text(), sequence)
+            self.assertEqual(desc_label.text(), description)
+        headings = [
+            label.text()
+            for label in dialog.findChildren(QLabel, "settingsHeading")
+        ]
+        self.assertIn("Горячие клавиши", headings)
+
+    def test_help_and_settings_follow_language_switch(self) -> None:
+        import gui_qt
+        import i18n
+
+        i18n.set_language("en")
+        gui_qt.refresh_texts()
+        try:
+            self.assertIn("Keyboard shortcuts", gui_qt.help_html())
+            self.assertIn(
+                "Launch checked applications (START)",
+                gui_qt.help_html(),
+            )
+            dialog = HelpDialog()
+            try:
+                self.assertEqual(dialog.windowTitle(), "Help")
+                self.assertIn(
+                    "Open settings", dialog.browser.toPlainText()
+                )
+            finally:
+                dialog.deleteLater()
+        finally:
+            i18n.set_language("ru")
+            gui_qt.refresh_texts()
+
+    def test_picker_escape_clears_search_then_closes(self) -> None:
+        picker = ProfileAppPickerDialog(APPS, title="Приложения")
+        self.addCleanup(picker.deleteLater)
+        picker.show()
+        self.application.processEvents()
+
+        picker.search_edit.setText("one")
+        self._key(picker.search_edit, Qt.Key.Key_Escape)
+        self.assertEqual(picker.search_edit.text(), "")
+        self.assertTrue(picker.isVisible())
+
+        self._key(picker.search_edit, Qt.Key.Key_Escape)
+        self.assertEqual(picker.result(), QDialog.DialogCode.Rejected)
+        self.assertFalse(picker.isVisible())
+
+    def test_picker_space_toggles_current_row_and_ctrl_f_focuses_search(
+        self,
+    ) -> None:
+        picker = ProfileAppPickerDialog(APPS, title="Приложения")
+        self.addCleanup(picker.deleteLater)
+        picker.resize(780, 440)
+        picker.show()
+        picker.activateWindow()
+        self.application.processEvents()
+
+        model = picker.model
+        row = next(
+            index
+            for index in range(model.rowCount())
+            if model.app_at(index).id == "one"
+        )
+        point = picker.table.visualRect(
+            model.index(row, PROFILE_TABLE_NAME)
+        ).center()
+        QTest.mouseClick(
+            picker.table.viewport(), Qt.MouseButton.LeftButton, pos=point
+        )
+        self.application.processEvents()
+        self.assertTrue(model.is_checked("one"))
+        self.assertEqual(picker.count_label.text(), "Выбрано: 1")
+
+        picker.table.setFocus()
+        self._key(picker.table, Qt.Key.Key_Space)
+        self.assertFalse(model.is_checked("one"))
+        self.assertEqual(picker.count_label.text(), "Выбрано: 0")
+        self._key(picker.table, Qt.Key.Key_Space)
+        self.assertTrue(model.is_checked("one"))
+
+        picker.table.setFocus()
+        self._key(
+            picker,
+            Qt.Key.Key_F,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+        self.assertTrue(picker.search_edit.hasFocus())
+
+    def test_picker_enter_confirms_via_default_button(self) -> None:
+        picker = ProfileAppPickerDialog(APPS, title="Приложения")
+        self.addCleanup(picker.deleteLater)
+        picker.show()
+        picker.activateWindow()
+        self.application.processEvents()
+        picker.model.set_checked("one", True)
+        picker.table.setFocus()
+        self._key(picker.table, Qt.Key.Key_Return)
+        self.assertEqual(picker.result(), QDialog.DialogCode.Accepted)
+
+    def test_profile_name_edit_ctrl_z_does_not_touch_main_history(
+        self,
+    ) -> None:
+        snapshot = StatusSnapshot(
+            ("one",),
+            {
+                "one": {
+                    "favorite": True,
+                    "hidden": False,
+                    "locked": False,
+                    "run_as_admin": False,
+                }
+            },
+            frozenset({"one"}),
+            changed=True,
+        )
+        self.window._push_history(snapshot)
+        self.assertTrue(self.window.history_back.isEnabled())
+
+        dialog = ProfileEditorDialog(APPS, parent=self.window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.activateWindow()
+        dialog.name_edit.setFocus()
+        self.application.processEvents()
+        QTest.keyClicks(dialog.name_edit, "abc")
+        self.assertEqual(dialog.name_edit.text(), "abc")
+
+        self._key(
+            dialog.name_edit,
+            Qt.Key.Key_Z,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+        self.assertEqual(dialog.name_edit.text(), "")
+        self.assertEqual(self.controller.restored, [])
+        self.assertTrue(self.window.history_back.isEnabled())
+
+    def test_window_shortcuts_do_not_fire_in_active_dialog(self) -> None:
+        dialog = SettingsDialog(self.controller.ui_settings(), self.window)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.activateWindow()
+        self.application.processEvents()
+        with (
+            patch("gui_qt.HelpDialog.exec", return_value=0) as help_exec,
+            patch("gui_qt.SettingsDialog.exec", return_value=0) as settings_exec,
+        ):
+            self._key(dialog, Qt.Key.Key_F1)
+            self._key(
+                dialog,
+                Qt.Key.Key_Comma,
+                Qt.KeyboardModifier.ControlModifier,
+            )
+        help_exec.assert_not_called()
+        settings_exec.assert_not_called()
 
 
 class LocalizationTest(unittest.TestCase):

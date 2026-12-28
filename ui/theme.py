@@ -323,16 +323,16 @@ QSS = """
     QToolButton#roundIconButton:disabled {
         background: transparent;
     }
-    QToolButton#settingsButton {
+    QToolButton#settingsButton, QToolButton#helpButton {
         background: transparent;
         border: none;
         border-radius: 18px;
         padding: 0;
     }
-    QToolButton#settingsButton:hover {
+    QToolButton#settingsButton:hover, QToolButton#helpButton:hover {
         background: %(surface_hover)s;
     }
-    QToolButton#settingsButton:pressed {
+    QToolButton#settingsButton:pressed, QToolButton#helpButton:pressed {
         background: %(surface_pressed)s;
     }
     QLabel#settingsHeading {
@@ -637,6 +637,27 @@ QSS = """
     }
     QPlainTextEdit#logView:focus {
         border-color: %(accent)s;
+    }
+    QTextBrowser#helpBrowser {
+        background: %(surface_alt)s;
+        border: 1px solid %(border)s;
+        border-radius: 8px;
+        padding: 12px;
+        color: %(text)s;
+        selection-background-color: %(selection_bg)s;
+        selection-color: %(text)s;
+    }
+    QTextBrowser#helpBrowser:focus {
+        border-color: %(accent)s;
+    }
+    QLabel#hotkeyKeys {
+        font-family: "Cascadia Mono", "Consolas", monospace;
+        font-size: 9pt;
+        font-weight: 600;
+        color: %(accent)s;
+    }
+    QLabel#hotkeyDescription {
+        color: %(text)s;
     }
     QPushButton#filterChip {
         background: %(surface_alt)s;

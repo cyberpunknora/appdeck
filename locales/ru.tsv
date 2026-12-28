@@ -521,3 +521,24 @@ first_run.welcome.feature4.title	Профили
 dialog.settings.language	Язык интерфейса
 dialog.settings.language.hint	Язык применится после перезапуска приложения.
 app.log.language_saved	Язык сохранён: применится после перезапуска приложения
+app.help.tooltip	Справка (F1)
+dialog.help.title	Справка
+dialog.help.hotkeys_heading	Горячие клавиши
+dialog.help.hotkeys_hint	Клавиши действуют в главном окне; в диалогах Enter подтверждает действие, Esc закрывает окно, а F5 обновляет список.
+dialog.settings.hotkeys.heading	Горячие клавиши
+dialog.settings.hotkeys.hint	Фиксированный набор: переназначение клавиш пока не поддерживается.
+hotkeys.undo	Отменить последнее изменение
+hotkeys.redo	Повторить отменённое изменение
+hotkeys.search	Перейти к полю поиска
+hotkeys.escape	Очистить поиск или снять выбор; закрыть диалог
+hotkeys.rename	Переименовать текущую строку
+hotkeys.start	Запустить отмеченные приложения (СТАРТ)
+hotkeys.refresh	Обновить список приложений
+hotkeys.toggle	Отметить или снять отметку текущей строки
+hotkeys.select_all	Отметить все видимые приложения
+hotkeys.help	Открыть справку
+hotkeys.settings	Открыть настройки
+hotkeys.locked	Переключить замок текущей строки
+hotkeys.hidden	Скрыть или показать текущую строку
+hotkeys.admin	Переключить запуск от администратора
+hotkeys.remove	Удалить ручную запись текущей строки
