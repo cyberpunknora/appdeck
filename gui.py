@@ -6,6 +6,7 @@
 """
 
 from __future__ import annotations
+from i18n import tr, trn
 
 import logging
 import queue
@@ -25,8 +26,8 @@ def app_status_text(app: AppInfo, is_running: bool) -> str:
     """Текст колонки «Статус»."""
 
     if app.protected:
-        return "запущено 🔒" if is_running else "🔒 защищено"
-    return "запущено" if is_running else "—"
+        return tr("tk.status.running_locked") if is_running else tr("tk.status.protected")
+    return tr("app.status_text.running") if is_running else "—"
 
 
 class RunningAppsDialog:
@@ -52,7 +53,7 @@ class RunningAppsDialog:
         self.listed_ids: set[str] = set()
 
         self.window = tk.Toplevel(parent)
-        self.window.title("Добавить из запущенных и окон")
+        self.window.title(tr("dialog.running.title"))
         self.window.geometry("1000x480")
         self.window.minsize(760, 340)
         self.window.transient(parent)
@@ -63,9 +64,7 @@ class RunningAppsDialog:
 
         ttk.Label(
             main,
-            text="Процессы и приложения с открытыми окнами. "
-            "Выберите одно или несколько (Ctrl или Shift). "
-            "Записи, которые уже есть в списке, отмечены.",
+            text=tr("tk.running.hint"),
         ).pack(anchor="w", pady=(0, 8))
 
         tree_frame = ttk.Frame(main)
@@ -77,10 +76,10 @@ class RunningAppsDialog:
             show="headings",
             selectmode="extended",
         )
-        self.tree.heading("name", text="Имя")
-        self.tree.heading("path", text="Путь")
-        self.tree.heading("window", text="Окно")
-        self.tree.heading("status", text="Статус")
+        self.tree.heading("name", text=tr("tk.running.column.name"))
+        self.tree.heading("path", text=tr("common.table.header.path"))
+        self.tree.heading("window", text=tr("common.table.header.window"))
+        self.tree.heading("status", text=tr("tk.running.column.status"))
         self.tree.column("name", width=200, anchor="w")
         self.tree.column("path", width=380, anchor="w")
         self.tree.column("window", width=250, anchor="w")
@@ -106,15 +105,15 @@ class RunningAppsDialog:
         self.count_var = tk.StringVar()
         ttk.Label(footer, textvariable=self.count_var).pack(side="left")
 
-        ttk.Button(footer, text="Отмена", command=self.window.destroy).pack(
+        ttk.Button(footer, text=tr("common.cancel"), command=self.window.destroy).pack(
             side="right"
         )
         self.add_button = ttk.Button(
-            footer, text="Добавить", command=self._add_selected
+            footer, text=tr("common.add"), command=self._add_selected
         )
         self.add_button.pack(side="right", padx=(0, 8))
         self.refresh_button = ttk.Button(
-            footer, text="Обновить список", command=self.reload
+            footer, text=tr("common.refresh"), command=self.reload
         )
         self.refresh_button.pack(side="right", padx=(0, 8))
 
@@ -131,9 +130,9 @@ class RunningAppsDialog:
         try:
             running = self.load()
         except Exception as error:
-            LOG.exception("Ошибка чтения запущенных приложений и окон")
+            LOG.exception(tr("app.log.error.running_read"))
             messagebox.showerror(
-                "Из запущенных и окон", str(error), parent=self.window
+                tr("app.dialog.running_title"), str(error), parent=self.window
             )
             return False
 
@@ -155,14 +154,17 @@ class RunningAppsDialog:
                     application.name,
                     application.exe,
                     application.window_title,
-                    "уже в списке" if listed else "",
+                    tr("tk.running.existing_status") if listed else "",
                 ),
                 tags=("listed",) if listed else (),
             )
 
         self.count_var.set(
-            f"Запущено и открыто: {len(running)} | "
-            f"Уже в списке: {len(self.listed_ids)}"
+            tr(
+                "tk.running.counts",
+                open=len(running),
+                listed=len(self.listed_ids),
+            )
         )
         return True
 
@@ -170,8 +172,8 @@ class RunningAppsDialog:
         selection = self.tree.selection()
         if not selection:
             messagebox.showinfo(
-                "Из запущенных и окон",
-                "Выберите приложение.",
+                tr("app.dialog.running_title"),
+                tr("tk.running.no_selection"),
                 parent=self.window,
             )
             return
@@ -181,8 +183,8 @@ class RunningAppsDialog:
         ]
         if not chosen:
             messagebox.showinfo(
-                "Из запущенных и окон",
-                "Все выбранные приложения уже есть в списке.",
+                tr("app.dialog.running_title"),
+                tr("tk.running.all_existing"),
                 parent=self.window,
             )
             return
@@ -196,8 +198,8 @@ class RunningAppsDialog:
             return
         if iid in self.listed_ids:
             messagebox.showinfo(
-                "Из запущенных и окон",
-                "Это приложение уже есть в списке.",
+                tr("app.dialog.running_title"),
+                tr("tk.running.already_exists"),
                 parent=self.window,
             )
             return
@@ -212,7 +214,7 @@ class RunningAppsDialog:
         errors = self.on_add(applications)
         if errors:
             messagebox.showwarning(
-                "Из запущенных и окон",
+                tr("app.dialog.running_title"),
                 "\n".join(errors),
                 parent=self.window,
             )
@@ -230,7 +232,7 @@ class App:
         self._build_ui()
 
         if self.controller.start():
-            self.status_var.set("Загрузка списка приложений...")
+            self.status_var.set(tr("tk.app.loading"))
         self._set_busy(self.controller.busy)
 
         self.root.after(100, self._poll_events)
@@ -255,45 +257,45 @@ class App:
         top = ttk.Frame(main)
         top.pack(fill="x", pady=(0, 8))
 
-        ttk.Label(top, text="Поиск:").pack(side="left")
+        ttk.Label(top, text=tr("tk.app.search_label")).pack(side="left")
         self.search_var = tk.StringVar()
         search = ttk.Entry(top, textvariable=self.search_var, width=32)
         search.pack(side="left", padx=(6, 12), fill="x", expand=True)
         self.search_var.trace_add("write", self._on_search)
 
         self.refresh_button = ttk.Button(
-            top, text="Обновить список", command=self._on_refresh
+            top, text=tr("common.refresh"), command=self._on_refresh
         )
         self.refresh_button.pack(side="right")
 
         actions = ttk.Frame(main)
         actions.pack(fill="x", pady=(0, 8))
 
-        self.start_button = ttk.Button(actions, text="ПУСК", command=self._on_start)
+        self.start_button = ttk.Button(actions, text=tr("tk.app.start_button"), command=self._on_start)
         self.start_button.pack(side="left")
 
         self.check_button = ttk.Button(
-            actions, text="Проверить", command=self._on_check
+            actions, text=tr("tk.app.check_button"), command=self._on_check
         )
         self.check_button.pack(side="left", padx=(8, 0))
 
         self.select_all_button = ttk.Button(
-            actions, text="Выбрать все", command=self._select_all_visible
+            actions, text=tr("tk.app.select_all"), command=self._select_all_visible
         )
         self.select_all_button.pack(side="left", padx=(24, 0))
 
         self.clear_all_button = ttk.Button(
-            actions, text="Снять все", command=self._clear_all_visible
+            actions, text=tr("tk.app.clear_all"), command=self._clear_all_visible
         )
         self.clear_all_button.pack(side="left", padx=(8, 0))
 
         self.add_button = ttk.Menubutton(
-            actions, text="Добавить приложение"
+            actions, text=tr("app.add.tooltip")
         )
         self.add_menu = tk.Menu(self.add_button, tearoff=False)
-        self.add_menu.add_command(label="Вручную…", command=self._on_add_app)
+        self.add_menu.add_command(label=tr("app.add.menu.manual"), command=self._on_add_app)
         self.add_menu.add_command(
-            label="Из запущенных…", command=self._on_add_running
+            label=tr("app.add.menu.running"), command=self._on_add_running
         )
         self.add_button.configure(menu=self.add_menu)
         self.add_button.pack(side="left", padx=(24, 0))
@@ -309,8 +311,8 @@ class App:
             selectmode="browse",
         )
         self.tree.heading("check", text="✓")
-        self.tree.heading("name", text="Приложение")
-        self.tree.heading("status", text="Статус")
+        self.tree.heading("name", text=tr("common.table.header.name"))
+        self.tree.heading("status", text=tr("tk.running.column.status"))
         self.tree.column("check", width=44, anchor="center", stretch=False)
         self.tree.column("name", width=430, anchor="w")
         self.tree.column("status", width=150, anchor="center", stretch=False)
@@ -329,10 +331,10 @@ class App:
 
         status = ttk.Frame(main)
         status.pack(fill="x", pady=(6, 0))
-        self.status_var = tk.StringVar(value="Загрузка списка приложений...")
+        self.status_var = tk.StringVar(value=tr("tk.app.loading"))
         ttk.Label(status, textvariable=self.status_var).pack(side="left")
 
-        log_frame = ttk.LabelFrame(main, text="Журнал", padding=6)
+        log_frame = ttk.LabelFrame(main, text=tr("app.details.tab.log"), padding=6)
         log_frame.pack(fill="x", pady=(8, 0))
 
         self.log_text = tk.Text(log_frame, height=8, state="disabled", wrap="word")
@@ -397,9 +399,12 @@ class App:
 
     def _update_counts(self) -> None:
         self.status_var.set(
-            f"Найдено: {len(self.controller.apps)} | "
-            f"Показано: {len(self.visible_ids)} | "
-            f"Выбрано: {self.controller.selected_count(self.visible_ids)}"
+            tr(
+                "tk.app.counts",
+                found=len(self.controller.apps),
+                shown=len(self.visible_ids),
+                selected=self.controller.selected_count(self.visible_ids),
+            )
         )
 
     def _on_search(self, *_args: object) -> None:
@@ -453,8 +458,8 @@ class App:
 
         target = filedialog.askopenfilename(
             parent=self.root,
-            title="Добавить приложение",
-            filetypes=[("Программы", "*.exe")],
+            title=tr("app.add.tooltip"),
+            filetypes=[(tr("tk.app.add_file_filter"), "*.exe")],
         )
         if not target:
             return
@@ -462,8 +467,8 @@ class App:
         existing = self.controller.find_by_target(target)
         if existing is not None:
             messagebox.showinfo(
-                "Добавить приложение",
-                f"«{existing.name}» уже есть в списке.",
+                tr("app.add.tooltip"),
+                tr("app.dialog.add_exists", name=existing.name),
                 parent=self.root,
             )
             return
@@ -472,10 +477,10 @@ class App:
         try:
             self.controller.add_manual_app(title, target)
         except ManualAppError as error:
-            messagebox.showerror("Добавить приложение", str(error), parent=self.root)
+            messagebox.showerror(tr("app.add.tooltip"), str(error), parent=self.root)
             return
 
-        self._log("Добавлено: " + title)
+        self._log(tr("app.dialog.added", name=title))
 
     def _on_add_running(self) -> None:
         if self.controller.busy:
@@ -484,14 +489,14 @@ class App:
         try:
             running = self.controller.running_applications()
         except Exception as error:
-            LOG.exception("Ошибка чтения запущенных приложений и окон")
-            messagebox.showerror("Из запущенных и окон", str(error), parent=self.root)
+            LOG.exception(tr("app.log.error.running_read"))
+            messagebox.showerror(tr("app.dialog.running_title"), str(error), parent=self.root)
             return
 
         if not running:
             messagebox.showinfo(
-                "Из запущенных и окон",
-                "Подходящих запущенных приложений и окон не найдено.",
+                tr("app.dialog.running_title"),
+                tr("app.dialog.running_not_found"),
                 parent=self.root,
             )
             return
@@ -499,7 +504,9 @@ class App:
         def add(applications: list[RunningApplication]) -> list[str]:
             added, errors = self.controller.add_running_apps(applications)
             if added:
-                self._log("Добавлено из запущенных и окон: " + ", ".join(added))
+                self._log(
+                    tr("app.dialog.running_added", names=", ".join(added))
+                )
             return errors
 
         RunningAppsDialog(
@@ -511,20 +518,20 @@ class App:
 
     def _on_refresh(self) -> None:
         if self.controller.load_apps(force=True):
-            self.status_var.set("Обновление списка приложений...")
+            self.status_var.set(tr("tk.app.refreshing"))
 
     def _on_check(self) -> None:
         if self.controller.busy:
             return
         if not self.controller.apps:
-            messagebox.showinfo("Проверка", "Список приложений пока пуст.", parent=self.root)
+            messagebox.showinfo(tr("tk.app.check_title"), tr("app.dialog.start_empty"), parent=self.root)
             return
 
         try:
             result = self.controller.plan()
         except Exception as error:
-            LOG.exception("Ошибка пробного прогона")
-            messagebox.showerror("Ошибка", str(error), parent=self.root)
+            LOG.exception(tr("tk.app.check_error"))
+            messagebox.showerror(tr("common.error"), str(error), parent=self.root)
             return
 
         if result is None:
@@ -532,32 +539,49 @@ class App:
 
         parts: list[str] = []
         if result.planned_launch:
-            parts.append("Будет запущено:\n" + "\n".join(result.planned_launch))
+            parts.append(
+                tr(
+                    "tk.app.check.will_launch",
+                    names="\n".join(result.planned_launch),
+                )
+            )
         if result.planned_close:
-            parts.append("Будет закрыто:\n" + "\n".join(result.planned_close))
+            parts.append(
+                tr(
+                    "tk.app.check.will_close",
+                    names="\n".join(result.planned_close),
+                )
+            )
         if result.skipped:
-            parts.append("Уже запущено (останется):\n" + "\n".join(result.skipped))
+            parts.append(
+                tr(
+                    "tk.app.check.already_running",
+                    names="\n".join(result.skipped),
+                )
+            )
         if result.protected_skipped:
             parts.append(
-                "Защищено от закрытия (останется):\n"
-                + "\n".join(result.protected_skipped)
+                tr(
+                    "tk.app.check.protected",
+                    names="\n".join(result.protected_skipped),
+                )
             )
         if not parts:
-            parts.append("Изменений нет.")
+            parts.append(tr("app.result.no_changes"))
 
-        messagebox.showinfo("Проверка", "\n\n".join(parts), parent=self.root)
+        messagebox.showinfo(tr("tk.app.check_title"), "\n\n".join(parts), parent=self.root)
 
     def _on_start(self) -> None:
         if self.controller.busy:
             return
         if not self.controller.apps:
-            messagebox.showinfo("ПУСК", "Список приложений пока пуст.", parent=self.root)
+            messagebox.showinfo(tr("tk.app.start_button"), tr("app.dialog.start_empty"), parent=self.root)
             return
 
         if not self.controller.selected_ids:
             close_all = messagebox.askyesno(
-                "Ничего не выбрано",
-                "Закрыть все приложения из списка?",
+                tr("dialog.profile.edit.empty_list"),
+                tr("tk.app.start_close_all_question"),
                 parent=self.root,
             )
             if not close_all:
@@ -565,51 +589,69 @@ class App:
 
         if self.controller.needs_warning():
             messagebox.showwarning(
-                "Внимание",
-                "ПУСК закрывает невыбранные приложения из списка без дополнительного "
-                "подтверждения.\n\n"
-                "Несохранённые данные могут быть потеряны. Используйте «Проверить», "
-                "чтобы сначала увидеть план действий.",
+                tr("tk.app.start_warning_title"),
+                tr("tk.app.start_warning_text"),
                 parent=self.root,
             )
             self.controller.acknowledge_warning()
 
         if self.controller.run():
-            self.status_var.set("Выполняется...")
+            self.status_var.set(tr("tk.app.starting"))
 
     def _on_result(self, result: OperationResult) -> None:
         if result.launched:
-            self._log("Запущено: " + ", ".join(result.launched))
+            self._log(
+                tr("tk.app.result.launched", names=", ".join(result.launched))
+            )
         if result.graceful_closed:
-            self._log("Закрыто: " + ", ".join(result.graceful_closed))
+            self._log(
+                tr("tk.app.result.closed", names=", ".join(result.graceful_closed))
+            )
         if result.forced_closed:
-            self._log("Закрыто принудительно: " + ", ".join(result.forced_closed))
+            self._log(
+                tr(
+                    "tk.app.result.forced_closed",
+                    names=", ".join(result.forced_closed),
+                )
+            )
         if result.awaiting_user:
             self._log(
-                "Ожидает подтверждения: " + ", ".join(result.awaiting_user)
+                tr(
+                    "tk.app.result.awaiting",
+                    names=", ".join(result.awaiting_user),
+                )
             )
         if result.skipped:
-            self._log("Уже запущено: " + ", ".join(result.skipped))
+            self._log(
+                tr(
+                    "tk.app.result.already_running",
+                    names=", ".join(result.skipped),
+                )
+            )
         if result.protected_skipped:
             self._log(
-                "Защищено, не закрываем: " + ", ".join(result.protected_skipped)
+                tr(
+                    "tk.app.result.protected_skipped",
+                    names=", ".join(result.protected_skipped),
+                )
             )
         for note in result.notes:
             self._log(note)
         if result.errors:
             for error in result.errors:
-                self._log("Ошибка: " + error)
+                self._log(tr("tk.app.error_prefix", message=error))
             messagebox.showwarning(
-                "Ошибки",
+                tr("common.errors"),
                 "\n".join(result.errors),
                 parent=self.root,
             )
         if result.awaiting_user:
             messagebox.showwarning(
-                "Ожидают подтверждения",
-                "Эти приложения не закрыты: они показывают диалог сохранения "
-                "или закрытие приложений в трее отключено в настройках "
-                "(close_tray_apps).\n\n" + "\n".join(result.awaiting_user),
+                tr("app.result.awaiting_title"),
+                tr(
+                    "tk.app.result.awaiting_text",
+                    names="\n".join(result.awaiting_user),
+                ),
                 parent=self.root,
             )
         if not any(
@@ -624,14 +666,14 @@ class App:
                 result.errors,
             )
         ):
-            self._log("Изменений нет.")
+            self._log(tr("app.result.no_changes"))
 
         self._populate_tree()
 
     def _on_error(self, message: str) -> None:
-        self.status_var.set("Ошибка")
-        self._log("Ошибка: " + message)
-        messagebox.showerror("Ошибка", message, parent=self.root)
+        self.status_var.set(tr("common.error"))
+        self._log(tr("tk.app.error_prefix", message=message))
+        messagebox.showerror(tr("common.error"), message, parent=self.root)
 
     # ------------------------------------------------------------- оформление
 

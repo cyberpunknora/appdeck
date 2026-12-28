@@ -1,0 +1,523 @@
+key	text
+common.cancel	Отмена
+common.save	Сохранить
+common.close	Закрыть
+common.add	Добавить
+common.delete	Удалить
+common.edit	Редактировать
+common.duplicate	Дублировать
+common.refresh	Обновить список
+common.clear_selection	Снять выбор
+common.clear_selection.tooltip	Снять выбор ({count})
+common.search_clear	Очистить поиск
+common.error	Ошибка
+common.errors	Ошибки
+common.error_prefix	Ошибка: {message}
+common.empty	Ничего не найдено
+common.table.header.check	Выбор
+common.table.header.name	Приложение
+common.table.header.path	Путь
+common.table.header.window	Окно
+common.sort_hint	Сортировать
+common.file.read_failed	Не удалось прочитать {path}: {error}
+common.file.read_not_object	{path}: ожидался JSON-объект
+common.file.save_failed	Не удалось сохранить {path}: {error}
+app.window_title	App Opener
+app.table.header.status	Состояние
+app.table.header.check.tooltip	Сортировать
+app.table.header.status.tooltip	Сортировать
+app.table.header.name.tooltip	Сортировать. Запустить (Enter), переименовать (F2)
+app.table.header.path.tooltip	Сортировать
+app.table.cell.status.tooltip	Переключить статус
+app.table.cell.name.tooltip	Переименовать (F2)
+app.table.cell.path.tooltip	Путь к файлу
+app.empty.search_not_found	Ничего не найдено по запросу «{query}».
+app.empty.filter_empty	В этом фильтре нет приложений.
+app.empty.loading	Обновление списка приложений…
+app.empty.list_empty	Список приложений пуст.\nНажмите «Обновить список».
+app.top.undo	Отменить (Ctrl+Z)
+app.top.redo	Повторить (Ctrl+Y)
+app.search.placeholder	Поиск: имя, путь, процесс…
+app.search.tooltip	Поиск (Ctrl+F): имя, исходное имя, путь, процесс.\nОператоры: is:running, is:favorite, is:hidden, is:system.\nОчистить (Esc).
+app.add.tooltip	Добавить приложение
+app.add.menu.manual	Вручную…
+app.add.menu.running	Из запущенных…
+app.settings.tooltip	Настройки
+app.filters.button	Фильтры
+app.filters.tooltip.toggle	Показать или скрыть панель фильтров
+app.filters.tooltip.show	Показать фильтры
+app.filters.tooltip.hide	Скрыть фильтры
+app.filters.clear.tooltip	Сбросить фильтр и скрыть чипы
+app.filters.clear.accessible	Сбросить фильтр и скрыть чипы
+app.filters.chip.all	Все
+app.filters.chip.running	Запущенные
+app.filters.chip.favorite	Избранное
+app.filters.chip.system	Системные
+app.filters.chip.protected	Защищённые
+app.filters.chip.admin	От администратора
+app.filters.chip.hidden	Скрытые
+app.profiles.create	Создать профиль
+app.profiles.chip.tooltip	Профиль «{name}»: запустить; ПКМ — редактировать, дублировать, удалить
+app.profiles.chip.accessible	Профиль «{name}»
+app.selection.caption	Выбрано:
+app.selection.count_tooltip	Выбрано: {count}
+app.selection.outside	{count} ({outside} вне фильтра)
+app.selection.outside_tooltip	Выбрано: {count} ({outside} вне фильтра или поиска)
+app.selection.profile	Профиль «{name}»
+app.selection.starting	Запуск…
+app.selection.closing	Закрытие…
+app.selection.error	Ошибка
+app.start.button	СТАРТ
+app.stop.button	СТОП
+app.start.tooltip.none	Отметьте приложения для запуска
+app.start.tooltip.one	Запустить: {count} приложение
+app.start.tooltip.few	Запустить: {count} приложения
+app.start.tooltip.many	Запустить: {count} приложений
+app.stop.tooltip.none	Отметьте запущенные приложения
+app.stop.tooltip.one	Закрыть: {count} приложение
+app.stop.tooltip.few	Закрыть: {count} приложения
+app.stop.tooltip.many	Закрыть: {count} приложений
+app.log.error.details_state	Не удалось сохранить состояние нижней панели
+app.log.error.filters_state	Не удалось сохранить состояние полосы фильтров
+app.log.error.active_filter	Не удалось сохранить активный фильтр
+app.log.error.sort	Не удалось сохранить сортировку
+app.log.error.select_all	Не удалось изменить выбор приложений
+app.log.error.clear_selection	Не удалось снять выбор приложений
+app.log.error.status_mass	Не удалось изменить статусы приложений
+app.log.statuses_no_change	Статусы уже в нужном состоянии
+app.log.error.system_protected	Выбранные приложения защищены системой
+app.log.error.undo	Не удалось отменить изменение
+app.log.undo_done	Изменение отменено
+app.log.error.redo	Не удалось повторить изменение
+app.log.redo_done	Изменение повторено
+app.log.error.toggle_choice	Не удалось изменить выбор приложения
+app.log.error.selection_save	Не удалось сохранить выбор приложений
+app.log.error.app_status	Не удалось изменить статус приложения
+app.log.error.reset_name	{name}: не удалось сбросить название
+app.log.name_reset	Название сброшено: {name}
+app.log.renamed	Переименовано: {old} → {new}
+app.log.error.protected_unlock	{name}: защищено системой, снять нельзя
+app.log.error.location_missing	{name}: папка не найдена — {folder}
+app.log.error.location_open	{name}: не удалось открыть папку
+app.log.error.launch_running	{name}: запуск уже выполняется
+app.log.error.close_protected	{name}: защищено от закрытия
+app.log.error.close_running	{name}: закрытие уже выполняется
+app.log.error.remove_failed	Не удалось удалить: {name}
+app.log.error.profile_not_found	Профиль не найден
+app.log.error.profile_missing	Профиль «{name}»: нет в списке — {names}
+app.log.error.profile_empty	Профиль «{name}»: нечего запускать или закрывать
+app.log.error.profile_save	Не удалось сохранить профиль «{name}»
+app.log.error.profile_duplicate	Не удалось дублировать профиль
+app.log.profile_duplicated	Создана копия профиля: {name}
+app.log.error.profile_delete	Не удалось удалить профиль
+app.log.profile_deleted	Профиль удалён: {name}
+app.log.profile_saved	Профиль сохранён: {name} (запуск: {launch}, закрытие: {closing})
+app.log.profile_created	Профиль создан: {name} (запуск: {launch}, закрытие: {closing})
+app.log.profile_closing_all_others	все остальные
+app.log.profile_closing_all_except	всё, кроме {count}
+app.log.profile_closing_none	нет
+app.action.mass.launch	Запустить выбранные ({count})
+app.action.mass.close	Закрыть выбранные ({count})
+app.action.mass.clear_selection	Снять выбор ({count})
+app.menu.selected_header	Выбранные приложения: {count}
+app.mass.log.one	{label}: {count} приложение
+app.mass.log.few	{label}: {count} приложения
+app.mass.log.many	{label}: {count} приложений
+app.log.error.prefill	Ошибка предзаполнения списка из кэша
+app.log.error.preview	Ошибка предпросмотра профиля
+app.log.error.icons_warm	Ошибка загрузки иконок
+app.log.error.live_plan	Ошибка расчёта плана
+app.log.error.running_read	Ошибка чтения запущенных приложений и окон
+app.log.error.unhandled	Необработанная ошибка
+app.log.error.geometry	Не удалось сохранить размер и положение окна
+app.log.error.column_widths	Не удалось сохранить ширины колонок
+app.log.error.dialog_size	Не удалось сохранить размер диалога
+app.log.error.small_columns	Не удалось сохранить ширины колонок таблицы
+app.log.error.reset_ui	Не удалось сбросить оформление
+app.log.ui_reset	Оформление сброшено
+app.log.error.save_security	Не удалось сохранить настройку безопасности «{key}»
+app.log.error.save_setting	Не удалось сохранить настройку «{key}»
+app.dialog.remove_title	Удалить из списка
+app.dialog.remove_question	Удалить «{name}» из списка?\n\nЗапись будет удалена из apps.json, запущенное приложение — закрыто. Автопоиск её не вернёт: вернуть можно только вручную.
+app.dialog.add_title	Добавить приложение
+app.dialog.add_file_filter	Программы (*.exe)
+app.dialog.add_exists	«{name}» уже есть в списке.
+app.dialog.added	Добавлено: {name}
+app.dialog.running_title	Из запущенных и окон
+app.dialog.running_not_found	Запущенные приложения и окна не найдены.
+app.dialog.running_added	Добавлено из запущенных и окон: {names}
+app.dialog.profile_delete_title	Удалить профиль
+app.dialog.profile_delete_question	Удалить профиль «{name}»?
+app.dialog.start_empty	Список приложений пока пуст.
+app.dialog.start_nothing_selected	Ничего не выбрано. Отметьте приложения для запуска.
+app.result.launched	Запущено: {names}
+app.result.closed	Закрыто: {names}
+app.result.forced_closed	Закрыто принудительно: {names}
+app.result.awaiting	Ожидает подтверждения: {names}
+app.result.not_started	Не запущено: {names}
+app.result.already_running	Уже запущено: {names}
+app.result.protected_skipped	Защищено от закрытия: {names}
+app.result.no_changes	Изменений нет
+app.result.errors_title	Ошибки
+app.result.awaiting_title	Ожидают подтверждения
+app.result.awaiting_text	Не закрыты: показывают диалог сохранения или в настройках отключено закрытие приложений в трее (close_tray_apps).\n\n{names}
+app.status_text.running	запущено
+app.status_text.hidden	скрыто
+app.status_text.admin	от администратора
+app.status.more	Действия приложения
+app.status.close	Закрыть приложение
+app.status.close.protected	Защищено от закрытия
+app.status.favorite.remove	Убрать из избранного
+app.status.hidden.show	Показать приложение
+app.status.admin.toggle	Запуск от администратора: переключить
+app.status.rename.reset	Сбросить название
+app.status.lock.protected	Защищено системой: снять нельзя
+app.status.lock.unlock	Снять защиту от закрытия
+app.status.lock.lock	Защитить от закрытия
+app.action.launch	Запустить
+app.action.close	Закрыть
+app.action.close.protected	Закрыть нельзя: защищено от закрытия
+app.action.favorite.add	Добавить в избранное
+app.action.favorite.remove	Убрать из избранного
+app.action.hidden.hide_tooltip	Скрыть приложение
+app.action.hidden.show_tooltip	Показать приложение
+app.action.hidden.hide	Скрыть
+app.action.hidden.show	Показать
+app.action.lock.lock	Защитить от закрытия
+app.action.lock.unlock	Снять защиту от закрытия
+app.action.admin.toggle	Запуск от администратора: переключить
+app.action.admin.enable_tooltip	Запускать от администратора
+app.action.admin.disable	Не запускать от администратора
+app.action.admin.enable	Запускать от администратора
+app.action.rename	Переименовать
+app.action.rename.reset	Сбросить название
+app.action.open_location	Открыть папку
+app.action.remove	Удалить из списка…
+app.bottom.refresh.tooltip	Обновить список (F5)\nОбновлено: {age}\n{updated_at}
+app.bottom.refresh.tooltip_busy	Обновление списка…
+app.bottom.updated_initial	Ещё не обновлялось
+app.bottom.updated	Обновлено: {age}
+app.bottom.found	Найдено: {count}
+app.bottom.running	Запущено: {count}
+app.bottom.details	Журнал и сводка
+app.bottom.details.tooltip.show	Показать журнал и сводку
+app.bottom.details.tooltip.hide	Скрыть журнал и сводку
+app.details.tab.log	Журнал
+app.details.tab.summary	Сводка
+app.details.close.tooltip	Скрыть журнал и сводку
+app.refresh.never	ещё не обновлялось
+app.refresh.just_now	обновлено только что
+app.refresh.minutes.one	обновлено {minutes} минуту назад
+app.refresh.minutes.few	обновлено {minutes} минуты назад
+app.refresh.minutes.many	обновлено {minutes} минут назад
+app.refresh.hours.one	обновлено {hours} час назад
+app.refresh.hours.few	обновлено {hours} часа назад
+app.refresh.hours.many	обновлено {hours} часов назад
+app.refresh.days.one	обновлено {days} день назад
+app.refresh.days.few	обновлено {days} дня назад
+app.refresh.days.many	обновлено {days} дней назад
+app.refresh_short.just_now	только что
+app.refresh_short.minutes.one	{minutes} минуту назад
+app.refresh_short.minutes.few	{minutes} минуты назад
+app.refresh_short.minutes.many	{minutes} минут назад
+app.refresh_short.hours.one	{hours} час назад
+app.refresh_short.hours.few	{hours} часа назад
+app.refresh_short.hours.many	{hours} часов назад
+app.refresh_short.days.one	{days} день назад
+app.refresh_short.days.few	{days} дня назад
+app.refresh_short.days.many	{days} дней назад
+app.refresh.tooltip.unknown	Время обновления неизвестно
+app.refresh.tooltip.updated	Обновлено: {date}
+dialog.running.title	Добавить из запущенных и окон
+dialog.running.hint	Процессы и приложения с открытыми окнами. Отметьте нужные строки галочками или протяжкой мышью. Уже добавленные приглушены и не выбираются.
+dialog.running.search_placeholder	Поиск запущенных приложений…
+dialog.running.count	Выбрано: {count}
+dialog.running.error_title	Из запущенных и окон
+dialog.running.excluded_hint	Уже в списке
+dialog.settings.title	Настройки
+dialog.settings.heading	Интерфейс
+dialog.settings.show_path	Показывать колонку «Путь»
+dialog.settings.show_checkboxes	Показывать колонку «Выбор»
+dialog.settings.allow_protected	Разрешить закрывать системные утилиты и процессы из never_close_processes
+dialog.settings.allow_protected.tooltip	Снимает защиту с системных утилит, консолей и процессов из never_close_processes (включая OpenCode). Процесс App Opener и PROTECTED_PROCESSES остаются под защитой.
+dialog.settings.hint	Журнал и сводка — в нижней панели. Действия — по ПКМ. Ширина колонки — двойной щелчок по границе.
+dialog.settings.reset_ui	Сбросить оформление
+dialog.settings.reset_ui.tooltip	Вернуть стандартные ширины колонок, размер окна, панель фильтров и размеры диалогов
+dialog.settings.reset_ui.title	Сбросить оформление
+dialog.settings.reset_ui.question	Сбросить оформление?\n\nШирины колонок, размер окна, панель фильтров и размеры диалогов вернутся к умолчаниям. Список приложений, профили и скрытые приложения не изменятся.
+dialog.settings.security.title	Безопасность
+dialog.settings.security.question	Разрешить закрывать системные утилиты, консоли (cmd.exe, powershell.exe и другие) и процессы из never_close_processes, включая OpenCode?\n\nЭто ослабит защиту: их можно будет закрыть кнопкой СТОП, профилем или из строки. Процесс App Opener и PROTECTED_PROCESSES остаются под защитой.
+dialog.profile.edit.title	Редактирование профиля
+dialog.profile.edit.title_new	Новый профиль
+dialog.profile.edit.color_tooltip	Выбрать цвет профиля
+dialog.profile.edit.color_accessible	Цвет профиля
+dialog.profile.edit.color_swatch.tooltip	Цвет профиля: {color}
+dialog.profile.edit.name_placeholder	Название профиля
+dialog.profile.edit.launch_title	Открыть при запуске профиля
+dialog.profile.edit.pick_launch	Выбрать приложения
+dialog.profile.edit.close_title	Закрыть при запуске профиля
+dialog.profile.edit.close_all_badge	все
+dialog.profile.edit.mode_accessible	Режим закрытия при запуске профиля
+dialog.profile.edit.mode.all_others	Все остальные приложения
+dialog.profile.edit.mode.selected	Только выбранные приложения
+dialog.profile.edit.mode.all_except	Всё, кроме выбранных приложений
+dialog.profile.edit.mode.none	Ничего не закрывать
+dialog.profile.edit.empty_list	Ничего не выбрано
+dialog.profile.edit.more_hidden	\nи ещё {count}
+dialog.profile.edit.pick_exceptions	Выбрать исключения
+dialog.profile.edit.close_title_selected	Закрыть эти приложения:
+dialog.profile.edit.close_title_except	Не закрывать эти приложения:
+dialog.profile.edit.no_exceptions	Исключений нет — закроются все запущенные
+dialog.profile.edit.all_others_hint	Закроются все запущенные, кроме отмеченных для запуска. Системная защита сохраняется.
+dialog.profile.edit.none_hint	Приложения не закрываются.
+dialog.profile.edit.preview.more	 и ещё {count}
+dialog.profile.edit.preview.open	Откроется: {names}
+dialog.profile.edit.preview.open_tooltip	Откроется:\n{names}
+dialog.profile.edit.preview.close	Закроется: {names}
+dialog.profile.edit.preview.close_tooltip	Закроется:\n{names}
+dialog.profile.edit.preview.missing	Нет в списке: {names}
+dialog.profile.edit.preview.nothing	Нечего запускать или закрывать
+dialog.profile.edit.error.name	Введите название профиля.
+dialog.profile.edit.error.save	Не удалось сохранить профиль.
+dialog.profile.edit.picker.launch_title	Приложения для запуска
+dialog.profile.edit.picker.launch_excluded	Уже в списке закрытия
+dialog.profile.edit.picker.close_title	Приложения для закрытия
+dialog.profile.edit.picker.except_title	Исключения (не закрывать)
+dialog.profile.edit.picker.close_excluded	Уже в списке запуска
+dialog.profile.edit.picker.excluded_default	Недоступно для выбора
+dialog.profile.edit.picker.hidden_tooltip	Скрытое приложение: добавлено в профиль явно
+dialog.profile.picker.search_placeholder	Поиск приложений…
+dialog.profile.picker.count	Выбрано: {count}
+summary.open.title	Откроется
+summary.open.subtitle	По кнопке СТАРТ
+summary.open.empty	Ничего не выбрано
+summary.close.title	Закроется
+summary.close.subtitle	По кнопке СТОП
+summary.close.empty	Среди выбранных нет запущенных
+summary.empty_selection	Ничего не выбрано: запускать нечего.
+summary.security_notice	Защита ослаблена: разрешено закрывать системные утилиты, консоли и процессы из never_close_processes.
+controller.log.security_enabled	Защита снята настройкой: можно закрывать системные утилиты, консоли и процессы из never_close_processes
+controller.log.security_disabled	Системная защита снова включена: защищённые приложения и процессы из never_close_processes не закрываются
+controller.profile.copy_suffix	 (копия)
+controller.profile.copy_suffix_number	 (копия {counter})
+controller.log.close_not_running	{name}: уже не запущено
+controller.log.close_awaiting	{name}: не закрыто — нужно подтверждение (диалог сохранения или трей)
+controller.log.close_forced	Закрыто принудительно: {name}
+controller.log.close_done	Закрыто: {name}
+controller.log.settings_write_failed	Не удалось сохранить настройки в фоне
+controller.log.cache_read_failed	Ошибка чтения кэша при старте
+controller.log.apps_load_failed	Ошибка загрузки приложений
+controller.log.apps_loaded	Загружено приложений: {count}
+controller.log.snapshot_failed	Ошибка проверки запущенных приложений
+controller.log.status_mass_save_failed	Не удалось сохранить новые статусы
+controller.log.status_restore_failed	Не удалось сохранить восстановленные статусы
+controller.error.name_required	Укажите название приложения.
+controller.error.not_exe	Файл {path} не является .exe.
+controller.error.file_not_found	Файл не найден: {path}.
+controller.error.protected	{file_name} — защищённый процесс, добавить нельзя.
+controller.error.busy	Дождитесь завершения текущей операции.
+controller.error.already_exists	«{name}» уже есть в списке.
+controller.log.windows_read_failed	Ошибка чтения открытых окон
+controller.log.remove_failed	Не удалось удалить приложение: {error}
+controller.log.remove_already	{name}: запись уже удалена
+controller.log.remove_done	Удалено: {name}
+controller.log.launch_failed	Не удалось запустить: {name}
+controller.log.launch_done	Запущено: {name}
+controller.log.launch_already	{name}: уже запущено
+controller.log.launch_error	{name}: не удалось запустить — {detail}
+controller.log.close_error_protected	{name}: защищено от закрытия
+controller.log.close_failed	Не удалось закрыть: {name}
+controller.log.close_removed_error	Не удалось закрыть удалённое приложение
+controller.log.close_removed_failed	{name}: не удалось закрыть — {error}
+controller.log.run_error	Ошибка запуска
+controller.log.stop_error	Ошибка закрытия
+controller.log.profile_error	Ошибка запуска профиля
+app_control.launch.already_running	уже запущено
+app_control.shell_error.file_not_found	файл не найден
+app_control.shell_error.path_not_found	путь не найден
+app_control.shell_error.cancelled_uac	запуск отменён в окне UAC или нет прав
+app_control.shell_error.file_busy	файл занят другим приложением
+app_control.shell_error.incomplete	операция не завершена
+app_control.shell_error.dde_timeout	истекло время ожидания DDE
+app_control.shell_error.dde_failed	сбой DDE
+app_control.shell_error.dde_busy	DDE занят
+app_control.shell_error.no_default_app	для файла нет приложения по умолчанию
+app_control.shell_error.dll_missing	не найдена библиотека DLL
+app_control.shell_error.cancelled	запуск отменён в окне UAC
+app_control.shell_error.code	ShellExecute вернул код {code}
+app_control.launch.protected	защищённый процесс
+app_control.launch.file_not_found	файл не найден: {target}
+app_control.launch.admin_requested	запрошены права администратора
+app_control.force.no_rights	{name}: нет прав закрыть процесс {pid} (запущен от администратора?)
+app_control.force.failed	{name}: не удалось завершить процесс {pid} (запущен от администратора?)
+app_control.close.protected_list	{name}: защищённый процесс
+app_control.close.protected	{name}: защищено от закрытия
+app_control.close.remaining	{name}: процессы не закрыты: {pids}
+app_control.stop.dependency	{name} не закрыт: от него зависит {dependent}
+app_control.admin_close.failed	не удалось закрыть приложения с правами администратора: {error}
+app_control.admin_close.success	{name}: закрыто с правами администратора
+app_control.profile.missing	Нет в списке: {names}
+storage.read_settings_failed	Не удалось прочитать настройки: {error}
+storage.save_settings_failed	Не удалось сохранить настройки: {error}
+storage.profile_default_name	Профиль
+discovery.error.pywin32	Нужен pywin32. Установка: .\.venv\Scripts\python.exe -m pip install pywin32
+discovery.log.shortcut_failed	Не удалось прочитать ярлык {path}: {error}
+discovery.log.apps_folder_failed	Не удалось прочитать shell:AppsFolder: {error}
+discovery.log.packages_failed	Не удалось получить список пакетов: {error}
+discovery.log.packages_code	Get-AppxPackage вернул код {code}
+discovery.log.packages_parse	Не удалось разобрать список пакетов: {error}
+discovery.log.manual_no_object	manual_apps[{index}]: ожидался объект
+discovery.log.manual_required	manual_apps[{index}]: нужны поля name и target
+discovery.log.manual_exe	manual_apps[{index}]: target должен указывать на .exe
+discovery.log.manual_processes	manual_apps[{index}]: processes должен быть списком
+discovery.log.manual_protected	manual_apps[{index}]: защищённый процесс, запись пропущена
+discovery.log.manual_args	manual_apps[{index}]: args должен быть списком
+discovery.log.cache_read_failed	Не удалось прочитать кэш {path}: {error}
+elevation.process.label	процесс {pid}
+elevation.error.no_object	ожидался JSON-объект
+elevation.error.no_processes	нет списка processes
+elevation.error.invalid_result	помощник вернул некорректный результат
+elevation.error.close_failed	не удалось закрыть
+elevation.error.pid_reused	PID переиспользован, процесс не трогаем
+elevation.error.no_rights_terminate	нет прав даже от администратора
+elevation.error.force_failed	не удалось завершить процесс
+elevation.error.shell_no_rights	нет прав запустить помощник (UAC отменён?)
+elevation.error.shell_cancelled	запуск отменён в окне UAC
+elevation.error.shell_code	ShellExecute вернул код {code}
+elevation.error.wait_timeout	помощник не ответил за {timeout} сек.
+elevation.error.share_dir_failed	не удалось создать папку для обмена: {error}
+elevation.error.request_prepare_failed	не удалось подготовить запрос: {error}
+elevation.error.request_read_failed	не удалось прочитать запрос: {error}
+elevation.error.no_admin	нет прав администратора
+cli.error.unhandled	Непредвиденная ошибка
+cli.error.title	Ошибка
+cli.ui_argument_required	--ui требует значение: qt или tk
+cli.ui_argument_unknown	Неизвестный интерфейс: {ui}. Доступно: qt, tk
+icons.error.missing	Нет иконки {name}: {error}
+icons.error.not_svg	Файл {path} не является SVG.
+tk.status.running_locked	запущено 🔒
+tk.status.protected	🔒 защищено
+tk.status.running	запущено
+tk.running.title	Добавить из запущенных и окон
+tk.running.hint	Процессы и приложения с открытыми окнами. Выберите одно или несколько (Ctrl или Shift). Записи, которые уже есть в списке, отмечены.
+tk.running.column.name	Имя
+tk.running.column.path	Путь
+tk.running.column.window	Окно
+tk.running.column.status	Статус
+tk.running.cancel	Отмена
+tk.running.add	Добавить
+tk.running.refresh	Обновить список
+tk.running.error_read	Ошибка чтения запущенных приложений и окон
+tk.running.error_title	Из запущенных и окон
+tk.running.existing_status	уже в списке
+tk.running.counts	Запущено и открыто: {open} | Уже в списке: {listed}
+tk.running.no_selection	Выберите приложение.
+tk.running.all_existing	Все выбранные приложения уже есть в списке.
+tk.running.already_exists	Это приложение уже есть в списке.
+tk.app.loading	Загрузка списка приложений...
+tk.app.search_label	Поиск:
+tk.app.refresh	Обновить список
+tk.app.start_button	ПУСК
+tk.app.check_button	Проверить
+tk.app.select_all	Выбрать все
+tk.app.clear_all	Снять все
+tk.app.add_title	Добавить приложение
+tk.app.add_manual	Вручную…
+tk.app.add_running	Из запущенных…
+tk.app.column.name	Приложение
+tk.app.column.status	Статус
+tk.app.log_title	Журнал
+tk.app.counts	Найдено: {found} | Показано: {shown} | Выбрано: {selected}
+tk.app.add_file_filter	Программы
+tk.app.add_exists	«{name}» уже есть в списке.
+tk.app.added	Добавлено: {name}
+tk.app.running_error_title	Из запущенных и окон
+tk.app.running_none	Подходящих запущенных приложений и окон не найдено.
+tk.app.running_added	Добавлено из запущенных и окон: {names}
+tk.app.refreshing	Обновление списка приложений...
+tk.app.check_title	Проверка
+tk.app.check_empty	Список приложений пока пуст.
+tk.app.check_error	Ошибка пробного прогона
+tk.app.error_title	Ошибка
+tk.app.check.will_launch	Будет запущено:\n{names}
+tk.app.check.will_close	Будет закрыто:\n{names}
+tk.app.check.already_running	Уже запущено (останется):\n{names}
+tk.app.check.protected	Защищено от закрытия (останется):\n{names}
+tk.app.check.no_changes	Изменений нет.
+tk.app.start_title	ПУСК
+tk.app.start_empty	Список приложений пока пуст.
+tk.app.start_nothing_selected	Ничего не выбрано
+tk.app.start_close_all_question	Закрыть все приложения из списка?
+tk.app.start_warning_title	Внимание
+tk.app.start_warning_text	ПУСК закрывает невыбранные приложения из списка без дополнительного подтверждения.\n\nНесохранённые данные могут быть потеряны. Используйте «Проверить», чтобы сначала увидеть план действий.
+tk.app.starting	Выполняется...
+tk.app.result.launched	Запущено: {names}
+tk.app.result.closed	Закрыто: {names}
+tk.app.result.forced_closed	Закрыто принудительно: {names}
+tk.app.result.awaiting	Ожидает подтверждения: {names}
+tk.app.result.already_running	Уже запущено: {names}
+tk.app.result.protected_skipped	Защищено, не закрываем: {names}
+tk.app.error_prefix	Ошибка: {message}
+tk.app.result.errors_title	Ошибки
+tk.app.result.awaiting_title	Ожидают подтверждения
+tk.app.result.awaiting_text	Эти приложения не закрыты: они показывают диалог сохранения или закрытие приложений в трее отключено в настройках (close_tray_apps).\n\n{names}
+tk.app.result.no_changes	Изменений нет.
+tk.app.result.error_prefix	Ошибка: {message}
+first_run.title	Добро пожаловать в App Opener
+first_run.subtitle	Выберите, откуда искать установленные приложения. Это можно изменить позже в настройках.
+first_run.source.shortcuts	Ярлыки
+first_run.source.shortcuts.hint	меню «Пуск», рабочий стол и панель задач
+first_run.source.registry	Реестр
+first_run.source.registry.hint	записи App Paths и Uninstall
+first_run.source.uwp	Приложения Store (UWP)
+first_run.source.uwp.hint	установленные из Microsoft Store
+first_run.source.portable	Портативные приложения
+first_run.source.portable.hint	папки с деинсталлятором на дисках — дольше всего
+first_run.note	Ручные записи из apps.json загружаются всегда.
+first_run.start	Начать
+dialog.settings.scan.heading	Сканирование
+dialog.settings.scan_source.shortcuts	Ярлыки: меню «Пуск», рабочий стол и панель задач
+dialog.settings.scan_source.registry	Реестр: записи App Paths и Uninstall
+dialog.settings.scan_source.uwp	Приложения Store (UWP): установленные из Microsoft Store
+dialog.settings.scan_source.portable	Портативные приложения: папки с деинсталлятором на дисках — дольше всего
+dialog.settings.scan.hint	Ручные записи из apps.json загружаются всегда. Изменения применятся при следующем обновлении списка.
+app.log.error.save_scan_sources	Не удалось сохранить источники сканирования
+app.busy.loading	Загрузка приложений…
+app.busy.scan	Сканирование источников…
+app.busy.refresh	Обновление списка…
+app.busy.run	Запуск выбранных приложений…
+app.busy.stop	Закрытие выбранных приложений…
+app.busy.profile	Запуск профиля…
+first_run.back	Назад
+first_run.next	Далее
+first_run.welcome.subtitle	Все установленные приложения — в одном списке: отмечайте нужные и запускайте одной кнопкой.
+first_run.welcome.point1	Отметьте галочками нужные приложения в списке.
+first_run.welcome.point2	Нажмите «СТАРТ» — запустятся только выбранные.
+first_run.welcome.point3	«СТОП» закроет только отмеченные запущенные приложения.
+first_run.welcome.point4	Профили запускают готовый набор приложений одним кликом.
+first_run.appearance.title	Язык и тема
+first_run.appearance.subtitle	Выберите, как будет выглядеть приложение. Это можно изменить позже в настройках.
+first_run.appearance.language	Язык
+first_run.appearance.theme	Тема
+first_run.appearance.note	Светлая тема подключится позже — выбор уже сохранится.
+first_run.language.ru	Русский
+first_run.language.ru.hint	русский язык интерфейса
+first_run.language.en	English
+first_run.language.en.hint	английский язык интерфейса
+first_run.theme.dark	Тёмная
+first_run.theme.dark.hint	как сейчас
+first_run.theme.light	Светлая
+first_run.theme.light.hint	подключится позже
+first_run.sources.title	Источники приложений
+first_run.sources.subtitle	Выберите, откуда искать установленные приложения. Это можно изменить позже в настройках.
+app.busy.icons	Загрузка значков… {done} из {total}
+app.busy.icons.none	Загрузка значков…
+app.log.error.save_language	Не удалось сохранить язык интерфейса
+app.log.error.save_theme	Не удалось сохранить тему
+first_run.welcome.feature1.title	Выбор приложений
+first_run.welcome.feature2.title	СТАРТ
+first_run.welcome.feature3.title	СТОП
+first_run.welcome.feature4.title	Профили
+dialog.settings.language	Язык интерфейса
+dialog.settings.language.hint	Язык применится после перезапуска приложения.
+app.log.language_saved	Язык сохранён: применится после перезапуска приложения

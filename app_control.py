@@ -1,6 +1,7 @@
 """Запуск и закрытие приложений, а также защитные проверки."""
 
 from __future__ import annotations
+from i18n import tr, trn
 
 import ctypes
 import ctypes.wintypes as wintypes
@@ -375,7 +376,7 @@ class OperationResult:
 
 DEFAULT_GRACEFUL_TIMEOUT = 5.0
 TRAY_SETTLE_TIMEOUT = 0.5
-ALREADY_RUNNING = "уже запущено"
+ALREADY_RUNNING = "already running"
 WM_CLOSE = 0x0010
 
 
@@ -1147,19 +1148,21 @@ def _matching_processes(app: AppInfo) -> list[psutil.Process]:
 
 def _shell_error_text(code: int) -> str:
     messages = {
-        2: "файл не найден",
-        3: "путь не найден",
-        5: "запуск отменён в окне UAC или нет прав",
-        26: "файл занят другим приложением",
-        27: "неполная операция",
-        28: "истекло время ожидания DDE",
-        29: "сбой DDE",
-        30: "DDE занят",
-        31: "для файла нет приложения по умолчанию",
-        32: "не найдена библиотека DLL",
-        1223: "запуск отменён в окне UAC",
+        2: tr("app_control.shell_error.file_not_found"),
+        3: tr("app_control.shell_error.path_not_found"),
+        5: tr("app_control.shell_error.cancelled_uac"),
+        26: tr("app_control.shell_error.file_busy"),
+        27: tr("app_control.shell_error.incomplete"),
+        28: tr("app_control.shell_error.dde_timeout"),
+        29: tr("app_control.shell_error.dde_failed"),
+        30: tr("app_control.shell_error.dde_busy"),
+        31: tr("app_control.shell_error.no_default_app"),
+        32: tr("app_control.shell_error.dll_missing"),
+        1223: tr("app_control.shell_error.cancelled"),
     }
-    return messages.get(code, f"ShellExecute вернул код {code}")
+    return messages.get(
+        code, tr("app_control.shell_error.code", code=code)
+    )
 
 
 def _wait_until_running(app: AppInfo, timeout: float = 2.0) -> bool:
@@ -1186,7 +1189,7 @@ def launch_app(app: AppInfo, allow_running: bool = False) -> tuple[bool, str]:
     """
 
     if app.process_names & PROTECTED_PROCESSES:
-        return False, "процесс входит в защищённый список"
+        return False, tr("app_control.launch.protected")
 
     if is_running(app) and not allow_running:
         return False, ALREADY_RUNNING
@@ -1206,7 +1209,7 @@ def launch_app(app: AppInfo, allow_running: bool = False) -> tuple[bool, str]:
 
     target = Path(target_text)
     if not target.exists():
-        return False, f"файл не найден: {target}"
+        return False, tr("app_control.launch.file_not_found", target=target)
 
     working_directory = app.working_directory or str(target.parent)
     command = [str(target), *app.args]
@@ -1238,7 +1241,7 @@ def launch_app(app: AppInfo, allow_running: bool = False) -> tuple[bool, str]:
         return False, _shell_error_text(getattr(error, "winerror", 0) or 0)
 
     _wait_until_running(app)
-    return True, "запрошены права администратора (окно UAC)"
+    return True, tr("app_control.launch.admin_requested")
 
 
 def _process_alive(process: psutil.Process) -> bool:
@@ -1474,8 +1477,11 @@ def _force_terminate(
             record_denied(process)
             if denied is None:
                 errors.append(
-                    f"{app.name}: нет прав на процесс {process.pid} "
-                    "(запущен от администратора?)"
+                    tr(
+                        "app_control.force.no_rights",
+                        name=app.name,
+                        pid=process.pid,
+                    )
                 )
         except psutil.Error as error:
             errors.append(f"{app.name}: {error}")
@@ -1501,8 +1507,11 @@ def _force_terminate(
             record_denied(process)
             if denied is None:
                 errors.append(
-                    f"{app.name}: не удалось принудительно закрыть {process.pid} "
-                    "(запущен от администратора?)"
+                    tr(
+                        "app_control.force.failed",
+                        name=app.name,
+                        pid=process.pid,
+                    )
                 )
         except psutil.Error as error:
             errors.append(f"{app.name}: {error}")
@@ -1556,7 +1565,9 @@ def close_app(
     outcome = CloseOutcome()
 
     if app.process_names & PROTECTED_PROCESSES:
-        outcome.errors.append(f"{app.name}: процесс входит в защищённый список")
+        outcome.errors.append(
+            tr("app_control.close.protected_list", name=app.name)
+        )
         return outcome
 
     if (
@@ -1567,7 +1578,9 @@ def close_app(
             and app.process_names & SYSTEM_PROTECTED_EXECUTABLES
         )
     ):
-        outcome.errors.append(f"{app.name}: приложение защищено от закрытия")
+        outcome.errors.append(
+            tr("app_control.close.protected", name=app.name)
+        )
         return outcome
 
     processes = _matching_processes(app)
@@ -1660,7 +1673,11 @@ def close_app(
             if len(outcome.errors) == errors_before:
                 pids = ", ".join(str(process.pid) for process in leftover)
                 outcome.errors.append(
-                    f"{app.name}: процессы остались запущенными: {pids}"
+                    tr(
+                        "app_control.close.remaining",
+                        name=app.name,
+                        pids=pids,
+                    )
                 )
 
     return outcome
@@ -1962,7 +1979,11 @@ def plan_stop_rows(
             if dependent is not None:
                 to_close.remove(app)
                 notes.append(
-                    f"{app.name} не закрыт: от него зависит {dependent.name}"
+                    tr(
+                        "app_control.stop.dependency",
+                        name=app.name,
+                        dependent=dependent.name,
+                    )
                 )
 
     return StopOverview(
@@ -2067,7 +2088,7 @@ def _close_denied(
         elevation = close_elevated(denied)
     except Exception as error:  # помощник не должен срывать остальной прогон
         result.errors.append(
-            f"не удалось закрыть приложения от администратора: {error}"
+            tr("app_control.admin_close.failed", error=str(error))
         )
         return
 
@@ -2082,7 +2103,9 @@ def _close_denied(
         elevated_closed.append(name)
         if name not in result.closed:
             result.closed.append(name)
-        result.notes.append(f"{name}: закрыто с правами администратора")
+        result.notes.append(
+            tr("app_control.admin_close.success", name=name)
+        )
 
     for failure in elevation.failed:
         result.errors.append(failure.message)
@@ -2255,7 +2278,10 @@ def apply_profile_actions(
     )
     if overview.missing:
         result.notes.append(
-            "Нет в списке: " + ", ".join(overview.missing)
+            tr(
+                "app_control.profile.missing",
+                names=", ".join(overview.missing),
+            )
         )
     result.notes.extend(overview.notes)
 

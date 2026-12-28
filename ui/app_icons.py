@@ -7,6 +7,7 @@
 """
 
 from __future__ import annotations
+from i18n import tr, trn
 
 import hashlib
 import os

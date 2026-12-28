@@ -8,6 +8,7 @@
 """
 
 from __future__ import annotations
+from i18n import tr, trn
 
 import logging
 import os
@@ -142,7 +143,7 @@ COLUMN_NAME = 2
 COLUMN_PATH = 3
 COLUMN_FILLER = 4
 
-HEADERS = ("Выбор", "Состояние", "Приложение", "Путь", "")
+HEADERS = (tr("common.table.header.check"), tr("app.table.header.status"), tr("common.table.header.name"), tr("common.table.header.path"), "")
 ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
 SEARCH_FIELD_WIDTH = 380
 COMMAND_BUTTON_HEIGHT = 34
@@ -164,45 +165,45 @@ FIRST_RUN_FEATURE_OPTIONS = (
     (
         "star-filled",
         theme.ICON_FAVORITE,
-        "Выбор приложений",
-        "Отметьте галочками нужные приложения в списке.",
+        tr("first_run.welcome.feature1.title"),
+        tr("first_run.welcome.point1"),
     ),
     (
         "play",
         theme.ICON_RUNNING,
-        "СТАРТ",
-        "Нажмите «СТАРТ» — запустятся только выбранные.",
+        tr("first_run.welcome.feature2.title"),
+        tr("first_run.welcome.point2"),
     ),
     (
         "stop",
         theme.ICON_DANGER,
-        "СТОП",
-        "«СТОП» закроет только отмеченные запущенные приложения.",
+        tr("first_run.welcome.feature3.title"),
+        tr("first_run.welcome.point3"),
     ),
     (
         "settings",
         theme.ACCENT,
-        "Профили",
-        "Профили запускают готовый набор приложений одним кликом.",
+        tr("first_run.welcome.feature4.title"),
+        tr("first_run.welcome.point4"),
     ),
 )
 FIRST_RUN_SOURCE_OPTIONS = (
-    ("shortcuts", "Ярлыки", "меню «Пуск», рабочий стол и панель задач"),
-    ("registry", "Реестр", "записи App Paths и Uninstall"),
-    ("uwp", "Приложения Store (UWP)", "установленные из Microsoft Store"),
+    ("shortcuts", tr("first_run.source.shortcuts"), tr("first_run.source.shortcuts.hint")),
+    ("registry", tr("first_run.source.registry"), tr("first_run.source.registry.hint")),
+    ("uwp", tr("first_run.source.uwp"), tr("first_run.source.uwp.hint")),
     (
         "portable",
-        "Портативные приложения",
-        "папки с деинсталлятором на дисках — дольше всего",
+        tr("first_run.source.portable"),
+        tr("first_run.source.portable.hint"),
     ),
 )
 FIRST_RUN_LANGUAGE_OPTIONS = (
-    ("ru", "Русский", "основной язык интерфейса"),
-    ("en", "English", "перевод подключится позже"),
+    ("ru", tr("first_run.language.ru"), tr("first_run.language.ru.hint")),
+    ("en", tr("first_run.language.en"), tr("first_run.language.en.hint")),
 )
 FIRST_RUN_THEME_OPTIONS = (
-    ("dark", "Тёмная", "как сейчас"),
-    ("light", "Светлая", "подключится позже"),
+    ("dark", tr("first_run.theme.dark"), tr("first_run.theme.dark.hint")),
+    ("light", tr("first_run.theme.light"), tr("first_run.theme.light.hint")),
 )
 FIRST_RUN_STEPS = 3
 FIRST_RUN_DOT_SIZE = 8
@@ -250,26 +251,20 @@ APP_ICON_GAP = 8
 APP_ICON_SLOT = APP_ICON_SIZE + APP_ICON_GAP
 
 CELL_TOOLTIPS = {
-    COLUMN_STATUS: "Активные статусы; клик по иконке меняет состояние",
-    COLUMN_NAME: "Название приложения (F2 — переименовать; «•••» справа — действия)",
-    COLUMN_PATH: "Расположение файла",
+    COLUMN_STATUS: tr("app.table.cell.status.tooltip"),
+    COLUMN_NAME: tr("app.table.cell.name.tooltip"),
+    COLUMN_PATH: tr("app.table.cell.path.tooltip"),
 }
 
 SORT_HINT = (
-    "клик по заголовку — сортировка; повторный клик меняет направление"
+    tr("common.sort_hint")
 )
 
 HEADER_TOOLTIPS = {
-    COLUMN_CHECK: f"Выбор: {SORT_HINT}",
-    COLUMN_STATUS: (
-        "Состояние: запуск, избранное, скрытие, защита, админ; "
-        f"{SORT_HINT}"
-    ),
-    COLUMN_NAME: (
-        "Приложение: Enter — СТАРТ, F2 — переименование; "
-        f"{SORT_HINT}"
-    ),
-    COLUMN_PATH: f"Путь: {SORT_HINT}",
+    COLUMN_CHECK: tr("app.table.header.check.tooltip"),
+    COLUMN_STATUS: tr("app.table.header.status.tooltip"),
+    COLUMN_NAME: tr("app.table.header.name.tooltip"),
+    COLUMN_PATH: tr("app.table.header.path.tooltip"),
 }
 
 # Колонки с сортировкой и ключи ui.sort.
@@ -327,17 +322,17 @@ NAME_EDITOR_OBJECT = "inlineRenameEditor"
 MASS_STATUS_ACTIONS = (
     (
         "favorite",
-        "Добавить в избранное",
-        "Убрать из избранного",
+        tr("app.action.favorite.add"),
+        tr("app.status.favorite.remove"),
         "star",
         ICON_FAVORITE,
     ),
-    ("hidden", "Скрыть", "Показать", "eye-off", ICON_HIDDEN),
-    ("locked", "Заблокировать", "Снять замок", "lock", ICON_LOCK),
+    ("hidden", tr("app.action.hidden.hide"), tr("app.action.hidden.show"), "eye-off", ICON_HIDDEN),
+    ("locked", tr("app.action.lock.lock"), tr("app.action.lock.unlock"), "lock", ICON_LOCK),
     (
         "run_as_admin",
-        "Запускать от администратора",
-        "Не запускать от администратора",
+        tr("app.action.admin.enable_tooltip"),
+        tr("app.action.admin.disable"),
         "shield",
         ICON_ADMIN,
     ),
@@ -358,11 +353,10 @@ HISTORY_LIMIT = 50
 # (чипы фильтров и карточка «Сводка / Журнал»). Pop-up'ы не сжимают таблицу.
 PLAN_UPDATE_DELAY_MS = 275
 PLAN_EMPTY_SELECTION_WARNING = (
-    "Ничего не выбрано: запускать нечего."
+    tr("summary.empty_selection")
 )
 SECURITY_SUMMARY_NOTICE = (
-    "Защита ослаблена настройкой: разрешено закрывать системные "
-    "утилиты, консоли и never_close_processes."
+    tr("summary.security_notice")
 )
 BOTTOM_BAR_HEIGHT = 36
 DETAILS_POPUP_HEIGHT = 200
@@ -384,13 +378,13 @@ FILTER_DOCK_CLEAR_GAP = 6
 FILTER_DOCK_GAP = 4
 FILTER_DOCK_HEIGHT = FILTER_CHIP_HEIGHT + 2 * FILTER_DOCK_PADDING_Y
 FILTER_DEFINITIONS = (
-    ("all", "Все"),
-    ("running", "Запущенные"),
-    ("favorite", "Избранное"),
-    ("system", "Системные"),
-    ("protected", "Защищённые"),
-    ("admin", "От администратора"),
-    ("hidden", "Скрытые"),
+    ("all", tr("app.filters.chip.all")),
+    ("running", tr("app.filters.chip.running")),
+    ("favorite", tr("app.filters.chip.favorite")),
+    ("system", tr("app.filters.chip.system")),
+    ("protected", tr("app.filters.chip.protected")),
+    ("admin", tr("app.filters.chip.admin")),
+    ("hidden", tr("app.filters.chip.hidden")),
 )
 
 # Капсула профилей и редактор. Палитра цветов профиля — из controller
@@ -405,12 +399,12 @@ PROFILE_TABLE_CHECK = 0
 PROFILE_TABLE_NAME = 1
 PROFILE_TABLE_PATH = 2
 PROFILE_TABLE_FILLER = 3
-PROFILE_TABLE_HEADERS = ("Выбор", "Приложение", "Путь", "")
+PROFILE_TABLE_HEADERS = (tr("common.table.header.check"), tr("common.table.header.name"), tr("common.table.header.path"), "")
 PROFILE_CLOSE_MODE_LABELS: tuple[tuple[str, str], ...] = (
-    ("all_others", "Все остальные приложения"),
-    ("selected", "Только выбранные приложения"),
-    ("all_except", "Всё, кроме выбранных приложений"),
-    ("none", "Ничего не закрывать"),
+    ("all_others", tr("dialog.profile.edit.mode.all_others")),
+    ("selected", tr("dialog.profile.edit.mode.selected")),
+    ("all_except", tr("dialog.profile.edit.mode.all_except")),
+    ("none", tr("dialog.profile.edit.mode.none")),
 )
 PROFILE_TABLE_ROW_HEIGHT = 28
 # Единая стандартизированная ширина колонки «Выбор» во всех таблицах:
@@ -436,7 +430,7 @@ RUNNING_TABLE_NAME = 1
 RUNNING_TABLE_PATH = 2
 RUNNING_TABLE_WINDOW = 3
 RUNNING_TABLE_FILLER = 4
-RUNNING_TABLE_HEADERS = ("Выбор", "Приложение", "Путь", "Окно", "")
+RUNNING_TABLE_HEADERS = (tr("common.table.header.check"), tr("common.table.header.name"), tr("common.table.header.path"), tr("common.table.header.window"), "")
 RUNNING_SORT_COLUMN_KEYS = {
     RUNNING_TABLE_CHECK: "check",
     RUNNING_TABLE_NAME: "name",
@@ -490,7 +484,7 @@ def refresh_age_text(
     """Подпись у кнопки обновления: «обновлено только что / N минут назад»."""
 
     if moment is None:
-        return "ещё не обновлялось"
+        return tr("app.refresh.never")
     if now is None:
         now = datetime.now(timezone.utc)
     if moment.tzinfo is None:
@@ -500,27 +494,18 @@ def refresh_age_text(
 
     seconds = max(0, int((now - moment).total_seconds()))
     if seconds < 60:
-        return "обновлено только что"
+        return tr("app.refresh.just_now")
 
     minutes = seconds // 60
     if minutes < 60:
-        return (
-            f"обновлено {minutes} "
-            f"{_plural(minutes, 'минуту', 'минуты', 'минут')} назад"
-        )
+        return trn("app.refresh.minutes", minutes, minutes=minutes)
 
     hours = seconds // 3600
     if hours < 24:
-        return (
-            f"обновлено {hours} "
-            f"{_plural(hours, 'час', 'часа', 'часов')} назад"
-        )
+        return trn("app.refresh.hours", hours, hours=hours)
 
     days = seconds // 86400
-    return (
-        f"обновлено {days} "
-        f"{_plural(days, 'день', 'дня', 'дней')} назад"
-    )
+    return trn("app.refresh.days", days, days=days)
 
 
 def refresh_age_value(
@@ -528,21 +513,38 @@ def refresh_age_value(
 ) -> str:
     """Возраст кэша без слова «обновлено»: для подсказки обновления."""
 
-    text = refresh_age_text(moment, now)
-    if text == "обновлено только что":
-        return "только что"
-    if text.startswith("обновлено "):
-        return text[len("обновлено ") :]
-    return text
+    if moment is None:
+        return tr("app.refresh.never")
+    if now is None:
+        now = datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=now.tzinfo or timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=moment.tzinfo)
+
+    seconds = max(0, int((now - moment).total_seconds()))
+    if seconds < 60:
+        return tr("app.refresh_short.just_now")
+    minutes = seconds // 60
+    if minutes < 60:
+        return trn("app.refresh_short.minutes", minutes, minutes=minutes)
+    hours = seconds // 3600
+    if hours < 24:
+        return trn("app.refresh_short.hours", hours, hours=hours)
+    days = seconds // 86400
+    return trn("app.refresh_short.days", days, days=days)
 
 
 def refresh_tooltip(moment: datetime | None) -> str:
     """Точное локальное время обновления для tooltip."""
 
     if moment is None:
-        return "Точное время обновления неизвестно."
+        return tr("app.refresh.tooltip.unknown")
     local = moment.astimezone() if moment.tzinfo else moment
-    return f"Обновлено: {local:%d.%m.%Y %H:%M:%S}"
+    return tr(
+        "app.refresh.tooltip.updated",
+        date=f"{local:%d.%m.%Y %H:%M:%S}",
+    )
 
 
 def app_status_text(app: AppInfo, is_running: bool) -> str:
@@ -550,15 +552,15 @@ def app_status_text(app: AppInfo, is_running: bool) -> str:
 
     parts: list[str] = []
     if is_running:
-        parts.append("запущено")
+        parts.append(tr("app.status_text.running"))
     if app.favorite:
         parts.append("★")
     if app.hidden:
-        parts.append("скрыто")
+        parts.append(tr("app.status_text.hidden"))
     if app.is_protected:
         parts.append("🔒")
     if app.run_as_admin:
-        parts.append("админ")
+        parts.append(tr("app.status_text.admin"))
     return " ".join(parts) or "—"
 
 
@@ -588,7 +590,7 @@ def filled_status_icon(icon: str) -> str:
 def app_more_action() -> RowAction:
     """Единственная кнопка колонки «⋯»: открыть меню действий строки."""
 
-    return RowAction("more", "more", "Действия приложения")
+    return RowAction("more", "more", tr("app.status.more"))
 
 
 def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
@@ -609,9 +611,9 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
                 "close",
                 "stop",
                 (
-                    "Закрыть нельзя: защищено"
+                    tr("app.status.close.protected")
                     if app.is_protected
-                    else "Закрыть приложение"
+                    else tr("app.status.close")
                 ),
                 color=ICON_RUNNING,
                 enabled=not app.is_protected,
@@ -622,7 +624,7 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
             RowAction(
                 "favorite",
                 "star-filled",
-                "Убрать из избранного",
+                tr("app.status.favorite.remove"),
                 color=ICON_FAVORITE,
             )
         )
@@ -631,7 +633,7 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
             RowAction(
                 "hidden",
                 "eye-off-filled",
-                "Показать приложение",
+                tr("app.status.hidden.show"),
                 color=ICON_HIDDEN,
             )
         )
@@ -650,7 +652,7 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
             RowAction(
                 "run_as_admin",
                 "shield-filled",
-                "Запускается от имени администратора: переключить",
+                tr("app.status.admin.toggle"),
                 color=ICON_ADMIN,
             )
         )
@@ -659,7 +661,7 @@ def app_status_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
             RowAction(
                 "rename",
                 "pencil-filled",
-                "Сбросить название",
+                tr("app.status.rename.reset"),
                 color=ICON_RENAME,
             )
         )
@@ -702,27 +704,27 @@ def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
                 "close",
                 "stop",
                 (
-                    "Закрыть нельзя: защищено"
+                    tr("app.action.close.protected")
                     if app.is_protected
-                    else "Закрыть приложение"
+                    else tr("app.action.close")
                 ),
                 enabled=not app.is_protected,
             )
         )
     else:
-        actions.append(RowAction("launch", "play", "Запустить приложение"))
+        actions.append(RowAction("launch", "play", tr("app.action.launch")))
 
     favorite = bool(app.favorite)
     actions.append(
         RowAction(
             "favorite",
             "star-filled" if favorite else "star",
-            "Убрать из избранного" if favorite else "Добавить в избранное",
+            tr("app.status.favorite.remove") if favorite else tr("app.action.favorite.add"),
             color=ICON_FAVORITE if favorite else ICON_MUTED,
             label=(
-                "Убрать из избранного"
+                tr("app.status.favorite.remove")
                 if favorite
-                else "Добавить в избранное"
+                else tr("app.action.favorite.add")
             ),
         )
     )
@@ -732,9 +734,9 @@ def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
         RowAction(
             "hidden",
             "eye-off-filled" if hidden else "eye-off",
-            "Показать приложение" if hidden else "Скрыть приложение",
+            tr("app.status.hidden.show") if hidden else tr("app.action.hidden.hide_tooltip"),
             color=ICON_HIDDEN if hidden else ICON_MUTED,
-            label="Показать" if hidden else "Скрыть",
+            label=tr("app.action.hidden.show") if hidden else tr("app.action.hidden.hide"),
         )
     )
 
@@ -746,7 +748,7 @@ def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
                 "lock-filled" if locked else "lock",
                 _lock_tooltip(app),
                 color=ICON_LOCK if locked else ICON_MUTED,
-                label="Снять замок" if locked else "Заблокировать",
+                label=tr("app.action.lock.unlock") if locked else tr("app.action.lock.lock"),
             )
         )
 
@@ -756,15 +758,15 @@ def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
             "run_as_admin",
             "shield-filled" if admin else "shield",
             (
-                "Запускается от имени администратора: переключить"
+                tr("app.status.admin.toggle")
                 if admin
-                else "Запускать от имени администратора"
+                else tr("app.action.admin.enable_tooltip")
             ),
             color=ICON_ADMIN if admin else ICON_MUTED,
             label=(
-                "Не запускать от администратора"
+                tr("app.action.admin.disable")
                 if admin
-                else "Запускать от администратора"
+                else tr("app.action.admin.enable_tooltip")
             ),
         )
     )
@@ -774,22 +776,22 @@ def app_row_actions(app: AppInfo, is_running: bool) -> list[RowAction]:
         RowAction(
             "rename",
             "pencil-filled" if custom else "pencil",
-            "Сбросить название" if custom else "Переименовать",
+            tr("app.status.rename.reset") if custom else tr("app.action.rename"),
             color=ICON_RENAME if custom else ICON_MUTED,
-            label="Сбросить название" if custom else "Переименовать",
+            label=tr("app.status.rename.reset") if custom else tr("app.action.rename"),
         )
     )
 
     if location_available(app):
         actions.append(
-            RowAction("open_location", "folder", "Открыть расположение файла")
+            RowAction("open_location", "folder", tr("app.action.open_location"))
         )
     if app.source == "manual" and not app.is_protected:
         actions.append(
             RowAction(
                 "remove",
                 "trash",
-                "Удалить из списка…",
+                tr("app.action.remove"),
                 destructive=True,
             )
         )
@@ -823,7 +825,7 @@ def mass_row_actions(
             RowAction(
                 "launch",
                 "play",
-                f"Запустить выбранные ({len(launchable)})",
+                tr("app.action.mass.launch", count=len(launchable)),
             )
         )
     if stoppable:
@@ -831,7 +833,7 @@ def mass_row_actions(
             RowAction(
                 "close",
                 "stop",
-                f"Закрыть выбранные ({len(stoppable)})",
+                tr("app.action.mass.close", count=len(stoppable)),
             )
         )
 
@@ -857,7 +859,7 @@ def mass_row_actions(
         RowAction(
             "clear_selection",
             "x",
-            f"Снять выбор ({len(items)})",
+            tr("common.clear_selection.tooltip", count=len(items)),
             destructive=False,
         )
     )
@@ -906,10 +908,10 @@ def action_icon_color(
 
 def _lock_tooltip(app: AppInfo) -> str:
     if app.protected:
-        return "Защищено: снять нельзя"
+        return tr("app.status.lock.protected")
     if app.locked:
-        return "Снять защиту от закрытия: переключить"
-    return "Защитить от закрытия"
+        return tr("app.status.lock.unlock")
+    return tr("app.status.lock.lock")
 
 
 def center_dialog_on_screen(dialog: QDialog) -> None:
@@ -1283,7 +1285,7 @@ class FirstRunWindow(CenteredDialog):
 
         footer = QHBoxLayout()
         footer.setSpacing(DIALOG_FOOTER_SPACING)
-        self.back_button = QPushButton("Назад")
+        self.back_button = QPushButton(tr("first_run.back"))
         self.back_button.setObjectName("firstRunBack")
         self.back_button.setFixedHeight(FIRST_RUN_START_HEIGHT)
         self.back_button.setMinimumWidth(FIRST_RUN_BACK_MIN_WIDTH)
@@ -1292,7 +1294,7 @@ class FirstRunWindow(CenteredDialog):
         footer.addWidget(self.back_button)
         footer.addStretch(1)
 
-        self.next_button = QPushButton("Далее")
+        self.next_button = QPushButton(tr("first_run.next"))
         self.next_button.setObjectName("firstRunStart")
         self.next_button.setFixedHeight(FIRST_RUN_START_HEIGHT)
         self.next_button.setMinimumWidth(FIRST_RUN_START_MIN_WIDTH)
@@ -1300,7 +1302,7 @@ class FirstRunWindow(CenteredDialog):
         self.next_button.clicked.connect(self._on_next)
         footer.addWidget(self.next_button)
 
-        self.start_button = QPushButton("Начать")
+        self.start_button = QPushButton(tr("first_run.start"))
         self.start_button.setObjectName("firstRunStart")
         self.start_button.setFixedHeight(FIRST_RUN_START_HEIGHT)
         self.start_button.setMinimumWidth(FIRST_RUN_START_MIN_WIDTH)
@@ -1334,14 +1336,13 @@ class FirstRunWindow(CenteredDialog):
         page_layout.addStretch(1)
         page_layout.addWidget(
             self._centered_label(
-                "Добро пожаловать в App Opener", "firstRunTitle"
+                tr("first_run.title"), "firstRunTitle"
             )
         )
         page_layout.addSpacing(8)
         page_layout.addWidget(
             self._centered_label(
-                "Все установленные приложения — в одном списке: "
-                "отмечайте нужные и запускайте одной кнопкой.",
+                tr("first_run.welcome.subtitle"),
                 "firstRunSubtitle",
             )
         )
@@ -1392,19 +1393,18 @@ class FirstRunWindow(CenteredDialog):
         page, page_layout = self._new_page()
         page_layout.addStretch(1)
         page_layout.addWidget(
-            self._centered_label("Язык и тема", "firstRunTitle")
+            self._centered_label(tr("first_run.appearance.title"), "firstRunTitle")
         )
         page_layout.addSpacing(8)
         page_layout.addWidget(
             self._centered_label(
-                "Выберите, как будет выглядеть приложение. "
-                "Это можно изменить позже в настройках.",
+                tr("first_run.appearance.subtitle"),
                 "firstRunSubtitle",
             )
         )
         page_layout.addSpacing(26)
 
-        language_title = QLabel("Язык")
+        language_title = QLabel(tr("first_run.appearance.language"))
         language_title.setObjectName("firstRunSection")
         page_layout.addWidget(language_title)
         page_layout.addSpacing(8)
@@ -1428,7 +1428,7 @@ class FirstRunWindow(CenteredDialog):
         page_layout.addLayout(language_row)
         page_layout.addSpacing(20)
 
-        theme_title = QLabel("Тема")
+        theme_title = QLabel(tr("first_run.appearance.theme"))
         theme_title.setObjectName("firstRunSection")
         page_layout.addWidget(theme_title)
         page_layout.addSpacing(8)
@@ -1452,10 +1452,7 @@ class FirstRunWindow(CenteredDialog):
         page_layout.addLayout(theme_row)
         page_layout.addSpacing(22)
 
-        note = QLabel(
-            "Перевод и светлая тема подключаются в следующих обновлениях — "
-            "выбор уже сохранится."
-        )
+        note = QLabel(tr("first_run.appearance.note"))
         note.setObjectName("firstRunNote")
         note.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         note.setWordWrap(True)
@@ -1469,13 +1466,12 @@ class FirstRunWindow(CenteredDialog):
         page, page_layout = self._new_page()
         page_layout.addStretch(1)
         page_layout.addWidget(
-            self._centered_label("Источники приложений", "firstRunTitle")
+            self._centered_label(tr("first_run.sources.title"), "firstRunTitle")
         )
         page_layout.addSpacing(8)
         page_layout.addWidget(
             self._centered_label(
-                "Выберите, откуда искать установленные приложения. "
-                "Это можно изменить позже в настройках.",
+                tr("first_run.subtitle"),
                 "firstRunSubtitle",
             )
         )
@@ -1497,7 +1493,7 @@ class FirstRunWindow(CenteredDialog):
             page_layout.addWidget(card)
             page_layout.addSpacing(10)
 
-        note = QLabel("Ручные записи из apps.json загружаются всегда.")
+        note = QLabel(tr("first_run.note"))
         note.setObjectName("firstRunNote")
         note.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         note.setWordWrap(True)
@@ -1627,7 +1623,7 @@ class RunningAppsDialog(CenteredDialog):
         self.is_listed = is_listed
         self.on_add = on_add
 
-        self.setWindowTitle("Добавить из запущенных и окон")
+        self.setWindowTitle(tr("dialog.running.title"))
         self.setModal(True)
         width, height = DIALOG_SIZE_DEFAULTS[DIALOG_RUNNING_APPS]
         self.resize(width, height)
@@ -1636,25 +1632,23 @@ class RunningAppsDialog(CenteredDialog):
         main = build_dialog_layout(self)
 
         hint = QLabel(
-            "Процессы и приложения с открытыми окнами. Отметьте нужные "
-            "строки галочками — по одной или протяжкой ЛКМ. Уже добавленные "
-            "приложения приглушены и не выбираются."
+            tr("dialog.running.hint")
         )
         hint.setWordWrap(True)
         main.addWidget(hint)
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(DIALOG_FOOTER_SPACING)
-        self.search_field = SearchField("Поиск запущенных приложений…")
+        self.search_field = SearchField(tr("dialog.running.search_placeholder"))
         self.search_edit = self.search_field.edit
         toolbar.addWidget(self.search_field, 1)
 
-        self.count_label = QLabel("Выбрано: 0")
+        self.count_label = QLabel(tr("dialog.running.count", count=0))
         self.count_label.setObjectName("profileCount")
         toolbar.addWidget(self.count_label)
 
         self.clear_selection_button = dialog_button(
-            "Снять выбор", object_name="ghostPill"
+            tr("common.clear_selection"), object_name="ghostPill"
         )
         self.clear_selection_button.setEnabled(False)
         self.clear_selection_button.clicked.connect(
@@ -1678,15 +1672,15 @@ class RunningAppsDialog(CenteredDialog):
 
         footer = build_dialog_footer(main)
         self.refresh_button = dialog_button(
-            "Обновить список",
+            tr("common.refresh"),
             icon=icons.icon("refresh", ICON_TEXT, 14),
         )
         self.refresh_button.clicked.connect(self.reload)
         footer.addWidget(self.refresh_button)
-        self.cancel_button = dialog_button("Отмена")
+        self.cancel_button = dialog_button(tr("common.cancel"))
         self.cancel_button.clicked.connect(self.reject)
         footer.addWidget(self.cancel_button)
-        self.add_button = dialog_button("Добавить", primary=True)
+        self.add_button = dialog_button(tr("common.add"), primary=True)
         self.add_button.setDefault(True)
         self.add_button.clicked.connect(self._add_selected)
         footer.addWidget(self.add_button)
@@ -1717,8 +1711,8 @@ class RunningAppsDialog(CenteredDialog):
         try:
             running = self.load()
         except Exception as error:
-            LOG.exception("Ошибка чтения запущенных приложений и окон")
-            QMessageBox.critical(self, "Из запущенных и окон", str(error))
+            LOG.exception(tr("app.log.error.running_read"))
+            QMessageBox.critical(self, tr("app.dialog.running_title"), str(error))
             return False
 
         kept = set(self.model.checked_keys())
@@ -1750,10 +1744,12 @@ class RunningAppsDialog(CenteredDialog):
 
     def _update_count(self, *_args: Any) -> None:
         count = len(self.model.checked_keys())
-        self.count_label.setText(f"Выбрано: {count}")
+        self.count_label.setText(tr("dialog.running.count", count=count))
         self.clear_selection_button.setEnabled(count > 0)
         self.clear_selection_button.setToolTip(
-            f"Снять выбор с {count}" if count else "Снять выбор"
+            tr("common.clear_selection.tooltip", count=count)
+            if count
+            else tr("common.clear_selection")
         )
         self.add_button.setEnabled(count > 0)
 
@@ -1772,7 +1768,7 @@ class RunningAppsDialog(CenteredDialog):
         errors = self.on_add(applications)
         if errors:
             QMessageBox.warning(
-                self, "Из запущенных и окон", "\n".join(errors)
+                self, tr("app.dialog.running_title"), "\n".join(errors)
             )
             return False
         return True
@@ -1788,6 +1784,7 @@ class SettingsDialog(CenteredDialog):
     setting_changed = Signal(str, bool)
     security_setting_changed = Signal(str, bool)
     scan_source_changed = Signal(str, bool)
+    language_changed = Signal(str)
     reset_ui_requested = Signal()
 
     def __init__(
@@ -1800,7 +1797,7 @@ class SettingsDialog(CenteredDialog):
     ) -> None:
         super().__init__(parent)
         self._suppress_security_toggle = False
-        self.setWindowTitle("Настройки")
+        self.setWindowTitle(tr("app.settings.tooltip"))
         self.setModal(True)
         width, height = DIALOG_SIZE_DEFAULTS[DIALOG_SETTINGS]
         self.resize(width, height)
@@ -1822,7 +1819,7 @@ class SettingsDialog(CenteredDialog):
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
 
-        scan_heading = QLabel("Сканирование")
+        scan_heading = QLabel(tr("dialog.settings.scan.heading"))
         scan_heading.setObjectName("settingsHeading")
         main.addWidget(scan_heading)
 
@@ -1846,18 +1843,39 @@ class SettingsDialog(CenteredDialog):
             main.addWidget(checkbox)
 
         scan_hint = QLabel(
-            "Ручные записи из apps.json загружаются всегда. Изменения "
-            "применятся при следующем обновлении списка."
+            tr("dialog.settings.scan.hint")
         )
         scan_hint.setObjectName("settingsHint")
         scan_hint.setWordWrap(True)
         main.addWidget(scan_hint)
 
-        heading = QLabel("Интерфейс")
+        heading = QLabel(tr("dialog.settings.heading"))
         heading.setObjectName("settingsHeading")
         main.addWidget(heading)
 
-        self.show_path_checkbox = QCheckBox("Показывать колонку «Путь»")
+        language_row = QHBoxLayout()
+        language_row.setSpacing(8)
+        self.language_label = QLabel(tr("dialog.settings.language"))
+        language_row.addWidget(self.language_label)
+        self.language_combo = QComboBox()
+        for code, caption, _hint in FIRST_RUN_LANGUAGE_OPTIONS:
+            self.language_combo.addItem(caption, code)
+        current_language = settings.get("language", "ru")
+        current_index = self.language_combo.findData(current_language)
+        if current_index >= 0:
+            self.language_combo.setCurrentIndex(current_index)
+        self.language_combo.currentIndexChanged.connect(
+            self._on_language_combo_changed
+        )
+        language_row.addWidget(self.language_combo)
+        language_row.addStretch(1)
+        main.addLayout(language_row)
+        self.language_hint = QLabel(tr("dialog.settings.language.hint"))
+        self.language_hint.setObjectName("settingsHint")
+        self.language_hint.setWordWrap(True)
+        main.addWidget(self.language_hint)
+
+        self.show_path_checkbox = QCheckBox(tr("dialog.settings.show_path"))
         self.show_path_checkbox.setChecked(
             bool(settings.get("show_path", False))
         )
@@ -1865,7 +1883,7 @@ class SettingsDialog(CenteredDialog):
         main.addWidget(self.show_path_checkbox)
 
         self.show_checkboxes_checkbox = QCheckBox(
-            "Показывать колонку с галочками"
+            tr("dialog.settings.show_checkboxes")
         )
         self.show_checkboxes_checkbox.setChecked(
             bool(settings.get("show_checkboxes", True))
@@ -1876,17 +1894,13 @@ class SettingsDialog(CenteredDialog):
         main.addWidget(self.show_checkboxes_checkbox)
 
         self.allow_protected_close_checkbox = QCheckBox(
-            "Разрешить закрывать защищённые системные утилиты "
-            "и never_close_processes"
+            tr("dialog.settings.allow_protected")
         )
         self.allow_protected_close_checkbox.setChecked(
             bool((security or {}).get("allow_close_system_protected", False))
         )
         self.allow_protected_close_checkbox.setToolTip(
-            "Снимает системную защиту от закрытия для консолей и "
-            "административных утилит, а также для процессов из "
-            "never_close_processes (включая OpenCode). Собственный процесс "
-            "утилиты и PROTECTED_PROCESSES остаются защищены."
+            tr("dialog.settings.allow_protected.tooltip")
         )
         self.allow_protected_close_checkbox.toggled.connect(
             self._on_allow_protected_close_toggled
@@ -1894,15 +1908,7 @@ class SettingsDialog(CenteredDialog):
         main.addWidget(self.allow_protected_close_checkbox)
 
         hint = QLabel(
-            "Журнал и проверка живут в нижней панели и не теряются: "
-            "после раскрытия видны события текущего сеанса. Строку можно "
-            "выбирать нажатием; колонка галочек только дублирует выбор. "
-            "Действия приложения открываются кнопкой «⋯» в строке и по "
-            "правому клику. Клик по заголовку «Выбор», «Состояние», "
-            "«Приложение» или «Путь» сортирует список; повторный клик "
-            "меняет направление, двойной клик по границе колонки "
-            "подгоняет её под длину самой длинной строки. "
-            "Ширины колонок и сортировка сохраняются сами."
+            tr("dialog.settings.hint")
         )
         hint.setObjectName("settingsHint")
         hint.setWordWrap(True)
@@ -1911,15 +1917,14 @@ class SettingsDialog(CenteredDialog):
         main.addStretch(1)
 
         self.reset_ui_button = dialog_button(
-            "Сбросить оформление к умолчаниям",
+            tr("dialog.settings.reset_ui"),
             tooltip=(
-                "Вернуть ширины колонок, размер окна, расположение фильтров "
-                "и размеры диалогов к значениям по умолчанию"
+                tr("dialog.settings.reset_ui.tooltip")
             ),
         )
         self.reset_ui_button.clicked.connect(self._on_reset_ui_clicked)
         footer = build_dialog_footer(outer, leading=(self.reset_ui_button,))
-        self.close_button = dialog_button("Закрыть")
+        self.close_button = dialog_button(tr("common.close"))
         self.close_button.clicked.connect(self.accept)
         footer.addWidget(self.close_button)
         apply_pointing_cursors(self)
@@ -1936,15 +1941,27 @@ class SettingsDialog(CenteredDialog):
                 checkbox.setChecked(bool(settings.get(key, default)))
             finally:
                 checkbox.blockSignals(False)
+        if hasattr(self, "language_combo"):
+            self.language_combo.blockSignals(True)
+            try:
+                index = self.language_combo.findData(
+                    settings.get("language", "ru")
+                )
+                if index >= 0:
+                    self.language_combo.setCurrentIndex(index)
+            finally:
+                self.language_combo.blockSignals(False)
+
+    def _on_language_combo_changed(self, index: int) -> None:
+        code = self.language_combo.itemData(index)
+        if isinstance(code, str) and code:
+            self.language_changed.emit(code)
 
     def _on_reset_ui_clicked(self) -> None:
         answer = QMessageBox.question(
             self,
-            "Сбросить оформление",
-            "Сбросить оформление к умолчаниям?\n\n"
-            "Ширины колонок, размер окна, расположение фильтров и размеры "
-            "диалогов вернутся к значениям по умолчанию. Список приложений, "
-            "профили и скрытые приложения не изменятся.",
+            tr("dialog.settings.reset_ui"),
+            tr("dialog.settings.reset_ui.question"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -1963,14 +1980,8 @@ class SettingsDialog(CenteredDialog):
         if checked:
             answer = QMessageBox.warning(
                 self,
-                "Настройки безопасности",
-                "Разрешить закрывать системные утилиты и консоли "
-                "(cmd.exe, powershell.exe и другие) и процессы из "
-                "never_close_processes, включая OpenCode?\n\n"
-                "Это ослабляет защиту: такие приложения можно будет "
-                "закрыть кнопкой СТОП, профилем или закрытием строки. "
-                "Собственный процесс утилиты и PROTECTED_PROCESSES "
-                "остаются защищены.\n\nВключить разрешение?",
+                tr("dialog.settings.security.title"),
+                tr("dialog.settings.security.question"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
             )
@@ -2235,7 +2246,7 @@ class ProfileAppsModel(QAbstractTableModel):
                 role == Qt.ItemDataRole.ToolTipRole
                 and app.id in self._excluded
             ):
-                return self._excluded_hint or "Недоступно для выбора"
+                return self._excluded_hint or tr("dialog.profile.edit.picker.excluded_default")
             return None
         if column == PROFILE_TABLE_NAME:
             if role in (
@@ -2247,7 +2258,7 @@ class ProfileAppsModel(QAbstractTableModel):
                 if app.id in self._excluded and self._excluded_hint:
                     return self._excluded_hint
                 if app.hidden:
-                    return "Скрытое приложение: включено в профиль явно"
+                    return tr("dialog.profile.edit.picker.hidden_tooltip")
         elif column == PROFILE_TABLE_PATH:
             if role in (
                 Qt.ItemDataRole.DisplayRole,
@@ -2376,8 +2387,14 @@ class ProfileAppsDelegate(QStyledItemDelegate):
         old = self.hover_row
         self.hover_row = row
         for changed in {old, row}:
-            if changed >= 0:
-                self.view.viewport().update(self._row_rect(changed))
+            self._repaint_row(changed)
+
+    def _repaint_row(self, row: int) -> None:
+        if row < 0:
+            return
+        rect = self._row_rect(row).intersected(self.view.viewport().rect())
+        if not rect.isEmpty():
+            self.view.viewport().update(rect)
 
     def _row_rect(self, row: int) -> QRect:
         model = self.view.model()
@@ -2620,7 +2637,7 @@ class CheckableTable(QTableView):
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
         self.empty_label.hide()
-        self._empty_text = "Ничего не найдено"
+        self._empty_text = tr("common.empty")
 
     def setModel(self, model: Any) -> None:
         super().setModel(model)
@@ -2682,7 +2699,7 @@ class CheckableTable(QTableView):
         try:
             more = prewarm_visible_icons(self, delegate, name_column)
         except Exception:
-            LOG.exception("Ошибка прогрева иконок")
+            LOG.exception(tr("app.log.error.icons_warm"))
             more = False
         if not more:
             self._icon_prewarm_timer.stop()
@@ -3014,7 +3031,7 @@ class RunningAppsModel(QAbstractTableModel):
         self._all_apps: list[RunningApplication] = []
         self._excluded: set[str] = set()
         self._checked: set[str] = set()
-        self._excluded_hint = "Уже в списке"
+        self._excluded_hint = tr("dialog.running.excluded_hint")
         self._query = ""
         self._sort_key = RUNNING_SORT_DEFAULTS["key"]
         self._sort_descending = RUNNING_SORT_DEFAULTS["descending"]
@@ -3411,16 +3428,16 @@ class ProfileAppPickerDialog(CenteredDialog):
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(DIALOG_FOOTER_SPACING)
-        self.search_field = SearchField("Поиск приложений…")
+        self.search_field = SearchField(tr("dialog.profile.picker.search_placeholder"))
         self.search_edit = self.search_field.edit
         toolbar.addWidget(self.search_field, 1)
 
-        self.count_label = QLabel("Выбрано: 0")
+        self.count_label = QLabel(tr("dialog.profile.picker.count", count=0))
         self.count_label.setObjectName("profileCount")
         toolbar.addWidget(self.count_label)
 
         self.clear_selection_button = dialog_button(
-            "Снять выбор", object_name="ghostPill"
+            tr("common.clear_selection"), object_name="ghostPill"
         )
         self.clear_selection_button.clicked.connect(
             self._on_clear_selection
@@ -3448,10 +3465,10 @@ class ProfileAppPickerDialog(CenteredDialog):
         main.addWidget(self.table, 1)
 
         footer = build_dialog_footer(main)
-        self.cancel_button = dialog_button("Отмена")
+        self.cancel_button = dialog_button(tr("common.cancel"))
         self.cancel_button.clicked.connect(self.reject)
         footer.addWidget(self.cancel_button)
-        self.save_button = dialog_button("Сохранить", primary=True)
+        self.save_button = dialog_button(tr("common.save"), primary=True)
         self.save_button.setDefault(True)
         self.save_button.clicked.connect(self.accept)
         footer.addWidget(self.save_button)
@@ -3482,10 +3499,14 @@ class ProfileAppPickerDialog(CenteredDialog):
 
     def _update_count(self, *_args: Any) -> None:
         count = len(self.model.checked_ids())
-        self.count_label.setText(f"Выбрано: {count}")
+        self.count_label.setText(
+            tr("dialog.profile.picker.count", count=count)
+        )
         self.clear_selection_button.setEnabled(count > 0)
         self.clear_selection_button.setToolTip(
-            f"Снять выбор с {count}" if count else "Снять выбор"
+            tr("common.clear_selection.tooltip", count=count)
+            if count
+            else tr("common.clear_selection")
         )
 
     def _on_clear_selection(self) -> None:
@@ -3583,9 +3604,9 @@ class ProfileEditorDialog(CenteredDialog):
         self.close_mode = mode
 
         heading = (
-            "Редактирование профиля"
+            tr("dialog.profile.edit.title")
             if profile is not None
-            else "Новый профиль"
+            else tr("dialog.profile.edit.title_new")
         )
         self.setWindowTitle(heading)
         self.setModal(True)
@@ -3600,8 +3621,8 @@ class ProfileEditorDialog(CenteredDialog):
         self.color_button = QToolButton()
         self.color_button.setObjectName("profileColorButton")
         self.color_button.setFixedSize(30, 30)
-        self.color_button.setToolTip("Цвет профиля: выбрать из палитры")
-        self.color_button.setAccessibleName("Цвет профиля")
+        self.color_button.setToolTip(tr("dialog.profile.edit.color_tooltip"))
+        self.color_button.setAccessibleName(tr("dialog.profile.edit.color_accessible"))
         self.color_button.clicked.connect(self._show_color_menu)
         identity.addWidget(
             self.color_button, 0, Qt.AlignmentFlag.AlignVCenter
@@ -3610,8 +3631,8 @@ class ProfileEditorDialog(CenteredDialog):
         self.name_edit = FocusCursorLineEdit(profile.name if profile else "")
         self.name_edit.setObjectName("profileNameEdit")
         self.name_edit.setMaxLength(PROFILE_NAME_MAX_LENGTH)
-        self.name_edit.setPlaceholderText("Название профиля")
-        self.name_edit.setAccessibleName("Название профиля")
+        self.name_edit.setPlaceholderText(tr("dialog.profile.edit.name_placeholder"))
+        self.name_edit.setAccessibleName(tr("dialog.profile.edit.name_placeholder"))
         self.name_edit.setFixedHeight(DIALOG_BUTTON_HEIGHT)
         self.name_edit.textChanged.connect(self._clear_error)
         self.name_edit.returnPressed.connect(self._on_save_clicked)
@@ -3630,7 +3651,7 @@ class ProfileEditorDialog(CenteredDialog):
         launch_layout.setSpacing(6)
         launch_header = QHBoxLayout()
         launch_header.setSpacing(8)
-        launch_title = QLabel("Открыть при запуске")
+        launch_title = QLabel(tr("dialog.profile.edit.launch_title"))
         launch_title.setObjectName("profileSectionTitle")
         launch_header.addWidget(launch_title)
         self.launch_count_label = QLabel("0")
@@ -3638,7 +3659,7 @@ class ProfileEditorDialog(CenteredDialog):
         launch_header.addWidget(self.launch_count_label)
         launch_header.addStretch(1)
         self.launch_pick_button = dialog_button(
-            "Выбрать приложения", object_name="profilePickButton"
+            tr("dialog.profile.edit.pick_launch"), object_name="profilePickButton"
         )
         self.launch_pick_button.clicked.connect(self._open_launch_picker)
         launch_header.addWidget(self.launch_pick_button)
@@ -3665,15 +3686,15 @@ class ProfileEditorDialog(CenteredDialog):
         close_layout.setSpacing(6)
         close_header = QHBoxLayout()
         close_header.setSpacing(8)
-        close_title = QLabel("Закрыть при запуске")
+        close_title = QLabel(tr("dialog.profile.edit.close_title"))
         close_title.setObjectName("profileSectionTitle")
         close_header.addWidget(close_title)
-        self.close_count_label = QLabel("все")
+        self.close_count_label = QLabel(tr("dialog.profile.edit.close_all_badge"))
         self.close_count_label.setObjectName("profileSectionBadge")
         close_header.addWidget(self.close_count_label)
         close_header.addStretch(1)
         self.close_pick_button = dialog_button(
-            "Выбрать приложения", object_name="profilePickButton"
+            tr("dialog.profile.edit.pick_launch"), object_name="profilePickButton"
         )
         self.close_pick_button.clicked.connect(self._open_close_picker)
         close_header.addWidget(self.close_pick_button)
@@ -3684,7 +3705,7 @@ class ProfileEditorDialog(CenteredDialog):
         self.close_mode_combo = QComboBox()
         self.close_mode_combo.setObjectName("profileModeCombo")
         self.close_mode_combo.setFixedHeight(DIALOG_BUTTON_HEIGHT)
-        self.close_mode_combo.setAccessibleName("Режим закрытия при запуске")
+        self.close_mode_combo.setAccessibleName(tr("dialog.profile.edit.mode_accessible"))
         for value, label in PROFILE_CLOSE_MODE_LABELS:
             self.close_mode_combo.addItem(label, value)
         mode_index = self.close_mode_combo.findData(self.close_mode)
@@ -3720,10 +3741,10 @@ class ProfileEditorDialog(CenteredDialog):
         main.addWidget(self.preview_label)
 
         footer = build_dialog_footer(main)
-        self.cancel_button = dialog_button("Отмена")
+        self.cancel_button = dialog_button(tr("common.cancel"))
         self.cancel_button.clicked.connect(self.reject)
         footer.addWidget(self.cancel_button)
-        self.save_button = dialog_button("Сохранить", primary=True)
+        self.save_button = dialog_button(tr("common.save"), primary=True)
         self.save_button.setDefault(True)
         self.save_button.clicked.connect(self._on_save_clicked)
         footer.addWidget(self.save_button)
@@ -3754,8 +3775,10 @@ class ProfileEditorDialog(CenteredDialog):
             button = QToolButton(grid_widget)
             button.setObjectName("profileColorSwatch")
             button.setCheckable(True)
-            button.setToolTip(f"Цвет профиля {color}")
-            button.setAccessibleName("Цвет профиля")
+            button.setToolTip(
+                tr("dialog.profile.edit.color_swatch.tooltip", color=color)
+            )
+            button.setAccessibleName(tr("dialog.profile.edit.color_accessible"))
             button.setStyleSheet(
                 f"QToolButton {{ background: {color}; border: 2px solid "
                 "transparent; border-radius: 13px; padding: 0; }"
@@ -3813,10 +3836,10 @@ class ProfileEditorDialog(CenteredDialog):
         )
         picker = ProfileAppPickerDialog(
             self.apps,
-            title="Приложения для запуска",
+            title=tr("dialog.profile.edit.picker.launch_title"),
             checked_ids=self.launch_ids,
             excluded_ids=excluded,
-            excluded_hint="Уже в списке закрытия",
+            excluded_hint=tr("dialog.profile.edit.picker.launch_excluded"),
             parent=self,
             icon_cache=self._icon_cache,
             column_widths=self._small_column_widths,
@@ -3840,15 +3863,15 @@ class ProfileEditorDialog(CenteredDialog):
         if self.close_mode not in ("selected", "all_except"):
             return
         if self.close_mode == "all_except":
-            title = "Приложения-исключения (не закрывать)"
+            title = tr("dialog.profile.edit.picker.except_title")
         else:
-            title = "Приложения для закрытия"
+            title = tr("dialog.profile.edit.picker.close_title")
         picker = ProfileAppPickerDialog(
             self.apps,
             title=title,
             checked_ids=self.close_ids,
             excluded_ids=self.launch_ids,
-            excluded_hint="Уже в списке запуска",
+            excluded_hint=tr("dialog.profile.edit.picker.close_excluded"),
             parent=self,
             icon_cache=self._icon_cache,
             column_widths=self._small_column_widths,
@@ -3903,7 +3926,7 @@ class ProfileEditorDialog(CenteredDialog):
         text = "\n".join(f"•  {name}" for name in shown)
         hidden = len(names) - len(shown)
         if hidden > 0:
-            text += f"\nи ещё {hidden}"
+            text += tr("dialog.profile.edit.more_hidden", count=hidden)
         label.setText(text)
         label.setToolTip("\n".join(names))
         self._set_label_object(label, "profileAppList")
@@ -3920,46 +3943,45 @@ class ProfileEditorDialog(CenteredDialog):
         self._set_app_list(
             self.launch_list_label,
             self._names(self.launch_ids),
-            "Ничего не выбрано",
+            tr("dialog.profile.edit.empty_list"),
         )
         mode = self.close_mode
         if mode == "none":
             self.close_count_label.setText("—")
         elif mode == "all_others":
-            self.close_count_label.setText("все")
+            self.close_count_label.setText(tr("dialog.profile.edit.close_all_badge"))
         else:
             self.close_count_label.setText(str(len(self.close_ids)))
         close_list_visible = mode in ("selected", "all_except")
         self.close_pick_button.setVisible(close_list_visible)
         self.close_list_title.setVisible(close_list_visible)
         if mode == "selected":
-            self.close_pick_button.setText("Выбрать приложения")
-            self.close_list_title.setText("Закрыть эти приложения:")
+            self.close_pick_button.setText(tr("dialog.profile.edit.pick_launch"))
+            self.close_list_title.setText(tr("dialog.profile.edit.close_title_selected"))
             self._set_app_list(
                 self.close_list_label,
                 self._names(self.close_ids),
-                "Ничего не выбрано",
+                tr("dialog.profile.edit.empty_list"),
             )
         elif mode == "all_except":
-            self.close_pick_button.setText("Выбрать исключения")
-            self.close_list_title.setText("Не закрывать эти приложения:")
+            self.close_pick_button.setText(tr("dialog.profile.edit.pick_exceptions"))
+            self.close_list_title.setText(tr("dialog.profile.edit.close_title_except"))
             self._set_app_list(
                 self.close_list_label,
                 self._names(self.close_ids),
-                "Исключений нет — закроются все запущенные",
+                tr("dialog.profile.edit.no_exceptions"),
             )
         elif mode == "all_others":
             self.close_list_title.setText("")
             self.close_list_label.setText(
-                "Все запущенные приложения, кроме отмеченных для запуска "
-                "(системная защита остаётся в силе)."
+                tr("dialog.profile.edit.all_others_hint")
             )
             self.close_list_label.setToolTip("")
             self._set_label_object(self.close_list_label, "profileAppHint")
         else:
             self.close_list_title.setText("")
             self.close_list_label.setText(
-                "При запуске профиля приложения не закрываются."
+                tr("dialog.profile.edit.none_hint")
             )
             self.close_list_label.setToolTip("")
             self._set_label_object(self.close_list_label, "profileAppHint")
@@ -3970,7 +3992,7 @@ class ProfileEditorDialog(CenteredDialog):
         text = ", ".join(shown)
         hidden = len(names) - len(shown)
         if hidden > 0:
-            text += f" и ещё {hidden}"
+            text += tr("dialog.profile.edit.preview.more", count=hidden)
         return text
 
     def _refresh_preview(self) -> None:
@@ -3984,7 +4006,7 @@ class ProfileEditorDialog(CenteredDialog):
                 list(self.launch_ids), list(self.close_ids), self.close_mode
             )
         except Exception:
-            LOG.exception("Ошибка предпросмотра профиля")
+            LOG.exception(tr("app.log.error.preview"))
             self.preview_label.setVisible(False)
             return
         if plan is None:
@@ -3995,15 +4017,40 @@ class ProfileEditorDialog(CenteredDialog):
         lines: list[str] = []
         tooltip_lines: list[str] = []
         if open_names:
-            lines.append(f"Откроется: {self._preview_names(open_names)}")
-            tooltip_lines.append("Откроется:\n" + "\n".join(open_names))
+            lines.append(
+                tr(
+                    "dialog.profile.edit.preview.open",
+                    names=self._preview_names(open_names),
+                )
+            )
+            tooltip_lines.append(
+                tr(
+                    "dialog.profile.edit.preview.open_tooltip",
+                    names="\n".join(open_names),
+                )
+            )
         if close_names:
-            lines.append(f"Закроется: {self._preview_names(close_names)}")
-            tooltip_lines.append("Закроется:\n" + "\n".join(close_names))
+            lines.append(
+                tr(
+                    "dialog.profile.edit.preview.close",
+                    names=self._preview_names(close_names),
+                )
+            )
+            tooltip_lines.append(
+                tr(
+                    "dialog.profile.edit.preview.close_tooltip",
+                    names="\n".join(close_names),
+                )
+            )
         if plan.missing:
-            lines.append("Нет в списке: " + ", ".join(plan.missing))
+            lines.append(
+                tr(
+                    "dialog.profile.edit.preview.missing",
+                    names=", ".join(plan.missing),
+                )
+            )
         if not lines:
-            lines.append("Нечего запускать или закрывать")
+            lines.append(tr("dialog.profile.edit.preview.nothing"))
         self.preview_label.setText("\n".join(lines))
         self.preview_label.setToolTip("\n".join(tooltip_lines))
         self.preview_label.setVisible(True)
@@ -4022,7 +4069,7 @@ class ProfileEditorDialog(CenteredDialog):
         if self.name_edit.text().strip():
             self._clear_error()
             return True
-        self._show_error("Введите название профиля.")
+        self._show_error(tr("dialog.profile.edit.error.name"))
         self.name_edit.setFocus()
         return False
 
@@ -4047,7 +4094,7 @@ class ProfileEditorDialog(CenteredDialog):
                 self.selected_color,
             )
             if saved is None:
-                self._show_error("Не удалось сохранить профиль.")
+                self._show_error(tr("dialog.profile.edit.error.save"))
                 return
         self.accept()
 
@@ -4516,9 +4563,14 @@ class AppItemDelegate(QStyledItemDelegate):
         self.hover_row = row
         self.hover_action = action_key
         for changed in {old, row}:
-            if changed < 0:
-                continue
-            self.view.viewport().update(self._row_rect(changed))
+            self._repaint_row(changed)
+
+    def _repaint_row(self, row: int) -> None:
+        if row < 0:
+            return
+        rect = self._row_rect(row).intersected(self.view.viewport().rect())
+        if not rect.isEmpty():
+            self.view.viewport().update(rect)
 
     def _row_rect(self, row: int) -> QRect:
         model = self.view.model()
@@ -4975,7 +5027,7 @@ class AppTableView(QTableView):
                 self, self.app_delegate, COLUMN_NAME
             )
         except Exception:
-            LOG.exception("Ошибка прогрева иконок")
+            LOG.exception(tr("app.log.error.icons_warm"))
             more = False
         if not more:
             self._icon_prewarm_timer.stop()
@@ -5386,14 +5438,14 @@ class App(QMainWindow):
             icons.icon(
                 "undo", ICON_TEXT, disabled_color=ICON_DISABLED
             ),
-            "Отменить последнее изменение статусов (Ctrl+Z)",
+            tr("app.top.undo"),
         )
         self.history_back.clicked.connect(self._on_history_back)
         self.history_forward = round_icon_button(
             icons.icon(
                 "redo", ICON_TEXT, disabled_color=ICON_DISABLED
             ),
-            "Повторить отменённое изменение (Ctrl+Y)",
+            tr("app.top.redo"),
         )
         self.history_forward.clicked.connect(self._on_history_forward)
         top.addWidget(IconPlaque([self.history_back, self.history_forward]))
@@ -5403,11 +5455,9 @@ class App(QMainWindow):
         # своя SVG-кнопка очистки. Кнопка «+» — отдельная круглая кнопка
         # слева от капсулы.
         self.search_field = SearchField(
-            "Поиск: имя, путь, процесс…",
+            tr("app.search.placeholder"),
             (
-                "Поиск по имени, исходному имени, пути и процессам.\n"
-                "Операторы: is:running, is:favorite, is:hidden, is:system.\n"
-                "Ctrl+F — перейти к поиску, Esc — очистить."
+                tr("app.search.tooltip")
             ),
         )
         self.search_field.setFixedSize(SEARCH_FIELD_WIDTH, PLAQUE_HEIGHT)
@@ -5421,14 +5471,14 @@ class App(QMainWindow):
             icons.icon(
                 "plus", ICON_TEXT, disabled_color=ICON_DISABLED
             ),
-            "Добавить приложение",
+            tr("app.add.tooltip"),
         )
         self.add_button.setObjectName("searchAddButton")
         self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_menu = QMenu(self.add_button)
-        self.add_manual_action = self.add_menu.addAction("Вручную…")
+        self.add_manual_action = self.add_menu.addAction(tr("app.add.menu.manual"))
         self.add_manual_action.triggered.connect(self._on_add_app)
-        self.add_running_action = self.add_menu.addAction("Из запущенных…")
+        self.add_running_action = self.add_menu.addAction(tr("app.add.menu.running"))
         self.add_running_action.triggered.connect(self._on_add_running)
         self.add_button.clicked.connect(self._on_add_menu)
         top.insertWidget(top.indexOf(self.search_field), self.add_button)
@@ -5439,7 +5489,7 @@ class App(QMainWindow):
         self.settings_button.setIcon(icons.icon("settings", ICON_TEXT))
         self.settings_button.setIconSize(QSize(17, 17))
         self.settings_button.setFixedSize(PLAQUE_HEIGHT, PLAQUE_HEIGHT)
-        self.settings_button.setToolTip("Настройки")
+        self.settings_button.setToolTip(tr("app.settings.tooltip"))
         self.settings_button.clicked.connect(self._on_settings)
         top.addWidget(self.settings_button)
 
@@ -5451,7 +5501,7 @@ class App(QMainWindow):
         second = QHBoxLayout()
         second.setSpacing(8)
 
-        self.filters_button = QPushButton("Фильтры")
+        self.filters_button = QPushButton(tr("app.filters.button"))
         self.filters_button.setObjectName("filtersToggle")
         self.filters_button.setIcon(icons.icon("filter", ICON_TEXT, 14))
         self.filters_button.setIconSize(QSize(14, 14))
@@ -5459,7 +5509,7 @@ class App(QMainWindow):
         self.filters_button.setChecked(True)
         self.filters_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
         self.filters_button.setToolTip(
-            "Показать или скрыть полосу фильтров"
+            tr("app.filters.tooltip.toggle")
         )
         self.filters_button.clicked.connect(self._on_filters_toggled)
         second.addWidget(self.filters_button)
@@ -5479,7 +5529,7 @@ class App(QMainWindow):
         second.addWidget(self.profiles_plaque)
         second.addStretch(1)
 
-        self.selected_caption = QLabel("Выбрано:")
+        self.selected_caption = QLabel(tr("app.selection.caption"))
         self.selected_caption.setObjectName("countCaption")
         second.addWidget(self.selected_caption)
 
@@ -5492,10 +5542,10 @@ class App(QMainWindow):
         second.addWidget(self.selected_count)
         second.addSpacing(2)
 
-        self.clear_selection_button = QPushButton("Снять выбор")
+        self.clear_selection_button = QPushButton(tr("common.clear_selection"))
         self.clear_selection_button.setObjectName("ghostPill")
         self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
-        self.clear_selection_button.setToolTip("Снять выбор")
+        self.clear_selection_button.setToolTip(tr("common.clear_selection"))
         self.clear_selection_button.clicked.connect(
             self._on_clear_selection
         )
@@ -5511,7 +5561,7 @@ class App(QMainWindow):
         command_layout.setContentsMargins(3, 3, 3, 3)
         command_layout.setSpacing(2)
 
-        self.start_button = QPushButton("СТАРТ")
+        self.start_button = QPushButton(tr("app.start.button"))
         self.start_button.setObjectName("primaryPill")
         self.start_button.setIcon(icons.icon("play", theme.WHITE, 14))
         self.start_button.setIconSize(QSize(14, 14))
@@ -5519,7 +5569,7 @@ class App(QMainWindow):
         self.start_button.clicked.connect(self._on_start)
         command_layout.addWidget(self.start_button)
 
-        self.stop_button = QPushButton("СТОП")
+        self.stop_button = QPushButton(tr("app.stop.button"))
         self.stop_button.setObjectName("ghostPill")
         self.stop_button.setIcon(
             icons.icon(
@@ -5529,7 +5579,7 @@ class App(QMainWindow):
         self.stop_button.setIconSize(QSize(14, 14))
         self.stop_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
         self.stop_button.setToolTip(
-            "Отметьте запущенные приложения для закрытия"
+            tr("app.stop.tooltip.none")
         )
         self.stop_button.clicked.connect(self._on_stop)
         command_layout.addWidget(self.stop_button)
@@ -5656,7 +5706,7 @@ class App(QMainWindow):
         row.setContentsMargins(6, 0, 6, 0)
         row.setSpacing(8)
 
-        self.refresh_button = QPushButton("Обновить список")
+        self.refresh_button = QPushButton(tr("common.refresh"))
         self.refresh_button.setObjectName("bottomRefreshButton")
         self.refresh_button.setIcon(
             icons.icon(
@@ -5672,11 +5722,11 @@ class App(QMainWindow):
         summary = QHBoxLayout(self.summary_widget)
         summary.setContentsMargins(0, 0, 0, 0)
         summary.setSpacing(10)
-        self.updated_label = QLabel("Обновлено: ещё не обновлялось")
+        self.updated_label = QLabel(tr("app.bottom.updated_initial"))
         self.updated_label.setObjectName("summaryItem")
-        self.found_label = QLabel("Найдено: 0")
+        self.found_label = QLabel(tr("app.bottom.found", count=0))
         self.found_label.setObjectName("summaryItem")
-        self.running_label = QLabel("Запущено: 0")
+        self.running_label = QLabel(tr("app.bottom.running", count=0))
         self.running_label.setObjectName("summaryItem")
         summary.addWidget(self.updated_label)
         summary.addWidget(self._summary_separator())
@@ -5686,7 +5736,7 @@ class App(QMainWindow):
         row.addWidget(self.summary_widget)
         row.addStretch(1)
 
-        self.details_toggle_button = QPushButton("Дополнительно")
+        self.details_toggle_button = QPushButton(tr("app.bottom.details"))
         self.details_toggle_button.setObjectName("panelToggle")
         self.details_toggle_button.setIconSize(QSize(12, 12))
         self.details_toggle_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
@@ -5782,7 +5832,7 @@ class App(QMainWindow):
         head.setContentsMargins(*DETAILS_HEAD_MARGINS)
         head.setSpacing(2)
 
-        self.log_tab_button = QPushButton("Журнал")
+        self.log_tab_button = QPushButton(tr("app.details.tab.log"))
         self.log_tab_button.setObjectName("detailsTab")
         self.log_tab_button.setCheckable(True)
         self.log_tab_button.setAutoExclusive(True)
@@ -5790,7 +5840,7 @@ class App(QMainWindow):
         self.log_tab_button.clicked.connect(
             lambda: self._select_details_tab("log")
         )
-        self.summary_tab_button = QPushButton("Сводка")
+        self.summary_tab_button = QPushButton(tr("app.details.tab.summary"))
         self.summary_tab_button.setObjectName("detailsTab")
         self.summary_tab_button.setCheckable(True)
         self.summary_tab_button.setAutoExclusive(True)
@@ -5807,7 +5857,7 @@ class App(QMainWindow):
         self.details_close_button.setIcon(icons.icon("x", ICON_TEXT, 14))
         self.details_close_button.setIconSize(QSize(14, 14))
         self.details_close_button.setFixedSize(30, 30)
-        self.details_close_button.setToolTip("Скрыть журнал и сводку")
+        self.details_close_button.setToolTip(tr("app.bottom.details.tooltip.hide"))
         self.details_close_button.clicked.connect(self._on_details_toggled)
         head.addWidget(self.details_close_button)
         panel_layout.addWidget(header)
@@ -6055,9 +6105,9 @@ class App(QMainWindow):
             )
         )
         self.details_toggle_button.setToolTip(
-            "Скрыть журнал и сводку"
+            tr("app.bottom.details.tooltip.hide")
             if expanded
-            else "Показать журнал и сводку"
+            else tr("app.bottom.details.tooltip.show")
         )
         if animate and self.isVisible():
             self._animate_popup(expanded)
@@ -6077,7 +6127,7 @@ class App(QMainWindow):
 
         opened = not self._details_open
         if not self.controller.set_ui_setting("details_open", opened):
-            self._log("Не удалось сохранить состояние нижней панели")
+            self._log(tr("app.log.error.details_state"))
             return
         self._details_open = opened
         self._apply_details_state(animate=True)
@@ -6096,9 +6146,9 @@ class App(QMainWindow):
         self.filter_host.setVisible(self._filters_open)
         self.filters_button.setChecked(self._filters_open)
         self.filters_button.setToolTip(
-            "Скрыть полосу фильтров"
+            tr("app.filters.tooltip.hide")
             if self._filters_open
-            else "Показать полосу фильтров"
+            else tr("app.filters.tooltip.show")
         )
         self._layout_overlays()
         if self._filters_open:
@@ -6142,7 +6192,7 @@ class App(QMainWindow):
         opened = not self._filters_open
         if not self.controller.set_ui_setting("filters_open", opened):
             self.filters_button.setChecked(self._filters_open)
-            self._log("Не удалось сохранить состояние полосы фильтров")
+            self._log(tr("app.log.error.filters_state"))
             return
         self._filters_open = opened
         self._apply_filters_state()
@@ -6158,7 +6208,7 @@ class App(QMainWindow):
             return
         if not self.controller.set_ui_setting("active_filter", key):
             self._sync_chip_active()
-            self._log("Не удалось сохранить активный фильтр")
+            self._log(tr("app.log.error.active_filter"))
             return
         self._active_filter = key
         self._sync_chip_active()
@@ -6171,12 +6221,12 @@ class App(QMainWindow):
         previous_filter = self._active_filter
         if previous_filter != "all":
             if not self.controller.set_ui_setting("active_filter", "all"):
-                self._log("Не удалось сохранить активный фильтр")
+                self._log(tr("app.log.error.active_filter"))
                 return
         if not self.controller.set_ui_setting("filters_open", False):
             if previous_filter != "all":
                 self.controller.set_ui_setting("active_filter", previous_filter)
-            self._log("Не удалось сохранить состояние полосы фильтров")
+            self._log(tr("app.log.error.filters_state"))
             return
         self._active_filter = "all"
         self._filters_open = False
@@ -6282,7 +6332,7 @@ class App(QMainWindow):
         self._sort_apply_timer.stop()
         self._update_sort_indicator()
         self._apply_sort_only()
-        self._log("Не удалось сохранить сортировку")
+        self._log(tr("app.log.error.sort"))
 
     def _install_shortcuts(self) -> None:
         """Клавиатурные дубли быстрых действий для выделенной строки."""
@@ -6442,7 +6492,7 @@ class App(QMainWindow):
         if self.controller.busy or not self.visible_ids:
             return
         if not self.controller.select_all(list(self.visible_ids), save=False):
-            self._log("Не удалось изменить выбор приложений.")
+            self._log(tr("app.log.error.select_all"))
             return
         self._mark_selection_changed()
         self._refresh_selection_views()
@@ -6457,7 +6507,9 @@ class App(QMainWindow):
         if app is None:
             return
         if key == "locked" and app.protected:
-            self._log(f"{app.name}: защиту снять нельзя")
+            self._log(
+                tr("app.log.error.protected_unlock", name=app.name)
+            )
             return
         self._set_app_status(app.id, key, not bool(getattr(app, key)))
 
@@ -6595,13 +6647,13 @@ class App(QMainWindow):
 
         profiles = self.controller.get_profiles()
         if not profiles:
-            button = QPushButton("Создать профиль")
+            button = QPushButton(tr("app.profiles.create"))
             button.setObjectName("profileCreateChip")
             button.setIcon(icons.icon("plus", PROFILE_ACCENT, 14))
             button.setIconSize(QSize(14, 14))
             button.setFixedHeight(PROFILE_CHIP_HEIGHT)
-            button.setAccessibleName("Создать профиль")
-            button.setToolTip("Создать профиль")
+            button.setAccessibleName(tr("app.profiles.create"))
+            button.setToolTip(tr("app.profiles.create"))
             button.clicked.connect(self._on_create_profile)
             self.profiles_layout.addWidget(button)
             self.create_profile_button = button
@@ -6613,8 +6665,7 @@ class App(QMainWindow):
                 )
                 chip = ProfileChip(profile.name, color)
                 chip.setToolTip(
-                    f"Профиль «{profile.name}»: запустить; "
-                    "ПКМ — редактировать, дублировать, удалить"
+                    tr("app.profiles.chip.tooltip", name=profile.name)
                 )
                 chip.clicked.connect(
                     lambda _checked=False, profile_id=profile.id: (
@@ -6634,7 +6685,7 @@ class App(QMainWindow):
                 self.profiles_layout.addWidget(chip)
                 self.profile_buttons[profile.id] = chip
             add_button = round_icon_button(
-                icons.icon("plus", ICON_TEXT, 15), "Создать профиль"
+                icons.icon("plus", ICON_TEXT, 15), tr("app.profiles.create")
             )
             add_button.setObjectName("profileAddButton")
             add_button.setFixedSize(PROFILE_CHIP_HEIGHT, PROFILE_CHIP_HEIGHT)
@@ -6651,7 +6702,7 @@ class App(QMainWindow):
     def _on_edit_profile(self, profile_id: str) -> None:
         profile = self._find_profile(profile_id)
         if profile is None:
-            self._log("Профиль не найден")
+            self._log(tr("app.log.error.profile_not_found"))
             self._sync_profiles()
             return
         self._open_profile_editor(profile)
@@ -6676,22 +6727,27 @@ class App(QMainWindow):
         try:
             preview = self.controller.plan_profile(profile_id, running)
         except Exception:
-            LOG.exception("Ошибка предпросмотра профиля")
+            LOG.exception(tr("app.log.error.preview"))
             preview = None
         if preview is not None and preview.missing:
             self._log(
-                f"Профиль «{profile.name}»: нет в списке — "
-                + ", ".join(preview.missing)
+                tr(
+                    "app.log.error.profile_missing",
+                    name=profile.name,
+                    names=", ".join(preview.missing),
+                )
             )
 
         if not self.controller.run_profile(profile_id):
             self._log(
-                f"Профиль «{profile.name}»: нечего запускать или закрывать"
+                tr("app.log.error.profile_empty", name=profile.name)
             )
             self._schedule_plan_update()
             return
 
-        self._set_selection_summary(f"Профиль «{profile.name}»", None)
+        self._set_selection_summary(
+            tr("app.selection.profile", name=profile.name), None
+        )
         if preview is not None:
             self._plan_signature = None
             self._plan_dirty = True
@@ -6756,21 +6812,28 @@ class App(QMainWindow):
             profile_id=profile_id,
         )
         if profile is None:
-            self._log(f"Не удалось сохранить профиль «{name}»")
+            self._log(tr("app.log.error.profile_save", name=name))
             return None
         self._sync_profiles()
-        verb = "Сохранён" if profile_id else "Создан"
         if profile.close_mode == "all_others":
-            closing = "все остальные"
+            closing = tr("app.log.profile_closing_all_others")
         elif profile.close_mode == "all_except":
-            closing = f"всё, кроме {len(profile.close_app_ids)}"
+            closing = tr(
+                "app.log.profile_closing_all_except",
+                count=len(profile.close_app_ids),
+            )
         elif profile.close_mode == "selected":
             closing = str(len(profile.close_app_ids))
         else:
-            closing = "нет"
+            closing = tr("app.log.profile_closing_none")
+        key = "app.log.profile_saved" if profile_id else "app.log.profile_created"
         self._log(
-            f"{verb} профиль: {profile.name} "
-            f"(запуск: {len(profile.app_ids)}, закрытие: {closing})"
+            tr(
+                key,
+                name=profile.name,
+                launch=len(profile.app_ids),
+                closing=closing,
+            )
         )
         return profile
 
@@ -6788,15 +6851,15 @@ class App(QMainWindow):
         menu = QMenu(self)
         self._add_menu_header(menu, profile.name)
         edit = menu.addAction(
-            icons.icon("pencil", ICON_RENAME), "Редактировать"
+            icons.icon("pencil", ICON_RENAME), tr("common.edit")
         )
         edit.setData("edit")
         duplicate = menu.addAction(
-            icons.icon("copy", ICON_TEXT), "Дублировать"
+            icons.icon("copy", ICON_TEXT), tr("common.duplicate")
         )
         duplicate.setData("duplicate")
         menu.addSeparator()
-        delete = menu.addAction(icons.icon("trash", ICON_DANGER), "Удалить")
+        delete = menu.addAction(icons.icon("trash", ICON_DANGER), tr("common.delete"))
         delete.setData("delete")
         edit.triggered.connect(
             lambda _checked=False, pid=profile.id: self._on_edit_profile(pid)
@@ -6814,10 +6877,10 @@ class App(QMainWindow):
     def _on_profile_duplicate(self, profile_id: str) -> Profile | None:
         profile = self.controller.duplicate_profile(profile_id)
         if profile is None:
-            self._log("Не удалось дублировать профиль")
+            self._log(tr("app.log.error.profile_duplicate"))
             return None
         self._sync_profiles()
-        self._log(f"Создана копия профиля: {profile.name}")
+        self._log(tr("app.log.profile_duplicated", name=profile.name))
         return profile
 
     def _on_profile_delete(self, profile_id: str) -> bool:
@@ -6827,18 +6890,18 @@ class App(QMainWindow):
             return False
         answer = QMessageBox.question(
             self,
-            "Удалить профиль",
-            f"Удалить профиль «{profile.name}»?",
+            tr("app.dialog.profile_delete_title"),
+            tr("app.dialog.profile_delete_question", name=profile.name),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return False
         if not self.controller.delete_profile(profile_id):
-            self._log("Не удалось удалить профиль")
+            self._log(tr("app.log.error.profile_delete"))
             return False
         self._sync_profiles()
-        self._log(f"Профиль удалён: {profile.name}")
+        self._log(tr("app.log.profile_deleted", name=profile.name))
         return True
 
     def _prefill_from_cache(self) -> bool:
@@ -6850,7 +6913,7 @@ class App(QMainWindow):
         try:
             loaded = bool(prefill())
         except Exception:
-            LOG.exception("Ошибка предзаполнения списка из кэша")
+            LOG.exception(tr("app.log.error.prefill"))
             return False
         if loaded:
             self._fit_source_signature = tuple(
@@ -6966,13 +7029,13 @@ class App(QMainWindow):
             return
         query = self.search_edit.text().strip()
         if query:
-            text = f"Ничего не найдено по запросу «{query}»."
+            text = tr("app.empty.search_not_found", query=query)
         elif self.controller.apps:
-            text = "В этом фильтре нет приложений."
+            text = tr("app.empty.filter_empty")
         elif self.controller.busy:
-            text = "Обновление списка приложений…"
+            text = tr("app.empty.loading")
         else:
-            text = "Список приложений пуст.\nНажмите «Обновить список»."
+            text = tr("app.empty.list_empty")
         if text != self._empty_text_current:
             self._empty_text_current = text
             self.table.set_empty_text(text)
@@ -7071,7 +7134,7 @@ class App(QMainWindow):
         if widths == current and custom:
             return
         if not self.controller.set_ui_setting("column_widths", widths):
-            self._log("Не удалось сохранить ширины колонок")
+            self._log(tr("app.log.error.column_widths"))
             return
         self._column_widths_custom = True
         if not custom:
@@ -7101,7 +7164,9 @@ class App(QMainWindow):
         outside = max(selected - inside, 0)
         stop_count = self._stop_target_count()
         signature = (selected, outside, busy, stop_count)
-        self._set_selection_summary("Выбрано", selected, outside=outside)
+        self._set_selection_summary(
+            tr("app.selection.caption"), selected, outside=outside
+        )
         self._update_start_button(busy)
         self._update_stop_button(busy)
         if signature != self._counts_signature:
@@ -7113,15 +7178,19 @@ class App(QMainWindow):
                     not busy and selected > 0
                 )
                 self.clear_selection_button.setToolTip(
-                    f"Снять выбор с {selected}" if selected else "Снять выбор"
+                    tr("common.clear_selection.tooltip", count=selected)
+                    if selected
+                    else tr("common.clear_selection")
                 )
         self._schedule_plan_update()
 
     def _update_summary(self) -> None:
         """Сводка нижней панели: найдено, запущено и возраст обновления."""
 
-        found_text = f"Найдено: {self.model.rowCount()}"
-        running_text = f"Запущено: {len(self.model.running_ids)}"
+        found_text = tr("app.bottom.found", count=self.model.rowCount())
+        running_text = tr(
+            "app.bottom.running", count=len(self.model.running_ids)
+        )
         state = (found_text, running_text)
         if state != self._summary_labels_state:
             self._summary_labels_state = state
@@ -7143,19 +7212,22 @@ class App(QMainWindow):
         if state == self._selection_summary_signature:
             return
         self._selection_summary_signature = state
-        caption_text = f"{caption}:" if count is not None else caption
+        caption_text = caption
         if count is None:
             text = ""
             tooltip = ""
         elif outside > 0:
-            text = f"{count} ({outside} вне фильтра)"
-            tooltip = (
-                f"Выбрано: {count}, из них {outside} вне текущего фильтра "
-                "или поиска"
+            text = tr(
+                "app.selection.outside", count=count, outside=outside
+            )
+            tooltip = tr(
+                "app.selection.outside_tooltip",
+                count=count,
+                outside=outside,
             )
         else:
             text = str(count)
-            tooltip = f"Выбрано: {count}"
+            tooltip = tr("app.selection.count_tooltip", count=count)
         if self.selected_caption.text() != caption_text:
             self.selected_caption.setText(caption_text)
         if self.selected_count.text() != text:
@@ -7211,7 +7283,7 @@ class App(QMainWindow):
         try:
             preview = self.controller.plan_preview(running)
         except Exception:
-            LOG.exception("Ошибка живого плана")
+            LOG.exception(tr("app.log.error.live_plan"))
             return
         if preview is None:
             return
@@ -7363,12 +7435,11 @@ class App(QMainWindow):
         self.start_button.setEnabled(not busy and count > 0)
         if not count:
             self.start_button.setToolTip(
-                "Отметьте приложения для запуска"
+                tr("app.start.tooltip.none")
             )
             return
         self.start_button.setToolTip(
-            "Запустить выбранные: "
-            f"{count} {_plural(count, 'приложение', 'приложения', 'приложений')}"
+            trn("app.start.tooltip", count)
         )
 
     def _stop_target_count(self) -> int:
@@ -7411,12 +7482,11 @@ class App(QMainWindow):
         self.stop_button.setEnabled(not busy and count > 0)
         if not count:
             self.stop_button.setToolTip(
-                "Отметьте запущенные приложения для закрытия"
+                tr("app.stop.tooltip.none")
             )
             return
         self.stop_button.setToolTip(
-            "Закрыть выбранные запущенные: "
-            f"{count} {_plural(count, 'приложение', 'приложения', 'приложений')}"
+            trn("app.stop.tooltip", count)
         )
 
     # ------------------------------------------------- массовые действия
@@ -7439,7 +7509,7 @@ class App(QMainWindow):
             return
         if key == "clear_selection":
             if not self.controller.clear_all(app_ids, save=False):
-                self._log("Не удалось снять выбор приложений.")
+                self._log(tr("app.log.error.clear_selection"))
                 return
             self._mark_selection_changed()
             self._refresh_selection_views(app_ids)
@@ -7451,7 +7521,7 @@ class App(QMainWindow):
             # снимается массово, как и ставится.
             targets = [app for app in apps if not app.protected]
         if not targets:
-            self._log("Выбранные приложения защищены системой.")
+            self._log(tr("app.log.error.system_protected"))
             return
 
         # «Все уже включено» — выключаем; иначе включаем всем: частичное
@@ -7461,10 +7531,10 @@ class App(QMainWindow):
             [app.id for app in targets], key, value
         )
         if snapshot is None:
-            self._log("Не удалось изменить статусы приложений.")
+            self._log(tr("app.log.error.status_mass"))
             return
         if not snapshot.changed:
-            self._log("Статусы уже в нужном состоянии.")
+            self._log(tr("app.log.statuses_no_change"))
             return
 
         label = next(
@@ -7477,8 +7547,7 @@ class App(QMainWindow):
         )
         count = len(snapshot.app_ids)
         self._log(
-            f"{label}: {count} "
-            f"{_plural(count, 'приложение', 'приложения', 'приложений')}"
+            trn("app.mass.log", count, label=label)
         )
         self._push_history(snapshot)
         self._mark_state_changed(("status",))
@@ -7493,7 +7562,7 @@ class App(QMainWindow):
         if not ids:
             return
         if not self.controller.clear_all(ids, save=False):
-            self._log("Не удалось снять выбор приложений.")
+            self._log(tr("app.log.error.clear_selection"))
             return
         self._mark_selection_changed()
         self._refresh_selection_views(ids)
@@ -7527,10 +7596,10 @@ class App(QMainWindow):
         snapshot = self._undo_stack.pop()
         current = self.controller.restore_apps_state(snapshot)
         if current is None:
-            self._log("Не удалось отменить изменение.")
+            self._log(tr("app.log.error.undo"))
         else:
             self._redo_stack.append(current)
-            self._log("Изменение отменено.")
+            self._log(tr("app.log.undo_done"))
         self._update_history_buttons()
         self._mark_state_changed()
         self._apply_filter(sort=False)
@@ -7543,10 +7612,10 @@ class App(QMainWindow):
         snapshot = self._redo_stack.pop()
         current = self.controller.restore_apps_state(snapshot)
         if current is None:
-            self._log("Не удалось повторить изменение.")
+            self._log(tr("app.log.error.redo"))
         else:
             self._undo_stack.append(current)
-            self._log("Изменение повторено.")
+            self._log(tr("app.log.redo_done"))
         self._update_history_buttons()
         self._mark_state_changed()
         self._apply_filter(sort=False)
@@ -7561,13 +7630,15 @@ class App(QMainWindow):
         if state == self._refresh_tooltip_state:
             return
         self._refresh_tooltip_state = state
-        updated_text = f"Обновлено: {age}"
+        updated_text = tr("app.bottom.updated", age=age)
         if self.updated_label.text() != updated_text:
             self.updated_label.setText(updated_text)
         if self.updated_label.toolTip() != tooltip:
             self.updated_label.setToolTip(tooltip)
-        button_tooltip = (
-            f"Обновить список\nОбновлено {age}\n{tooltip}"
+        button_tooltip = tr(
+            "app.bottom.refresh.tooltip",
+            age=age,
+            updated_at=tooltip,
         )
         if self.refresh_button.toolTip() != button_tooltip:
             self.refresh_button.setToolTip(button_tooltip)
@@ -7648,7 +7719,7 @@ class App(QMainWindow):
         if self.controller.busy:
             return
         if not self.controller.toggle(app_id, save=False):
-            self._log("Не удалось изменить выбор приложения.")
+            self._log(tr("app.log.error.toggle_choice"))
             return
         self._mark_selection_changed()
         self._refresh_selection_views([app_id])
@@ -7715,7 +7786,7 @@ class App(QMainWindow):
         else:
             saved = self.controller.save_settings()
         if not saved:
-            self._log("Не удалось сохранить выбор приложений.")
+            self._log(tr("app.log.error.selection_save"))
 
     def _on_rows_range_toggled(self, app_ids: list[str], target: bool) -> None:
         """Shift+клик: выставить одинаковое состояние диапазону строк."""
@@ -7727,7 +7798,7 @@ class App(QMainWindow):
         else:
             changed = self.controller.clear_all(app_ids, save=False)
         if not changed:
-            self._log("Не удалось изменить выбор приложений.")
+            self._log(tr("app.log.error.select_all"))
             return
         self._mark_selection_changed()
         self._refresh_selection_views(app_ids)
@@ -7735,7 +7806,7 @@ class App(QMainWindow):
     def _set_app_status(self, app_id: str, key: str, value: bool) -> None:
         snapshot = self.controller.set_apps_status([app_id], key, value)
         if snapshot is None:
-            self._log("Не удалось изменить статус приложения.")
+            self._log(tr("app.log.error.app_status"))
             return
         self._push_history(snapshot)
         self._mark_state_changed(("status",))
@@ -7749,7 +7820,9 @@ class App(QMainWindow):
         if not app.custom_name:
             return
         if not self.model.reset_custom_name(app.id):
-            self._log(f"{app.name}: не удалось сбросить название")
+            self._log(
+                tr("app.log.error.reset_name", name=app.name)
+            )
 
     def _start_rename(self, app: AppInfo) -> None:
         """Начать переименование прямо в ячейке «Приложение».
@@ -7772,9 +7845,11 @@ class App(QMainWindow):
         self, _app_id: str, old_name: str, new_name: str, reset: bool
     ) -> None:
         if reset:
-            self._log(f"Название сброшено: {new_name}")
+            self._log(tr("app.log.name_reset", name=new_name))
         else:
-            self._log(f"Переименовано: {old_name} → {new_name}")
+            self._log(
+                tr("app.log.renamed", old=old_name, new=new_name)
+            )
 
     # ------------------------------------------------- быстрые действия
 
@@ -7824,7 +7899,9 @@ class App(QMainWindow):
             header = app.name
             actions = app_row_actions(app, app.id in self.model.running_ids)
         else:
-            header = f"Выделенные приложения: {len(targets)}"
+            header = tr(
+                "app.menu.selected_header", count=len(targets)
+            )
             actions = mass_row_actions(targets, self.model.running_ids)
         self._add_menu_header(menu, header)
 
@@ -7892,7 +7969,9 @@ class App(QMainWindow):
             self._set_app_status(app.id, "hidden", not app.hidden)
         elif action == "locked":
             if app.protected:
-                self._log(f"{app.name}: защиту снять нельзя")
+                self._log(
+                    tr("app.log.error.protected_unlock", name=app.name)
+                )
                 return
             self._set_app_status(app.id, "locked", not app.locked)
         elif action == "run_as_admin":
@@ -7919,21 +7998,27 @@ class App(QMainWindow):
         target = Path(app.target)
         folder = target.parent
         if not folder.is_dir():
-            self._log(f"{app.name}: папка не найдена — {folder}")
+            self._log(
+                tr(
+                    "app.log.error.location_missing",
+                    name=app.name,
+                    folder=str(folder),
+                )
+            )
             return
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
-            self._log(f"{app.name}: не удалось открыть папку")
+            self._log(tr("app.log.error.location_open", name=app.name))
 
     def _launch_app(self, app: AppInfo) -> None:
         if not self.controller.launch_one(app.id):
-            self._log(f"{app.name}: запуск уже выполняется")
+            self._log(tr("app.log.error.launch_running", name=app.name))
 
     def _close_app(self, app: AppInfo) -> None:
         if app.is_protected:
-            self._log(f"{app.name}: приложение защищено от закрытия")
+            self._log(tr("app.log.error.close_protected", name=app.name))
             return
         if not self.controller.close_one(app.id):
-            self._log(f"{app.name}: закрытие уже выполняется")
+            self._log(tr("app.log.error.close_running", name=app.name))
 
     def _remove_app(self, app: AppInfo) -> None:
         if self.controller.busy:
@@ -7943,18 +8028,15 @@ class App(QMainWindow):
 
         answer = QMessageBox.question(
             self,
-            "Удалить из списка",
-            f"Удалить «{app.name}» из списка?\n\n"
-            "Запись будет удалена из apps.json, запущенное приложение — "
-            "закрыто. Автопоиск её не восстановит: вернуть можно только "
-            "ручным добавлением.",
+            tr("app.dialog.remove_title"),
+            tr("app.dialog.remove_question", name=app.name),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
         if not self.controller.remove_manual_app(app.id):
-            self._log(f"Не удалось удалить: {app.name}")
+            self._log(tr("app.log.error.remove_failed", name=app.name))
 
     # --------------------------------------------------------------- действия
 
@@ -7975,9 +8057,9 @@ class App(QMainWindow):
 
         target, _selected_filter = QFileDialog.getOpenFileName(
             self,
-            "Добавить приложение",
+            tr("app.add.tooltip"),
             "",
-            "Программы (*.exe)",
+            tr("app.dialog.add_file_filter"),
         )
         if not target:
             return
@@ -7986,8 +8068,8 @@ class App(QMainWindow):
         if existing is not None:
             QMessageBox.information(
                 self,
-                "Добавить приложение",
-                f"«{existing.name}» уже есть в списке.",
+                tr("app.add.tooltip"),
+                tr("app.dialog.add_exists", name=existing.name),
             )
             return
 
@@ -7995,10 +8077,10 @@ class App(QMainWindow):
         try:
             self.controller.add_manual_app(title, target)
         except ManualAppError as error:
-            QMessageBox.critical(self, "Добавить приложение", str(error))
+            QMessageBox.critical(self, tr("app.add.tooltip"), str(error))
             return
 
-        self._log("Добавлено: " + title)
+        self._log(tr("app.dialog.added", name=title))
 
     def _on_add_running(self) -> None:
         if self.controller.busy:
@@ -8007,15 +8089,15 @@ class App(QMainWindow):
         try:
             running = self.controller.running_applications()
         except Exception as error:
-            LOG.exception("Ошибка чтения запущенных приложений и окон")
-            QMessageBox.critical(self, "Из запущенных и окон", str(error))
+            LOG.exception(tr("app.log.error.running_read"))
+            QMessageBox.critical(self, tr("app.dialog.running_title"), str(error))
             return
 
         if not running:
             QMessageBox.information(
                 self,
-                "Из запущенных и окон",
-                "Подходящих запущенных приложений и окон не найдено.",
+                tr("app.dialog.running_title"),
+                tr("app.dialog.running_not_found"),
             )
             return
 
@@ -8023,7 +8105,7 @@ class App(QMainWindow):
             added, errors = self.controller.add_running_apps(applications)
             if added:
                 self._log(
-                    "Добавлено из запущенных и окон: " + ", ".join(added)
+                    tr("app.dialog.running_added", names=", ".join(added))
                 )
             return errors
 
@@ -8047,7 +8129,7 @@ class App(QMainWindow):
 
     def _on_refresh(self) -> None:
         if self.controller.load_apps(force=True):
-            self.refresh_button.setToolTip("Обновление списка…")
+            self.refresh_button.setToolTip(tr("app.bottom.refresh.tooltip_busy"))
 
     def _on_start(self) -> None:
         if self.controller.busy:
@@ -8056,20 +8138,20 @@ class App(QMainWindow):
         self._flush_pending_sort()
         if not self.controller.apps:
             QMessageBox.information(
-                self, "СТАРТ", "Список приложений пока пуст."
+                self, tr("app.start.button"), tr("app.dialog.start_empty")
             )
             return
 
         if not self.controller.selected_ids:
             QMessageBox.information(
                 self,
-                "СТАРТ",
-                "Ничего не выбрано. Отметьте приложения для запуска.",
+                tr("app.start.button"),
+                tr("app.dialog.start_nothing_selected"),
             )
             return
 
         if self.controller.run():
-            self._set_selection_summary("Запуск…", None)
+            self._set_selection_summary(tr("app.selection.starting"), None)
 
     def _on_stop(self) -> None:
         """СТОП: закрыть только выбранные запущенные приложения."""
@@ -8081,39 +8163,59 @@ class App(QMainWindow):
         if not self._stop_targets():
             return
         if self.controller.stop():
-            self._set_selection_summary("Закрытие…", None)
+            self._set_selection_summary(tr("app.selection.closing"), None)
 
     def _on_result(self, result: OperationResult) -> None:
         if result.launched:
-            self._log("Запущено: " + ", ".join(result.launched))
+            self._log(
+                tr("app.result.launched", names=", ".join(result.launched))
+            )
         if result.graceful_closed:
-            self._log("Закрыто: " + ", ".join(result.graceful_closed))
+            self._log(
+                tr("app.result.closed", names=", ".join(result.graceful_closed))
+            )
         if result.forced_closed:
-            self._log("Закрыто принудительно: " + ", ".join(result.forced_closed))
+            self._log(
+                tr(
+                    "app.result.forced_closed",
+                    names=", ".join(result.forced_closed),
+                )
+            )
         if result.awaiting_user:
-            self._log("Ожидает подтверждения: " + ", ".join(result.awaiting_user))
+            self._log(
+                tr(
+                    "app.result.awaiting",
+                    names=", ".join(result.awaiting_user),
+                )
+            )
         if result.skipped:
-            if result.close_only:
-                self._log("Не запущено: " + ", ".join(result.skipped))
-            else:
-                self._log("Уже запущено: " + ", ".join(result.skipped))
+            key = (
+                "app.result.not_started"
+                if result.close_only
+                else "app.result.already_running"
+            )
+            self._log(tr(key, names=", ".join(result.skipped)))
         if result.protected_skipped:
             self._log(
-                "Защищено, не закрываем: " + ", ".join(result.protected_skipped)
+                tr(
+                    "app.result.protected_skipped",
+                    names=", ".join(result.protected_skipped),
+                )
             )
         for note in result.notes:
             self._log(note)
         if result.errors:
             for error in result.errors:
-                self._log("Ошибка: " + error)
-            QMessageBox.warning(self, "Ошибки", "\n".join(result.errors))
+                self._log(tr("common.error_prefix", message=error))
+            QMessageBox.warning(self, tr("common.errors"), "\n".join(result.errors))
         if result.awaiting_user:
             QMessageBox.warning(
                 self,
-                "Ожидают подтверждения",
-                "Эти приложения не закрыты: они показывают диалог сохранения "
-                "или закрытие приложений в трее отключено в настройках "
-                "(close_tray_apps).\n\n" + "\n".join(result.awaiting_user),
+                tr("app.result.awaiting_title"),
+                tr(
+                    "app.result.awaiting_text",
+                    names="\n".join(result.awaiting_user),
+                ),
             )
         if not any(
             (
@@ -8127,14 +8229,14 @@ class App(QMainWindow):
                 result.errors,
             )
         ):
-            self._log("Изменений нет.")
+            self._log(tr("app.result.no_changes"))
 
         self._apply_filter(take_snapshot=True)
 
     def _on_error(self, message: str) -> None:
-        self._set_selection_summary("Ошибка", None)
-        self._log("Ошибка: " + message)
-        QMessageBox.critical(self, "Ошибка", message)
+        self._set_selection_summary(tr("common.error"), None)
+        self._log(tr("common.error_prefix", message=message))
+        QMessageBox.critical(self, tr("common.error"), message)
 
     # -------------------------------------------------------------- настройки
 
@@ -8154,6 +8256,7 @@ class App(QMainWindow):
                 key, value, d
             )
         )
+        dialog.language_changed.connect(self._on_language_changed)
         dialog.reset_ui_requested.connect(
             lambda: self._on_reset_ui_settings(dialog)
         )
@@ -8177,7 +8280,7 @@ class App(QMainWindow):
         if sizes == current:
             return
         if not self.controller.set_ui_setting("dialog_sizes", sizes):
-            self._log("Не удалось сохранить размер диалога")
+            self._log(tr("app.log.error.dialog_size"))
 
     def _small_column_widths(self) -> dict[str, int]:
         widths = self.controller.ui_settings().get("small_column_widths")
@@ -8185,7 +8288,7 @@ class App(QMainWindow):
 
     def _save_small_column_widths(self, widths: dict[str, int]) -> None:
         if not self.controller.set_ui_setting("small_column_widths", widths):
-            self._log("Не удалось сохранить ширины колонок таблицы")
+            self._log(tr("app.log.error.small_columns"))
 
     def _remember_dialog_size(self, dialog: QDialog, key: str) -> None:
         width, height = dialog_normal_size(dialog)
@@ -8195,7 +8298,7 @@ class App(QMainWindow):
         """Сбросить оформление к умолчаниям."""
 
         if not self.controller.reset_ui_settings():
-            self._log("Не удалось сбросить оформление к умолчаниям")
+            self._log(tr("app.log.error.reset_ui"))
             return
         settings = self.controller.ui_settings()
         self._apply_ui_settings()
@@ -8204,18 +8307,18 @@ class App(QMainWindow):
         dialog.sync_ui_settings(settings)
         width, height = DIALOG_SIZE_DEFAULTS[DIALOG_SETTINGS]
         dialog.resize(width, height)
-        self._log("Оформление сброшено к умолчаниям")
+        self._log(tr("app.log.ui_reset"))
 
     def _on_security_setting_changed(self, key: str, value: bool) -> None:
         if not self.controller.set_security_setting(key, value):
-            self._log(f"Не удалось сохранить настройку безопасности «{key}»")
+            self._log(tr("app.log.error.save_security", key=key))
             return
         self._plan_signature = None
         self._schedule_plan_update()
 
     def _on_setting_changed(self, key: str, value: bool) -> None:
         if not self.controller.set_ui_setting(key, value):
-            self._log(f"Не удалось сохранить настройку «{key}»")
+            self._log(tr("app.log.error.save_setting", key=key))
             return
         self._apply_ui_settings()
 
@@ -8224,6 +8327,12 @@ class App(QMainWindow):
         if callable(getter):
             return dict(getter())
         return dict(SCAN_SOURCE_DEFAULTS)
+
+    def _on_language_changed(self, code: str) -> None:
+        if not self.controller.set_ui_setting("language", code):
+            self._log(tr("app.log.error.save_language"))
+            return
+        self._log(tr("app.log.language_saved"))
 
     def _on_scan_source_changed(
         self,
@@ -8237,7 +8346,7 @@ class App(QMainWindow):
         sources = self._scan_sources()
         sources[key] = value
         if not setter(sources):
-            self._log("Не удалось сохранить источники сканирования")
+            self._log(tr("app.log.error.save_scan_sources"))
 
     def _apply_ui_settings(self) -> None:
         """Применить настройки интерфейса к уже построенному окну."""
@@ -8346,8 +8455,8 @@ class App(QMainWindow):
         done = min(self._icon_preload_index, len(self._icon_preload_queue))
         total = len(self._icon_preload_queue)
         if total:
-            return f"Загрузка значков… {done} из {total}"
-        return "Загрузка значков…"
+            return tr("app.busy.icons", done=done, total=total)
+        return tr("app.busy.icons.none")
 
     def _start_icon_preload(self) -> None:
         """Поставить в очередь все недостающие иконки списка."""
@@ -8429,7 +8538,7 @@ class App(QMainWindow):
 
         geometry = bytes(self.saveGeometry().toBase64()).decode("ascii")
         if not self.controller.set_ui_setting("geometry", geometry):
-            LOG.warning("Не удалось сохранить геометрию окна")
+            LOG.warning(tr("app.log.error.geometry"))
 
     def closeEvent(self, event: QCloseEvent) -> None:
         application = QApplication.instance()
@@ -8457,6 +8566,158 @@ class App(QMainWindow):
         super().closeEvent(event)
 
 
+def refresh_texts() -> None:
+    """Пересчитать строковые константы модуля после смены языка."""
+
+    global HEADERS, CELL_TOOLTIPS, SORT_HINT, HEADER_TOOLTIPS
+    global MASS_STATUS_ACTIONS, PLAN_EMPTY_SELECTION_WARNING
+    global SECURITY_SUMMARY_NOTICE, FILTER_DEFINITIONS
+    global PROFILE_TABLE_HEADERS, PROFILE_CLOSE_MODE_LABELS
+    global RUNNING_TABLE_HEADERS
+    global FIRST_RUN_FEATURE_OPTIONS, FIRST_RUN_SOURCE_OPTIONS
+    global FIRST_RUN_LANGUAGE_OPTIONS, FIRST_RUN_THEME_OPTIONS
+
+    HEADERS = (
+        tr("common.table.header.check"),
+        tr("app.table.header.status"),
+        tr("common.table.header.name"),
+        tr("common.table.header.path"),
+        "",
+    )
+    CELL_TOOLTIPS = {
+        COLUMN_STATUS: tr("app.table.cell.status.tooltip"),
+        COLUMN_NAME: tr("app.table.cell.name.tooltip"),
+        COLUMN_PATH: tr("app.table.cell.path.tooltip"),
+    }
+    SORT_HINT = tr("common.sort_hint")
+    HEADER_TOOLTIPS = {
+        COLUMN_CHECK: tr("app.table.header.check.tooltip"),
+        COLUMN_STATUS: tr("app.table.header.status.tooltip"),
+        COLUMN_NAME: tr("app.table.header.name.tooltip"),
+        COLUMN_PATH: tr("app.table.header.path.tooltip"),
+    }
+    MASS_STATUS_ACTIONS = (
+        (
+            "favorite",
+            tr("app.action.favorite.add"),
+            tr("app.status.favorite.remove"),
+            "star",
+            ICON_FAVORITE,
+        ),
+        (
+            "hidden",
+            tr("app.action.hidden.hide"),
+            tr("app.action.hidden.show"),
+            "eye-off",
+            ICON_HIDDEN,
+        ),
+        (
+            "locked",
+            tr("app.action.lock.lock"),
+            tr("app.action.lock.unlock"),
+            "lock",
+            ICON_LOCK,
+        ),
+        (
+            "run_as_admin",
+            tr("app.action.admin.enable_tooltip"),
+            tr("app.action.admin.disable"),
+            "shield",
+            ICON_ADMIN,
+        ),
+    )
+    PLAN_EMPTY_SELECTION_WARNING = tr("summary.empty_selection")
+    SECURITY_SUMMARY_NOTICE = tr("summary.security_notice")
+    FILTER_DEFINITIONS = (
+        ("all", tr("app.filters.chip.all")),
+        ("running", tr("app.filters.chip.running")),
+        ("favorite", tr("app.filters.chip.favorite")),
+        ("system", tr("app.filters.chip.system")),
+        ("protected", tr("app.filters.chip.protected")),
+        ("admin", tr("app.filters.chip.admin")),
+        ("hidden", tr("app.filters.chip.hidden")),
+    )
+    PROFILE_TABLE_HEADERS = (
+        tr("common.table.header.check"),
+        tr("common.table.header.name"),
+        tr("common.table.header.path"),
+        "",
+    )
+    PROFILE_CLOSE_MODE_LABELS = (
+        ("all_others", tr("dialog.profile.edit.mode.all_others")),
+        ("selected", tr("dialog.profile.edit.mode.selected")),
+        ("all_except", tr("dialog.profile.edit.mode.all_except")),
+        ("none", tr("dialog.profile.edit.mode.none")),
+    )
+    RUNNING_TABLE_HEADERS = (
+        tr("common.table.header.check"),
+        tr("common.table.header.name"),
+        tr("common.table.header.path"),
+        tr("common.table.header.window"),
+        "",
+    )
+    FIRST_RUN_FEATURE_OPTIONS = (
+        (
+            "star-filled",
+            theme.ICON_FAVORITE,
+            tr("first_run.welcome.feature1.title"),
+            tr("first_run.welcome.point1"),
+        ),
+        (
+            "play",
+            theme.ICON_RUNNING,
+            tr("first_run.welcome.feature2.title"),
+            tr("first_run.welcome.point2"),
+        ),
+        (
+            "stop",
+            theme.ICON_DANGER,
+            tr("first_run.welcome.feature3.title"),
+            tr("first_run.welcome.point3"),
+        ),
+        (
+            "settings",
+            theme.ACCENT,
+            tr("first_run.welcome.feature4.title"),
+            tr("first_run.welcome.point4"),
+        ),
+    )
+    FIRST_RUN_SOURCE_OPTIONS = (
+        (
+            "shortcuts",
+            tr("first_run.source.shortcuts"),
+            tr("first_run.source.shortcuts.hint"),
+        ),
+        (
+            "registry",
+            tr("first_run.source.registry"),
+            tr("first_run.source.registry.hint"),
+        ),
+        (
+            "uwp",
+            tr("first_run.source.uwp"),
+            tr("first_run.source.uwp.hint"),
+        ),
+        (
+            "portable",
+            tr("first_run.source.portable"),
+            tr("first_run.source.portable.hint"),
+        ),
+    )
+    FIRST_RUN_LANGUAGE_OPTIONS = (
+        ("ru", tr("first_run.language.ru"), tr("first_run.language.ru.hint")),
+        ("en", tr("first_run.language.en"), tr("first_run.language.en.hint")),
+    )
+    FIRST_RUN_THEME_OPTIONS = (
+        ("dark", tr("first_run.theme.dark"), tr("first_run.theme.dark.hint")),
+        (
+            "light",
+            tr("first_run.theme.light"),
+            tr("first_run.theme.light.hint"),
+        ),
+    )
+
+
 def install_exception_hook() -> None:
     """Показать необработанную ошибку и записать её в app.log."""
 
@@ -8466,8 +8727,8 @@ def install_exception_hook() -> None:
         exc_tb: object,
     ) -> None:
         LOG.exception(
-            "Необработанная ошибка", exc_info=(exc_type, exc_value, exc_tb)
+            tr("app.log.error.unhandled"), exc_info=(exc_type, exc_value, exc_tb)
         )
-        QMessageBox.critical(None, "Ошибка", f"{exc_type.__name__}: {exc_value}")
+        QMessageBox.critical(None, tr("common.error"), f"{exc_type.__name__}: {exc_value}")
 
     sys.excepthook = hook

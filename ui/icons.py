@@ -7,6 +7,7 @@
 """
 
 from __future__ import annotations
+from i18n import tr, trn
 
 from pathlib import Path
 
@@ -84,9 +85,11 @@ def _svg_bytes(name: str, color: str) -> QByteArray:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as error:
-        raise IconError(f"Нет иконки {name}: {error}") from error
+        raise IconError(
+            tr("icons.error.missing", name=name, error=str(error))
+        ) from error
     if "<svg" not in text:
-        raise IconError(f"{path} не похож на SVG")
+        raise IconError(tr("icons.error.not_svg", path=str(path)))
     return QByteArray(text.replace("currentColor", color).encode("utf-8"))
 
 

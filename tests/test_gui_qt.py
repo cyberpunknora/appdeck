@@ -1234,10 +1234,10 @@ class GuiQtTest(unittest.TestCase):
         )
 
         self.assertEqual(
-            app_status_text(app, True), "запущено ★ скрыто 🔒 админ"
+            app_status_text(app, True), "запущено ★ скрыто 🔒 от администратора"
         )
         self.assertEqual(
-            app_status_text(app, False), "★ скрыто 🔒 админ"
+            app_status_text(app, False), "★ скрыто 🔒 от администратора"
         )
         self.assertEqual(
             app_status_text(APPS[0], False), "—"
@@ -1332,7 +1332,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertNotIn("locked", actions)
         self.assertFalse(statuses["locked"].enabled)
         self.assertEqual(
-            statuses["locked"].tooltip, "Защищено: снять нельзя"
+            statuses["locked"].tooltip, "Защищено системой: снять нельзя"
         )
 
     def test_system32_app_without_protection_can_be_locked(self) -> None:
@@ -1548,7 +1548,7 @@ class GuiQtTest(unittest.TestCase):
         with patch("gui_qt.QMessageBox.information") as information:
             self.window._on_add_running()
         information.assert_called_once()
-        self.assertIn("не найдено", information.call_args.args[2])
+        self.assertIn("не найдены", information.call_args.args[2])
 
     def test_refresh_button_has_icon_and_text(self) -> None:
         button = self.window.refresh_button
@@ -1568,7 +1568,7 @@ class GuiQtTest(unittest.TestCase):
         self.window._update_refresh_tooltip()
 
         tip = self.window.refresh_button.toolTip()
-        self.assertIn("Обновлено только что", tip)
+        self.assertIn("Обновлено: только что", tip)
         self.assertIn("Обновлено:", tip)
 
     def test_selected_count_is_plain_text_in_second_row(self) -> None:
@@ -1768,7 +1768,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertIn("Обновлено:", self.window.updated_label.text())
 
         toggle = self.window.details_toggle_button
-        self.assertEqual(toggle.text(), "Дополнительно")
+        self.assertEqual(toggle.text(), "Журнал и сводка")
         self.assertFalse(toggle.icon().isNull())
         self.assertEqual(toggle.toolTip(), "Показать журнал и сводку")
         refresh_x = self.window.refresh_button.mapTo(bar, QPoint(0, 0)).x()
@@ -1801,7 +1801,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertFalse(self.window.summary_box.isVisible())
         self.assertTrue(self.window.log_box.isVisible())
         self.assertEqual(
-            self.window.details_toggle_button.text(), "Дополнительно"
+            self.window.details_toggle_button.text(), "Журнал и сводка"
         )
         self.assertEqual(
             self.window.details_toggle_button.toolTip(),
@@ -2227,7 +2227,7 @@ class GuiQtTest(unittest.TestCase):
             self.window.table.horizontalHeader(), CenteredCheckHeader
         )
         self.assertIn(
-            "Выбор",
+            "Сортировать",
             model.headerData(
                 COLUMN_CHECK,
                 Qt.Orientation.Horizontal,
@@ -2266,7 +2266,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual(model.data(index), APPS[0].target)
         self.assertEqual(
             model.data(index, Qt.ItemDataRole.ToolTipRole),
-            "Расположение файла",
+            "Путь к файлу",
         )
 
     def test_cell_tooltips_are_short_column_hints(self) -> None:
@@ -2274,9 +2274,9 @@ class GuiQtTest(unittest.TestCase):
         model.set_apps(APPS)
 
         expected = {
-            COLUMN_STATUS: "Активные статусы; клик по иконке меняет состояние",
-            COLUMN_NAME: "Название приложения (F2 — переименовать; «•••» справа — действия)",
-            COLUMN_PATH: "Расположение файла",
+            COLUMN_STATUS: "Переключить статус",
+            COLUMN_NAME: "Переименовать (F2)",
+            COLUMN_PATH: "Путь к файлу",
         }
         for column, tooltip in expected.items():
             with self.subTest(column=column):
@@ -3022,7 +3022,7 @@ class FilterChipsTest(unittest.TestCase):
         self.assertEqual(
             self.window.selected_count.text(), "2 (1 вне фильтра)"
         )
-        self.assertIn("вне текущего фильтра", self.window.selected_count.toolTip())
+        self.assertIn("вне фильтра или поиска", self.window.selected_count.toolTip())
 
         self.window._on_filter_clicked("hidden")
 
@@ -3794,7 +3794,7 @@ class SelectionAndHistoryTest(unittest.TestCase):
         menu = self._menu("a")
 
         locked = self._action(menu, "locked")
-        self.assertEqual(locked.text(), "Снять замок")
+        self.assertEqual(locked.text(), "Снять защиту от закрытия")
         locked.trigger()
 
         self.assertEqual(
@@ -4027,8 +4027,8 @@ class PlanPanelTest(unittest.TestCase):
         close_col = summary.close_column
         self.assertEqual(open_col.title_label.text(), "Откроется")
         self.assertEqual(close_col.title_label.text(), "Закроется")
-        self.assertEqual(open_col.subtitle_label.text(), "При нажатии на СТАРТ")
-        self.assertEqual(close_col.subtitle_label.text(), "При нажатии на СТОП")
+        self.assertEqual(open_col.subtitle_label.text(), "По кнопке СТАРТ")
+        self.assertEqual(close_col.subtitle_label.text(), "По кнопке СТОП")
         self.assertEqual(open_col.count_label.text(), "3")
         self.assertEqual(close_col.count_label.text(), "1")
 
@@ -4726,7 +4726,7 @@ class RowActionsTest(unittest.TestCase):
         locked = actions["locked"]
         self.assertEqual(locked.icon, "lock-filled")
         self.assertEqual(locked.color, ICON_LOCK)
-        self.assertEqual(locked.label, "Снять замок")
+        self.assertEqual(locked.label, "Снять защиту от закрытия")
         hidden = actions["hidden"]
         self.assertEqual(hidden.icon, "eye-off")
         self.assertEqual(hidden.color, ICON_MUTED)
@@ -4795,7 +4795,7 @@ class RowActionsTest(unittest.TestCase):
         )
         self.assertEqual(active["run_as_admin"].icon, "shield-filled")
         self.assertEqual(active["run_as_admin"].color, ICON_ADMIN)
-        self.assertEqual(active["locked"].label, "Снять замок")
+        self.assertEqual(active["locked"].label, "Снять защиту от закрытия")
         self.assertEqual(active["locked"].icon, "lock-filled")
         self.assertEqual(active["locked"].color, ICON_LOCK)
 
@@ -4807,7 +4807,7 @@ class RowActionsTest(unittest.TestCase):
         )
         mixed = mass_row_actions([protected, MANUAL_APP], set())
         locked = next(item for item in mixed if item.key == "locked")
-        self.assertEqual(locked.label, "Заблокировать")
+        self.assertEqual(locked.label, "Защитить от закрытия")
         self.assertEqual(locked.icon, "lock")
         self.assertEqual(locked.color, ICON_MUTED)
 
@@ -4900,7 +4900,7 @@ class RowActionsTest(unittest.TestCase):
         self.assertNotIn("locked", actions)
         self.assertFalse(actions["close"].enabled)
         self.assertFalse(statuses["close"].enabled)
-        self.assertIn("нельзя", statuses["close"].tooltip)
+        self.assertEqual(statuses["close"].tooltip, "Защищено от закрытия")
 
     def test_trash_only_for_unprotected_manual_apps(self) -> None:
         manual_keys = [item.key for item in app_row_actions(MANUAL_APP, False)]
@@ -4939,16 +4939,16 @@ class RowActionsTest(unittest.TestCase):
 
     def test_icon_tooltips_use_exact_wording(self) -> None:
         actions = {item.key: item for item in app_row_actions(APPS[0], False)}
-        self.assertEqual(actions["launch"].tooltip, "Запустить приложение")
+        self.assertEqual(actions["launch"].tooltip, "Запустить")
         self.assertEqual(actions["favorite"].tooltip, "Добавить в избранное")
         self.assertEqual(actions["hidden"].tooltip, "Скрыть приложение")
         self.assertEqual(actions["locked"].tooltip, "Защитить от закрытия")
         self.assertEqual(
             actions["run_as_admin"].tooltip,
-            "Запускать от имени администратора",
+            "Запускать от администратора",
         )
         self.assertEqual(
-            actions["open_location"].tooltip, "Открыть расположение файла"
+            actions["open_location"].tooltip, "Открыть папку"
         )
         self.assertEqual(actions["rename"].tooltip, "Переименовать")
 
@@ -4974,7 +4974,7 @@ class RowActionsTest(unittest.TestCase):
         locked = AppInfo(id="l", name="L", target=r"C:\l.exe", locked=True)
         self.assertEqual(
             app_status_actions(locked, False)[0].tooltip,
-            "Снять защиту от закрытия: переключить",
+            "Снять защиту от закрытия",
         )
 
         admin = AppInfo(
@@ -4985,14 +4985,14 @@ class RowActionsTest(unittest.TestCase):
         )
         self.assertEqual(
             app_status_actions(admin, False)[0].tooltip,
-            "Запускается от имени администратора: переключить",
+            "Запуск от администратора: переключить",
         )
 
         protected = {
             item.key: item for item in app_status_actions(APPS[1], True)
         }
         self.assertEqual(
-            protected["close"].tooltip, "Закрыть нельзя: защищено"
+            protected["close"].tooltip, "Защищено от закрытия"
         )
 
     def test_action_icons_are_pale_without_attention(self) -> None:
@@ -5594,6 +5594,44 @@ class RowActionInteractionTest(unittest.TestCase):
         color = image.pixelColor(cell.right() - 4, cell.center().y())
 
         self.assertEqual(color.name(), theme.HOVER_ROW_BG)
+
+    def test_status_icon_hover_tile_appears_when_action_changes_in_row(
+        self,
+    ) -> None:
+        app = AppInfo(
+            id="active",
+            name="Active",
+            target=EXISTING_TARGET,
+            favorite=True,
+        )
+        self._open([app])
+        self.application.processEvents()
+        delegate = self.window.table.app_delegate
+        index = self._index(COLUMN_STATUS, "active")
+        hit = self._rect_in(COLUMN_STATUS, "favorite", "active")
+        point = QPoint(hit.center().x(), hit.top() + 5)
+
+        delegate.set_hover(index.row(), None)
+        self.application.processEvents()
+        before = (
+            self.window.table.viewport()
+            .grab()
+            .toImage()
+            .pixelColor(point)
+            .name()
+        )
+        self.assertEqual(before, theme.HOVER_ROW_BG)
+
+        delegate.set_hover(index.row(), "favorite")
+        self.application.processEvents()
+        after = (
+            self.window.table.viewport()
+            .grab()
+            .toImage()
+            .pixelColor(point)
+            .name()
+        )
+        self.assertEqual(after, theme.ICON_HOVER_BG)
 
     def test_statuses_are_centered(self) -> None:
         app = AppInfo(
@@ -6252,7 +6290,7 @@ class DragSelectionTest(unittest.TestCase):
         bar = self.table.verticalScrollBar()
         bar.setValue(0)
         viewport = self.table.viewport()
-        edge = QPoint(viewport.width() // 2, viewport.height() - 6)
+        edge = QPoint(self._point(0).x(), viewport.height() - 6)
 
         self._press_at(edge)
         self.assertFalse(self.table._drag_scroll_timer.isActive())
@@ -6270,7 +6308,7 @@ class DragSelectionTest(unittest.TestCase):
         bar = self.table.verticalScrollBar()
         bar.setValue(0)
         viewport = self.table.viewport()
-        edge = QPoint(viewport.width() // 2, viewport.height() - 6)
+        edge = QPoint(self._point(0).x(), viewport.height() - 6)
 
         self._press_at(edge)
         self._move(edge + QPoint(0, 2))
@@ -6361,7 +6399,7 @@ class RefreshAgeTextTest(unittest.TestCase):
         self.assertIn("Обновлено:", tooltip)
         self.assertRegex(tooltip, r"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}")
         self.assertEqual(
-            refresh_tooltip(None), "Точное время обновления неизвестно."
+            refresh_tooltip(None), "Время обновления неизвестно"
         )
 
 
@@ -7690,7 +7728,7 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
             self.assertEqual(picker.count_label.text(), "Выбрано: 1")
 
             viewport = table.viewport()
-            edge = QPoint(viewport.width() // 2, viewport.height() - 6)
+            edge = QPoint(point(0).x(), viewport.height() - 6)
             table.mousePressEvent(
                 event(
                     QEvent.Type.MouseButtonPress,
@@ -7836,7 +7874,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             )
             self.assertEqual(
                 dialog.close_mode_combo.accessibleName(),
-                "Режим закрытия при запуске",
+                "Режим закрытия при запуске профиля",
             )
             self.assertEqual(len(dialog.color_buttons), 10)
             self.assertEqual(dialog.selected_color, PROFILE_COLORS[0])
@@ -7872,7 +7910,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             )
             self.assertEqual(dialog.close_count_label.text(), "все")
             self.assertIn(
-                "Все запущенные приложения", dialog.close_list_label.text()
+                "Закроются все запущенные", dialog.close_list_label.text()
             )
             self.assertEqual(
                 dialog.close_list_label.objectName(), "profileAppHint"
@@ -7927,7 +7965,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertTrue(dialog.close_list_title.isHidden())
             self.assertEqual(dialog.close_count_label.text(), "все")
             self.assertIn(
-                "Все запущенные приложения", dialog.close_list_label.text()
+                "Закроются все запущенные", dialog.close_list_label.text()
             )
 
             dialog.close_mode_combo.setCurrentIndex(
@@ -8003,7 +8041,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             self.assertIn(chosen, dialog.color_button.styleSheet())
             self.assertEqual(
                 dialog.color_button.toolTip(),
-                "Цвет профиля: выбрать из палитры",
+                "Выбрать цвет профиля",
             )
         finally:
             dialog.deleteLater()
@@ -8379,7 +8417,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
             with patch("gui_qt.ProfileAppPickerDialog", Picker):
                 dialog._open_close_picker()
             self.assertEqual(
-                created[0].title, "Приложения-исключения (не закрывать)"
+                created[0].title, "Исключения (не закрывать)"
             )
             self.assertEqual(created[0].excluded_ids, ["two"])
             self.assertEqual(dialog.close_ids, ["one"])
@@ -8845,7 +8883,7 @@ class S4aComponentsTest(unittest.TestCase):
                         "Добавить",
                         "Закрыть",
                         "Обновить список",
-                        "Сбросить оформление к умолчаниям",
+                        "Сбросить оформление",
                     ):
                         self.assertEqual(
                             button.height(),
@@ -8856,6 +8894,68 @@ class S4aComponentsTest(unittest.TestCase):
             for dialog in (picker, editor, running, settings):
                 dialog.close()
                 dialog.deleteLater()
+
+
+class LocalizationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def tearDown(self) -> None:
+        import i18n
+        import gui_qt
+
+        i18n.set_language("ru")
+        gui_qt.refresh_texts()
+
+    def test_settings_language_combo_emits_and_shows_hint(self) -> None:
+        dialog = SettingsDialog({"language": "ru"})
+        self.addCleanup(dialog.deleteLater)
+        emitted: list[str] = []
+        dialog.language_changed.connect(emitted.append)
+        self.assertEqual(dialog.language_combo.currentData(), "ru")
+        self.assertIn("перезапуска", dialog.language_hint.text())
+        index = dialog.language_combo.findData("en")
+        dialog.language_combo.setCurrentIndex(index)
+        self.assertEqual(emitted, ["en"])
+
+    def test_language_setting_saves_and_logs_restart_hint(self) -> None:
+        import gui_qt
+
+        class FakeController:
+            def __init__(self) -> None:
+                self.saved: list[tuple[str, str]] = []
+
+            def set_ui_setting(self, key: str, value: str) -> bool:
+                self.saved.append((key, value))
+                return True
+
+        class FakeApp:
+            def __init__(self) -> None:
+                self.controller = FakeController()
+                self.logs: list[str] = []
+
+            def _log(self, message: str) -> None:
+                self.logs.append(message)
+
+        app = FakeApp()
+        gui_qt.App._on_language_changed(app, "en")
+        self.assertEqual(app.controller.saved, [("language", "en")])
+        self.assertTrue(any("перезапуска" in line for line in app.logs))
+
+    def test_refresh_texts_switches_headers_and_back(self) -> None:
+        import i18n
+        import gui_qt
+
+        i18n.set_language("en")
+        gui_qt.refresh_texts()
+        self.assertEqual(gui_qt.HEADERS[0], "Select")
+        self.assertEqual(gui_qt.FILTER_DEFINITIONS[0][1], "All")
+        sample = [AppInfo(id="a", name="A", target="C:/A.exe"), AppInfo(id="b", name="B", target="C:/B.exe")]
+        self.assertIn("Launch selected", gui_qt.mass_row_actions(sample, set())[0].tooltip)
+        i18n.set_language("ru")
+        gui_qt.refresh_texts()
+        self.assertEqual(gui_qt.HEADERS[0], "Выбор")
 
 
 if __name__ == "__main__":

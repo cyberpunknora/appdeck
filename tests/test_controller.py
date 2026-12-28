@@ -2014,7 +2014,7 @@ class SecuritySettingsTest(ControllerTestBase):
 
         events = drain(controller)
         self.assertIn(
-            "Разрешено закрывать системные утилиты",
+            "Защита снята настройкой",
             "\n".join(
                 str(event.payload) for event in events if event.kind == "log"
             ),
@@ -2044,7 +2044,7 @@ class SecuritySettingsTest(ControllerTestBase):
             if event.kind == "log"
         ]
         self.assertTrue(
-            any("защита снята настройкой" in line for line in logs),
+            any("Защита снята настройкой" in line for line in logs),
             logs,
         )
 
@@ -2515,7 +2515,7 @@ class QuickActionTest(ControllerTestBase):
             if event.kind == "app_action" and not event.payload["busy"]
         ]
         self.assertFalse(done[0]["ok"])
-        self.assertIn("ожидает подтверждения", done[0]["message"])
+        self.assertIn("нужно подтверждение", done[0]["message"])
 
     def test_remove_manual_app_deletes_record_and_selection(self) -> None:
         controller, app = self.make_manual_controller()

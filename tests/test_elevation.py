@@ -190,7 +190,7 @@ class TerminateProcessesTest(unittest.TestCase):
             result = terminate_processes([IDENTITY])
 
         self.assertEqual(result.closed, [])
-        self.assertIn("принудительно", result.failed[0].error)
+        self.assertIn("завершить процесс", result.failed[0].error)
 
     def test_already_gone_process_counts_as_closed(self) -> None:
         with mock.patch(

@@ -11,6 +11,7 @@ Tkinter можно трогать только из главного поток�
 """
 
 from __future__ import annotations
+from i18n import tr, trn
 
 import logging
 import os
@@ -83,11 +84,6 @@ MAIN_WINDOW_WIDTH = storage.MAIN_WINDOW_WIDTH
 MAIN_WINDOW_HEIGHT = storage.MAIN_WINDOW_HEIGHT
 MAIN_WINDOW_MIN_WIDTH = storage.MAIN_WINDOW_MIN_WIDTH
 MAIN_WINDOW_MIN_HEIGHT = storage.MAIN_WINDOW_MIN_HEIGHT
-SECURITY_ENABLED_NOTICE = (
-    "Разрешено закрывать системные утилиты, консоли и "
-    "never_close_processes из apps.json — действующая "
-    "защита снята настройкой"
-)
 
 DiscoverFunc = Callable[[bool], list[AppInfo]]
 ApplyFunc = Callable[..., OperationResult]
@@ -182,7 +178,11 @@ def _copy_profile_name(base: str, used: set[str]) -> str:
 
     counter = 1
     while True:
-        suffix = " (копия)" if counter == 1 else f" (копия {counter})"
+        suffix = (
+            tr("controller.profile.copy_suffix")
+            if counter == 1
+            else tr("controller.profile.copy_suffix_number", counter=counter)
+        )
         room = storage.PROFILE_NAME_MAX_LENGTH - len(suffix)
         candidate = base[: max(1, room)].rstrip() + suffix
         if candidate.casefold() not in used:
@@ -211,15 +211,12 @@ def _close_message(app: AppInfo, outcome: CloseOutcome) -> tuple[bool, str]:
     if outcome.errors:
         return False, "; ".join(outcome.errors)
     if not outcome.matched:
-        return True, f"{app.name}: уже не запущено"
+        return True, tr("controller.log.close_not_running", name=app.name)
     if outcome.awaiting_user:
-        return False, (
-            f"{app.name}: не закрыто — ожидает подтверждения "
-            "(диалог сохранения или трей)"
-        )
+        return False, tr("controller.log.close_awaiting", name=app.name)
     if outcome.forced_closed and not outcome.graceful_closed:
-        return True, f"Закрыто принудительно: {app.name}"
-    return True, f"Закрыто: {app.name}"
+        return True, tr("controller.log.close_forced", name=app.name)
+    return True, tr("controller.log.close_done", name=app.name)
 
 
 def _spawn_thread(worker: Callable[[], None]) -> None:
@@ -273,7 +270,7 @@ class _SettingsWriter:
                     storage.save_settings(self.path, payload)
                 perf.measure("settings_save_async", started)
             except Exception:
-                LOG.exception("Ошибка фоновой записи настроек")
+                LOG.exception(tr("controller.log.settings_write_failed"))
             finally:
                 with self._cond:
                     self._written = max(self._written, generation)
@@ -635,7 +632,7 @@ class AppController:
         try:
             cached = loader()
         except Exception:
-            LOG.exception("Ошибка чтения кэша при старте")
+            LOG.exception(tr("controller.log.cache_read_failed"))
             return False
         if not cached:
             return False
@@ -659,11 +656,11 @@ class AppController:
         """Загрузить приложения в фоне. False — уже идёт другая операция."""
 
         if force:
-            reason = "Обновление списка…"
+            reason = tr("app.bottom.refresh.tooltip_busy")
         elif self._first_run and not self._apps_loaded:
-            reason = "Сканирование источников…"
+            reason = tr("app.busy.scan")
         else:
-            reason = "Загрузка приложений…"
+            reason = tr("app.busy.loading")
         with self._lock:
             if self.busy:
                 return False
@@ -677,7 +674,7 @@ class AppController:
             try:
                 apps = self._discover_for_scan(force)
             except Exception as error:  # ошибка скана не должна падать в потоке
-                LOG.exception("Ошибка загрузки приложений")
+                LOG.exception(tr("controller.log.apps_load_failed"))
                 self._emit("error", str(error))
                 self._set_idle()
                 return
@@ -723,9 +720,12 @@ class AppController:
                 self._ensure_text_index_locked()
 
             self._persist_settings()
-            self._emit("log", f"Загружено приложений: {len(self.apps)}")
+            self._emit(
+                "log",
+                tr("controller.log.apps_loaded", count=len(self.apps)),
+            )
             if self._allow_protected_close():
-                self._emit("log", SECURITY_ENABLED_NOTICE)
+                self._emit("log", tr("controller.log.security_enabled"))
             self._emit("apps", list(self.apps))
             if profiles_changed:
                 self._emit("profiles", list(self.profiles))
@@ -766,7 +766,7 @@ class AppController:
             try:
                 snapshot = self._capture_snapshot()
             except Exception:
-                LOG.exception("Ошибка снимка процессов")
+                LOG.exception(tr("controller.log.snapshot_failed"))
             finally:
                 with self._lock:
                     self._snapshot_in_flight = False
@@ -1072,7 +1072,7 @@ class AppController:
         saved = self._persist_settings()
         self._emit("apps", list(self.apps))
         if not saved:
-            LOG.warning("Не удалось сохранить массовое изменение статусов")
+            LOG.warning(tr("controller.log.status_mass_save_failed"))
         return snapshot
 
     def restore_apps_state(self, snapshot: StatusSnapshot) -> StatusSnapshot | None:
@@ -1112,7 +1112,7 @@ class AppController:
         saved = self._persist_settings()
         self._emit("apps", list(self.apps))
         if not saved:
-            LOG.warning("Не удалось сохранить отмену статусов")
+            LOG.warning(tr("controller.log.status_restore_failed"))
         return current
 
     def rename_app(self, app_id: str, name: str) -> bool:
@@ -1203,16 +1203,20 @@ class AppController:
 
         title = str(name).strip()
         if not title:
-            raise ManualAppError("Укажите название приложения.")
+            raise ManualAppError(tr("controller.error.name_required"))
 
         path = Path(os.path.abspath(os.path.expandvars(str(target).strip())))
         if path.suffix.casefold() != ".exe":
-            raise ManualAppError(f"{path} — не исполняемый файл .exe.")
+            raise ManualAppError(
+                tr("controller.error.not_exe", path=str(path))
+            )
         if not path.is_file():
-            raise ManualAppError(f"Файл не найден: {path}")
+            raise ManualAppError(
+                tr("controller.error.file_not_found", path=str(path))
+            )
         if path.name.casefold() in PROTECTED_PROCESSES:
             raise ManualAppError(
-                f"{path.name} — защищённый процесс, добавлять его нельзя."
+                tr("controller.error.protected", file_name=path.name)
             )
 
         arguments = tuple(str(argument) for argument in args)
@@ -1227,12 +1231,14 @@ class AppController:
 
         with self._lock:
             if self.busy:
-                raise ManualAppError("Дождитесь завершения текущей операции.")
+                raise ManualAppError(tr("controller.error.busy"))
             duplicate = self._find_entry(path, arguments)
             if duplicate is None and not arguments:
                 duplicate = self._find_same_process(str(path))
             if duplicate is not None:
-                raise ManualAppError(f"«{duplicate.name}» уже есть в списке.")
+                raise ManualAppError(
+                    tr("controller.error.already_exists", name=duplicate.name)
+                )
 
         try:
             added = storage.add_manual_app(self.apps_path, entry)
@@ -1280,7 +1286,7 @@ class AppController:
         try:
             applications.extend(self._list_windows())
         except Exception:  # ошибка перечисления окон не должна ломать импорт
-            LOG.exception("Ошибка чтения открытых окон")
+            LOG.exception(tr("controller.log.windows_read_failed"))
 
         merged: dict[tuple[str, tuple[str, ...]], RunningApplication] = {}
         for application in applications:
@@ -1467,7 +1473,9 @@ class AppController:
                 self.apps_path, app.target, app.args
             )
         except storage.StorageError as error:
-            LOG.warning("Не удалось удалить приложение: %s", error)
+            LOG.warning(
+                "%s", tr("controller.log.remove_failed", error=str(error))
+            )
             with self._lock:
                 self._app_busy.discard(app_id)
             self._emit("error", str(error))
@@ -1476,7 +1484,9 @@ class AppController:
         if not removed:
             with self._lock:
                 self._app_busy.discard(app_id)
-            self._emit("log", f"{app.name}: запись уже удалена")
+            self._emit(
+                "log", tr("controller.log.remove_already", name=app.name)
+            )
             return False
 
         with self._lock:
@@ -1489,7 +1499,7 @@ class AppController:
 
         self.save_settings()
         self._emit("apps", list(self.apps))
-        self._emit("log", f"Удалено: {app.name}")
+        self._emit("log", tr("controller.log.remove_done", name=app.name))
         self._close_removed(app)
         return True
 
@@ -1523,18 +1533,24 @@ class AppController:
             try:
                 ok, detail = launch_app(app)
             except Exception as error:
-                LOG.exception("Ошибка запуска приложения %s", app.name)
+                LOG.exception(
+                    "%s", tr("controller.log.launch_failed", name=app.name)
+                )
                 ok, detail = False, str(error)
 
             if ok:
-                message = f"Запущено: {app.name}"
+                message = tr("controller.log.launch_done", name=app.name)
                 if detail:
                     message += f" ({detail})"
             elif detail == ALREADY_RUNNING:
                 ok = True
-                message = f"{app.name}: уже запущено"
+                message = tr("controller.log.launch_already", name=app.name)
             else:
-                message = f"{app.name}: не удалось запустить — {detail}"
+                message = tr(
+                    "controller.log.launch_error",
+                    name=app.name,
+                    detail=detail,
+                )
 
             self._finish_app_action(app_id, "launch", ok, message)
 
@@ -1556,7 +1572,8 @@ class AppController:
                 return False
             if app.is_protected:
                 self._emit(
-                    "log", f"{app.name}: приложение защищено от закрытия"
+                    "log",
+                    tr("controller.log.close_error_protected", name=app.name),
                 )
                 return False
             self._app_busy.add(app_id)
@@ -1568,7 +1585,9 @@ class AppController:
             try:
                 outcome = close_app(app, **options)
             except Exception as error:
-                LOG.exception("Ошибка закрытия приложения %s", app.name)
+                LOG.exception(
+                    "%s", tr("controller.log.close_failed", name=app.name)
+                )
                 self._finish_app_action(
                     app_id, "close", False, f"{app.name}: {error}"
                 )
@@ -1588,15 +1607,23 @@ class AppController:
             try:
                 outcome = close_app(app, **options)
             except Exception as error:
-                LOG.exception("Ошибка закрытия удалённого приложения")
+                LOG.exception(tr("controller.log.close_removed_error"))
                 self._emit(
-                    "log", f"{app.name}: не удалось закрыть — {error}"
+                    "log",
+                    tr(
+                        "controller.log.close_removed_failed",
+                        name=app.name,
+                        error=str(error),
+                    ),
                 )
                 return
             if not outcome.matched:
                 return
             ok, message = _close_message(app, outcome)
-            self._emit("log", message if ok else "Ошибка: " + message)
+            self._emit(
+                "log",
+                message if ok else tr("common.error_prefix", message=message),
+            )
 
         self._spawn(worker)
 
@@ -1725,7 +1752,7 @@ class AppController:
             if self.busy:
                 return False
             self.busy = True
-            self.busy_reason = "Запуск выбранных приложений…"
+            self.busy_reason = tr("app.busy.run")
             self.busy_hides_rows = False
             selected = set(self.selected_ids)
             apps = list(self.apps)
@@ -1736,7 +1763,7 @@ class AppController:
             try:
                 result = self._apply(selected, apps, **close_options)
             except Exception as error:
-                LOG.exception("Ошибка выполнения ПУСК")
+                LOG.exception(tr("controller.log.run_error"))
                 self._emit("error", str(error))
                 self._set_idle()
                 return
@@ -1759,7 +1786,7 @@ class AppController:
             if self.busy:
                 return False
             self.busy = True
-            self.busy_reason = "Закрытие выбранных приложений…"
+            self.busy_reason = tr("app.busy.stop")
             self.busy_hides_rows = False
             selected = set(self.selected_ids)
             apps = list(self.apps)
@@ -1770,7 +1797,7 @@ class AppController:
             try:
                 result = self._apply_close(selected, apps, **close_options)
             except Exception as error:
-                LOG.exception("Ошибка выполнения СТОП")
+                LOG.exception(tr("controller.log.stop_error"))
                 self._emit("error", str(error))
                 self._set_idle()
                 return
@@ -1810,7 +1837,7 @@ class AppController:
             ):
                 return False
             self.busy = True
-            self.busy_reason = "Запуск профиля…"
+            self.busy_reason = tr("app.busy.profile")
             self.busy_hides_rows = False
         self._persist_settings()
         close_options = self.close_options()
@@ -1826,7 +1853,7 @@ class AppController:
                     **close_options,
                 )
             except Exception as error:
-                LOG.exception("Ошибка выполнения профиля")
+                LOG.exception(tr("controller.log.profile_error"))
                 self._emit("error", str(error))
                 self._set_idle()
                 return
@@ -2203,11 +2230,10 @@ class AppController:
         self._emit("apps", list(self.apps))
         if key == "allow_close_system_protected":
             if value:
-                message = SECURITY_ENABLED_NOTICE
+                message = tr("controller.log.security_enabled")
             else:
                 message = (
-                    "Системная защита от закрытия включена: защищённые "
-                    "приложения и never_close_processes снова не закрываются"
+                    tr("controller.log.security_disabled")
                 )
             self._emit("log", message)
         return saved

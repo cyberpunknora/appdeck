@@ -1,0 +1,523 @@
+key	text
+common.cancel	Cancel
+common.save	Save
+common.close	Close
+common.add	Add
+common.delete	Delete
+common.edit	Edit
+common.duplicate	Duplicate
+common.refresh	Refresh list
+common.clear_selection	Clear selection
+common.clear_selection.tooltip	Clear selection ({count})
+common.search_clear	Clear search
+common.error	Error
+common.errors	Errors
+common.error_prefix	Error: {message}
+common.empty	Nothing found
+common.table.header.check	Select
+common.table.header.name	Application
+common.table.header.path	Path
+common.table.header.window	Window
+common.sort_hint	Sort
+common.file.read_failed	Failed to read {path}: {error}
+common.file.read_not_object	{path}: expected a JSON object
+common.file.save_failed	Failed to save {path}: {error}
+app.window_title	App Opener
+app.table.header.status	Status
+app.table.header.check.tooltip	Sort
+app.table.header.status.tooltip	Sort
+app.table.header.name.tooltip	Sort. Launch (Enter), rename (F2)
+app.table.header.path.tooltip	Sort
+app.table.cell.status.tooltip	Toggle status
+app.table.cell.name.tooltip	Rename (F2)
+app.table.cell.path.tooltip	File path
+app.empty.search_not_found	Nothing found for “{query}”.
+app.empty.filter_empty	No applications in this filter.
+app.empty.loading	Refreshing the application list…
+app.empty.list_empty	The application list is empty.\nClick “Refresh list”.
+app.top.undo	Undo (Ctrl+Z)
+app.top.redo	Redo (Ctrl+Y)
+app.search.placeholder	Search: name, path, process…
+app.search.tooltip	Search (Ctrl+F): name, original name, path, process.\nOperators: is:running, is:favorite, is:hidden, is:system.\nClear (Esc).
+app.add.tooltip	Add application
+app.add.menu.manual	Manually…
+app.add.menu.running	From running…
+app.settings.tooltip	Settings
+app.filters.button	Filters
+app.filters.tooltip.toggle	Show or hide the filter bar
+app.filters.tooltip.show	Show filters
+app.filters.tooltip.hide	Hide filters
+app.filters.clear.tooltip	Reset filter and hide chips
+app.filters.clear.accessible	Reset filter and hide chips
+app.filters.chip.all	All
+app.filters.chip.running	Running
+app.filters.chip.favorite	Favorites
+app.filters.chip.system	System
+app.filters.chip.protected	Protected
+app.filters.chip.admin	Administrator
+app.filters.chip.hidden	Hidden
+app.profiles.create	Create profile
+app.profiles.chip.tooltip	Profile “{name}”: launch; right-click to edit, duplicate, delete
+app.profiles.chip.accessible	Profile “{name}”
+app.selection.caption	Selected:
+app.selection.count_tooltip	Selected: {count}
+app.selection.outside	{count} ({outside} outside filter)
+app.selection.outside_tooltip	Selected: {count} ({outside} outside filter or search)
+app.selection.profile	Profile “{name}”
+app.selection.starting	Starting…
+app.selection.closing	Closing…
+app.selection.error	Error
+app.start.button	START
+app.stop.button	STOP
+app.start.tooltip.none	Check applications to launch
+app.start.tooltip.one	Launch: {count} application
+app.start.tooltip.few	Launch: {count} applications
+app.start.tooltip.many	Launch: {count} applications
+app.stop.tooltip.none	Check running applications
+app.stop.tooltip.one	Close: {count} application
+app.stop.tooltip.few	Close: {count} applications
+app.stop.tooltip.many	Close: {count} applications
+app.log.error.details_state	Failed to save the bottom panel state
+app.log.error.filters_state	Failed to save the filter bar state
+app.log.error.active_filter	Failed to save the active filter
+app.log.error.sort	Failed to save sorting
+app.log.error.select_all	Failed to change the application selection
+app.log.error.clear_selection	Failed to clear the application selection
+app.log.error.status_mass	Failed to change application statuses
+app.log.statuses_no_change	Statuses are already in the required state
+app.log.error.system_protected	Selected applications are protected by the system
+app.log.error.undo	Failed to undo the change
+app.log.undo_done	Change undone
+app.log.error.redo	Failed to redo the change
+app.log.redo_done	Change redone
+app.log.error.toggle_choice	Failed to change the application selection
+app.log.error.selection_save	Failed to save the application selection
+app.log.error.app_status	Failed to change the application status
+app.log.error.reset_name	{name}: failed to reset the name
+app.log.name_reset	Name reset: {name}
+app.log.renamed	Renamed: {old} → {new}
+app.log.error.protected_unlock	{name}: protected by the system, cannot be removed
+app.log.error.location_missing	{name}: folder not found — {folder}
+app.log.error.location_open	{name}: failed to open the folder
+app.log.error.launch_running	{name}: launch is already in progress
+app.log.error.close_protected	{name}: protected from closing
+app.log.error.close_running	{name}: closing is already in progress
+app.log.error.remove_failed	Failed to delete: {name}
+app.log.error.profile_not_found	Profile not found
+app.log.error.profile_missing	Profile “{name}”: not in the list — {names}
+app.log.error.profile_empty	Profile “{name}”: nothing to launch or close
+app.log.error.profile_save	Failed to save profile “{name}”
+app.log.error.profile_duplicate	Failed to duplicate the profile
+app.log.profile_duplicated	Profile copy created: {name}
+app.log.error.profile_delete	Failed to delete the profile
+app.log.profile_deleted	Profile deleted: {name}
+app.log.profile_saved	Profile saved: {name} (launch: {launch}, close: {closing})
+app.log.profile_created	Profile created: {name} (launch: {launch}, close: {closing})
+app.log.profile_closing_all_others	all others
+app.log.profile_closing_all_except	everything except {count}
+app.log.profile_closing_none	none
+app.action.mass.launch	Launch selected ({count})
+app.action.mass.close	Close selected ({count})
+app.action.mass.clear_selection	Clear selection ({count})
+app.menu.selected_header	Selected applications: {count}
+app.mass.log.one	{label}: {count} application
+app.mass.log.few	{label}: {count} applications
+app.mass.log.many	{label}: {count} applications
+app.log.error.prefill	Failed to prefill the list from cache
+app.log.error.preview	Failed to preview the profile
+app.log.error.icons_warm	Failed to load icons
+app.log.error.live_plan	Failed to calculate the plan
+app.log.error.running_read	Failed to read running applications and windows
+app.log.error.unhandled	Unhandled error
+app.log.error.geometry	Failed to save the window size and position
+app.log.error.column_widths	Failed to save column widths
+app.log.error.dialog_size	Failed to save the dialog size
+app.log.error.small_columns	Failed to save table column widths
+app.log.error.reset_ui	Failed to reset the appearance
+app.log.ui_reset	Appearance reset
+app.log.error.save_security	Failed to save security setting “{key}”
+app.log.error.save_setting	Failed to save setting “{key}”
+app.dialog.remove_title	Remove from list
+app.dialog.remove_question	Remove “{name}” from the list?\n\nThe entry will be deleted from apps.json and the running application will be closed. Auto-discovery will not restore it: it can only be added back manually.
+app.dialog.add_title	Add application
+app.dialog.add_file_filter	Programs (*.exe)
+app.dialog.add_exists	“{name}” is already in the list.
+app.dialog.added	Added: {name}
+app.dialog.running_title	From running and windows
+app.dialog.running_not_found	No running applications or windows found.
+app.dialog.running_added	Added from running and windows: {names}
+app.dialog.profile_delete_title	Delete profile
+app.dialog.profile_delete_question	Delete profile “{name}”?
+app.dialog.start_empty	The application list is empty.
+app.dialog.start_nothing_selected	Nothing selected. Check applications to launch.
+app.result.launched	Launched: {names}
+app.result.closed	Closed: {names}
+app.result.forced_closed	Force-closed: {names}
+app.result.awaiting	Awaiting confirmation: {names}
+app.result.not_started	Not launched: {names}
+app.result.already_running	Already running: {names}
+app.result.protected_skipped	Protected from closing: {names}
+app.result.no_changes	No changes
+app.result.errors_title	Errors
+app.result.awaiting_title	Awaiting confirmation
+app.result.awaiting_text	Not closed: they show a save dialog or closing tray applications is disabled in settings (close_tray_apps).\n\n{names}
+app.status_text.running	running
+app.status_text.hidden	hidden
+app.status_text.admin	as administrator
+app.status.more	Application actions
+app.status.close	Close application
+app.status.close.protected	Protected from closing
+app.status.favorite.remove	Remove from favorites
+app.status.hidden.show	Show application
+app.status.admin.toggle	Run as administrator: toggle
+app.status.rename.reset	Reset name
+app.status.lock.protected	Protected by the system: cannot be removed
+app.status.lock.unlock	Unprotect from closing
+app.status.lock.lock	Protect from closing
+app.action.launch	Launch
+app.action.close	Close
+app.action.close.protected	Cannot close: protected from closing
+app.action.favorite.add	Add to favorites
+app.action.favorite.remove	Remove from favorites
+app.action.hidden.hide_tooltip	Hide application
+app.action.hidden.show_tooltip	Show application
+app.action.hidden.hide	Hide
+app.action.hidden.show	Show
+app.action.lock.lock	Protect from closing
+app.action.lock.unlock	Unprotect from closing
+app.action.admin.toggle	Run as administrator: toggle
+app.action.admin.enable_tooltip	Run as administrator
+app.action.admin.disable	Do not run as administrator
+app.action.admin.enable	Run as administrator
+app.action.rename	Rename
+app.action.rename.reset	Reset name
+app.action.open_location	Open folder
+app.action.remove	Remove from list…
+app.bottom.refresh.tooltip	Refresh list (F5)\nUpdated: {age}\n{updated_at}
+app.bottom.refresh.tooltip_busy	Refreshing list…
+app.bottom.updated_initial	Not updated yet
+app.bottom.updated	Updated: {age}
+app.bottom.found	Found: {count}
+app.bottom.running	Running: {count}
+app.bottom.details	Log and summary
+app.bottom.details.tooltip.show	Show log and summary
+app.bottom.details.tooltip.hide	Hide log and summary
+app.details.tab.log	Log
+app.details.tab.summary	Summary
+app.details.close.tooltip	Hide log and summary
+app.refresh.never	not updated yet
+app.refresh.just_now	updated just now
+app.refresh.minutes.one	updated {minutes} minute ago
+app.refresh.minutes.few	updated {minutes} minutes ago
+app.refresh.minutes.many	updated {minutes} minutes ago
+app.refresh.hours.one	updated {hours} hour ago
+app.refresh.hours.few	updated {hours} hours ago
+app.refresh.hours.many	updated {hours} hours ago
+app.refresh.days.one	updated {days} day ago
+app.refresh.days.few	updated {days} days ago
+app.refresh.days.many	updated {days} days ago
+app.refresh_short.just_now	just now
+app.refresh_short.minutes.one	{minutes} minute ago
+app.refresh_short.minutes.few	{minutes} minutes ago
+app.refresh_short.minutes.many	{minutes} minutes ago
+app.refresh_short.hours.one	{hours} hour ago
+app.refresh_short.hours.few	{hours} hours ago
+app.refresh_short.hours.many	{hours} hours ago
+app.refresh_short.days.one	{days} day ago
+app.refresh_short.days.few	{days} days ago
+app.refresh_short.days.many	{days} days ago
+app.refresh.tooltip.unknown	Last update time is unknown
+app.refresh.tooltip.updated	Updated: {date}
+dialog.running.title	Add from running and windows
+dialog.running.hint	Processes and applications with open windows. Check rows or drag with the mouse. Already added items are dimmed and cannot be selected.
+dialog.running.search_placeholder	Search running applications…
+dialog.running.count	Selected: {count}
+dialog.running.error_title	From running and windows
+dialog.running.excluded_hint	Already in list
+dialog.settings.title	Settings
+dialog.settings.heading	Interface
+dialog.settings.show_path	Show “Path” column
+dialog.settings.show_checkboxes	Show “Select” column
+dialog.settings.allow_protected	Allow closing system utilities and never_close_processes
+dialog.settings.allow_protected.tooltip	Removes protection from system utilities, consoles and processes from never_close_processes (including OpenCode). The App Opener process and PROTECTED_PROCESSES remain protected.
+dialog.settings.hint	Log and summary are in the bottom panel. Actions are in the context menu. Double-click a column border to fit its width.
+dialog.settings.reset_ui	Reset appearance
+dialog.settings.reset_ui.tooltip	Restore default column widths, window size, filter bar and dialog sizes
+dialog.settings.reset_ui.title	Reset appearance
+dialog.settings.reset_ui.question	Reset the appearance?\n\nColumn widths, window size, filter bar and dialog sizes will return to defaults. The application list, profiles and hidden applications will not change.
+dialog.settings.security.title	Security
+dialog.settings.security.question	Allow closing system utilities, consoles (cmd.exe, powershell.exe and others) and processes from never_close_processes, including OpenCode?\n\nThis weakens protection: they can be closed with STOP, a profile or from the list. The App Opener process and PROTECTED_PROCESSES remain protected.
+dialog.profile.edit.title	Edit profile
+dialog.profile.edit.title_new	New profile
+dialog.profile.edit.color_tooltip	Choose profile color
+dialog.profile.edit.color_accessible	Profile color
+dialog.profile.edit.color_swatch.tooltip	Profile color: {color}
+dialog.profile.edit.name_placeholder	Profile name
+dialog.profile.edit.launch_title	Open when launching the profile
+dialog.profile.edit.pick_launch	Choose applications
+dialog.profile.edit.close_title	Close when launching the profile
+dialog.profile.edit.close_all_badge	all
+dialog.profile.edit.mode_accessible	Close mode when launching the profile
+dialog.profile.edit.mode.all_others	All other applications
+dialog.profile.edit.mode.selected	Only selected applications
+dialog.profile.edit.mode.all_except	Everything except selected applications
+dialog.profile.edit.mode.none	Close nothing
+dialog.profile.edit.empty_list	Nothing selected
+dialog.profile.edit.more_hidden	\nand {count} more
+dialog.profile.edit.pick_exceptions	Choose exceptions
+dialog.profile.edit.close_title_selected	Close these applications:
+dialog.profile.edit.close_title_except	Do not close these applications:
+dialog.profile.edit.no_exceptions	No exceptions — all running applications will be closed
+dialog.profile.edit.all_others_hint	All running applications will be closed except those selected to launch. System protection is preserved.
+dialog.profile.edit.none_hint	Applications are not closed.
+dialog.profile.edit.preview.more	 and {count} more
+dialog.profile.edit.preview.open	Will open: {names}
+dialog.profile.edit.preview.open_tooltip	Will open:\n{names}
+dialog.profile.edit.preview.close	Will close: {names}
+dialog.profile.edit.preview.close_tooltip	Will close:\n{names}
+dialog.profile.edit.preview.missing	Not in list: {names}
+dialog.profile.edit.preview.nothing	Nothing to launch or close
+dialog.profile.edit.error.name	Enter a profile name.
+dialog.profile.edit.error.save	Failed to save the profile.
+dialog.profile.edit.picker.launch_title	Applications to launch
+dialog.profile.edit.picker.launch_excluded	Already in the close list
+dialog.profile.edit.picker.close_title	Applications to close
+dialog.profile.edit.picker.except_title	Exceptions (do not close)
+dialog.profile.edit.picker.close_excluded	Already in the launch list
+dialog.profile.edit.picker.excluded_default	Unavailable for selection
+dialog.profile.edit.picker.hidden_tooltip	Hidden application: explicitly added to the profile
+dialog.profile.picker.search_placeholder	Search applications…
+dialog.profile.picker.count	Selected: {count}
+summary.open.title	Will open
+summary.open.subtitle	By START button
+summary.open.empty	Nothing selected
+summary.close.title	Will close
+summary.close.subtitle	By STOP button
+summary.close.empty	None of the selected applications are running
+summary.empty_selection	Nothing selected: nothing to launch.
+summary.security_notice	Protection weakened: closing system utilities, consoles and never_close_processes is allowed.
+controller.log.security_enabled	Protection disabled by setting: system utilities, consoles and never_close_processes can be closed
+controller.log.security_disabled	System protection enabled again: protected applications and never_close_processes cannot be closed
+controller.profile.copy_suffix	 (copy)
+controller.profile.copy_suffix_number	 (copy {counter})
+controller.log.close_not_running	{name}: no longer running
+controller.log.close_awaiting	{name}: not closed — confirmation required (save dialog or tray)
+controller.log.close_forced	Force-closed: {name}
+controller.log.close_done	Closed: {name}
+controller.log.settings_write_failed	Failed to save settings in the background
+controller.log.cache_read_failed	Failed to read cache at startup
+controller.log.apps_load_failed	Failed to load applications
+controller.log.apps_loaded	Applications loaded: {count}
+controller.log.snapshot_failed	Failed to check running applications
+controller.log.status_mass_save_failed	Failed to save new statuses
+controller.log.status_restore_failed	Failed to save restored statuses
+controller.error.name_required	Enter an application name.
+controller.error.not_exe	File {path} is not an .exe.
+controller.error.file_not_found	File not found: {path}.
+controller.error.protected	{file_name} — protected process, cannot be added.
+controller.error.busy	Wait for the current operation to finish.
+controller.error.already_exists	“{name}” is already in the list.
+controller.log.windows_read_failed	Failed to read open windows
+controller.log.remove_failed	Failed to delete the application: {error}
+controller.log.remove_already	{name}: entry already deleted
+controller.log.remove_done	Deleted: {name}
+controller.log.launch_failed	Failed to launch: {name}
+controller.log.launch_done	Launched: {name}
+controller.log.launch_already	{name}: already running
+controller.log.launch_error	{name}: failed to launch — {detail}
+controller.log.close_error_protected	{name}: protected from closing
+controller.log.close_failed	Failed to close: {name}
+controller.log.close_removed_error	Failed to close the removed application
+controller.log.close_removed_failed	{name}: failed to close — {error}
+controller.log.run_error	Launch error
+controller.log.stop_error	Close error
+controller.log.profile_error	Profile launch error
+app_control.launch.already_running	already running
+app_control.shell_error.file_not_found	file not found
+app_control.shell_error.path_not_found	path not found
+app_control.shell_error.cancelled_uac	cancelled in the UAC dialog or insufficient rights
+app_control.shell_error.file_busy	file is busy by another application
+app_control.shell_error.incomplete	operation not completed
+app_control.shell_error.dde_timeout	DDE timeout
+app_control.shell_error.dde_failed	DDE failure
+app_control.shell_error.dde_busy	DDE busy
+app_control.shell_error.no_default_app	no default application for the file
+app_control.shell_error.dll_missing	DLL not found
+app_control.shell_error.cancelled	launch cancelled in the UAC dialog
+app_control.shell_error.code	ShellExecute returned code {code}
+app_control.launch.protected	protected process
+app_control.launch.file_not_found	file not found: {target}
+app_control.launch.admin_requested	administrator rights requested
+app_control.force.no_rights	{name}: no rights to close process {pid} (running as administrator?)
+app_control.force.failed	{name}: failed to terminate process {pid} (running as administrator?)
+app_control.close.protected_list	{name}: protected process
+app_control.close.protected	{name}: protected from closing
+app_control.close.remaining	{name}: processes not closed: {pids}
+app_control.stop.dependency	{name} was not closed: {dependent} depends on it
+app_control.admin_close.failed	failed to close applications with administrator rights: {error}
+app_control.admin_close.success	{name}: closed with administrator rights
+app_control.profile.missing	Not in list: {names}
+storage.read_settings_failed	Failed to read settings: {error}
+storage.save_settings_failed	Failed to save settings: {error}
+storage.profile_default_name	Profile
+discovery.error.pywin32	pywin32 is required. Install: .\.venv\Scripts\python.exe -m pip install pywin32
+discovery.log.shortcut_failed	Failed to read shortcut {path}: {error}
+discovery.log.apps_folder_failed	Failed to read shell:AppsFolder: {error}
+discovery.log.packages_failed	Failed to get the package list: {error}
+discovery.log.packages_code	Get-AppxPackage returned code {code}
+discovery.log.packages_parse	Failed to parse the package list: {error}
+discovery.log.manual_no_object	manual_apps[{index}]: expected an object
+discovery.log.manual_required	manual_apps[{index}]: name and target are required
+discovery.log.manual_exe	manual_apps[{index}]: target must point to an .exe
+discovery.log.manual_processes	manual_apps[{index}]: processes must be a list
+discovery.log.manual_protected	manual_apps[{index}]: protected process, entry skipped
+discovery.log.manual_args	manual_apps[{index}]: args must be a list
+discovery.log.cache_read_failed	Failed to read cache {path}: {error}
+elevation.process.label	process {pid}
+elevation.error.no_object	expected a JSON object
+elevation.error.no_processes	no processes list
+elevation.error.invalid_result	helper returned an invalid result
+elevation.error.close_failed	failed to close
+elevation.error.pid_reused	PID reused, process left untouched
+elevation.error.no_rights_terminate	no rights even as administrator
+elevation.error.force_failed	failed to terminate process
+elevation.error.shell_no_rights	no rights to start the helper (UAC cancelled?)
+elevation.error.shell_cancelled	launch cancelled in the UAC dialog
+elevation.error.shell_code	ShellExecute returned code {code}
+elevation.error.wait_timeout	helper did not respond within {timeout} s.
+elevation.error.share_dir_failed	failed to create exchange folder: {error}
+elevation.error.request_prepare_failed	failed to prepare the request: {error}
+elevation.error.request_read_failed	failed to read the request: {error}
+elevation.error.no_admin	no administrator rights
+cli.error.unhandled	Unexpected error
+cli.error.title	Error
+cli.ui_argument_required	--ui requires a value: qt or tk
+cli.ui_argument_unknown	Unknown interface: {ui}. Available: qt, tk
+icons.error.missing	Missing icon {name}: {error}
+icons.error.not_svg	File {path} is not an SVG.
+tk.status.running_locked	running 🔒
+tk.status.protected	🔒 protected
+tk.status.running	running
+tk.running.title	Add from running and windows
+tk.running.hint	Processes and applications with open windows. Select one or more (Ctrl or Shift). Entries already in the list are marked.
+tk.running.column.name	Name
+tk.running.column.path	Path
+tk.running.column.window	Window
+tk.running.column.status	Status
+tk.running.cancel	Cancel
+tk.running.add	Add
+tk.running.refresh	Refresh list
+tk.running.error_read	Failed to read running applications and windows
+tk.running.error_title	From running and windows
+tk.running.existing_status	already in list
+tk.running.counts	Running and open: {open} | Already in list: {listed}
+tk.running.no_selection	Select an application.
+tk.running.all_existing	All selected applications are already in the list.
+tk.running.already_exists	This application is already in the list.
+tk.app.loading	Loading application list...
+tk.app.search_label	Search:
+tk.app.refresh	Refresh list
+tk.app.start_button	START
+tk.app.check_button	Preview
+tk.app.select_all	Select all
+tk.app.clear_all	Clear all
+tk.app.add_title	Add application
+tk.app.add_manual	Manually…
+tk.app.add_running	From running…
+tk.app.column.name	Application
+tk.app.column.status	Status
+tk.app.log_title	Log
+tk.app.counts	Found: {found} | Shown: {shown} | Selected: {selected}
+tk.app.add_file_filter	Programs
+tk.app.add_exists	“{name}” is already in the list.
+tk.app.added	Added: {name}
+tk.app.running_error_title	From running and windows
+tk.app.running_none	No matching running applications or windows found.
+tk.app.running_added	Added from running and windows: {names}
+tk.app.refreshing	Refreshing the application list...
+tk.app.check_title	Preview
+tk.app.check_empty	The application list is empty.
+tk.app.check_error	Preview run error
+tk.app.error_title	Error
+tk.app.check.will_launch	Will launch:\n{names}
+tk.app.check.will_close	Will close:\n{names}
+tk.app.check.already_running	Already running (will stay):\n{names}
+tk.app.check.protected	Protected from closing (will stay):\n{names}
+tk.app.check.no_changes	No changes.
+tk.app.start_title	START
+tk.app.start_empty	The application list is empty.
+tk.app.start_nothing_selected	Nothing selected
+tk.app.start_close_all_question	Close all applications from the list?
+tk.app.start_warning_title	Warning
+tk.app.start_warning_text	START closes unselected applications from the list without additional confirmation.\n\nUnsaved data may be lost. Use “Preview” to see the action plan first.
+tk.app.starting	Running...
+tk.app.result.launched	Launched: {names}
+tk.app.result.closed	Closed: {names}
+tk.app.result.forced_closed	Force-closed: {names}
+tk.app.result.awaiting	Awaiting confirmation: {names}
+tk.app.result.already_running	Already running: {names}
+tk.app.result.protected_skipped	Protected, not closing: {names}
+tk.app.error_prefix	Error: {message}
+tk.app.result.errors_title	Errors
+tk.app.result.awaiting_title	Awaiting confirmation
+tk.app.result.awaiting_text	Not closed: they show a save dialog or closing tray applications is disabled in settings (close_tray_apps).\n\n{names}
+tk.app.result.no_changes	No changes.
+tk.app.result.error_prefix	Error: {message}
+first_run.title	Welcome to App Opener
+first_run.subtitle	Choose where to look for installed applications. You can change this later in settings.
+first_run.source.shortcuts	Shortcuts
+first_run.source.shortcuts.hint	Start menu, desktop and taskbar
+first_run.source.registry	Registry
+first_run.source.registry.hint	App Paths and Uninstall entries
+first_run.source.uwp	Store apps (UWP)
+first_run.source.uwp.hint	installed from Microsoft Store
+first_run.source.portable	Portable applications
+first_run.source.portable.hint	folders with an uninstaller on disks — slowest
+first_run.note	Manual entries from apps.json are always loaded.
+first_run.start	Start
+dialog.settings.scan.heading	Scanning
+dialog.settings.scan_source.shortcuts	Shortcuts: Start menu, desktop and taskbar
+dialog.settings.scan_source.registry	Registry: App Paths and Uninstall entries
+dialog.settings.scan_source.uwp	Store apps (UWP): installed from Microsoft Store
+dialog.settings.scan_source.portable	Portable applications: folders with an uninstaller on disks — slowest
+dialog.settings.scan.hint	Manual entries from apps.json are always loaded. Changes apply on the next list refresh.
+app.log.error.save_scan_sources	Failed to save scan sources
+app.busy.loading	Loading applications…
+app.busy.scan	Scanning sources…
+app.busy.refresh	Refreshing list…
+app.busy.run	Launching selected applications…
+app.busy.stop	Closing selected applications…
+app.busy.profile	Launching profile…
+first_run.back	Back
+first_run.next	Next
+first_run.welcome.subtitle	All installed applications in one list: check the ones you need and launch them with one button.
+first_run.welcome.point1	Check the applications you need in the list.
+first_run.welcome.point2	Click “START” — only selected applications will launch.
+first_run.welcome.point3	“STOP” closes only checked running applications.
+first_run.welcome.point4	Profiles launch a prepared set of applications with one click.
+first_run.appearance.title	Language and theme
+first_run.appearance.subtitle	Choose how the application looks. You can change this later in settings.
+first_run.appearance.language	Language
+first_run.appearance.theme	Theme
+first_run.appearance.note	The light theme will be added in a future update — your choice will be saved.
+first_run.language.ru	Русский
+first_run.language.ru.hint	Russian interface language
+first_run.language.en	English
+first_run.language.en.hint	English interface language
+first_run.theme.dark	Dark
+first_run.theme.dark.hint	as now
+first_run.theme.light	Light
+first_run.theme.light.hint	available later
+first_run.sources.title	Application sources
+first_run.sources.subtitle	Choose where to look for installed applications. You can change this later in settings.
+app.busy.icons	Loading icons… {done} of {total}
+app.busy.icons.none	Loading icons…
+app.log.error.save_language	Failed to save the interface language
+app.log.error.save_theme	Failed to save the theme
+first_run.welcome.feature1.title	Application selection
+first_run.welcome.feature2.title	START
+first_run.welcome.feature3.title	STOP
+first_run.welcome.feature4.title	Profiles
+dialog.settings.language	Interface language
+dialog.settings.language.hint	The language will apply after restarting the application.
+app.log.language_saved	Language saved: it will apply after restarting the application

@@ -6,6 +6,7 @@
 """
 
 from __future__ import annotations
+from i18n import tr, trn
 
 import json
 import logging
@@ -207,10 +208,12 @@ def _read_json(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        raise StorageError(f"Не удалось прочитать {path}: {error}") from error
+        raise StorageError(
+            tr("common.file.read_failed", path=str(path), error=str(error))
+        ) from error
 
     if not isinstance(data, dict):
-        raise StorageError(f"{path}: ожидался JSON-объект")
+        raise StorageError(tr("common.file.read_not_object", path=str(path)))
     return data
 
 
@@ -249,7 +252,9 @@ def load_settings(path: Path = SETTINGS_PATH) -> dict[str, Any]:
     try:
         return _read_json(Path(path))
     except StorageError as error:
-        LOG.warning("Не удалось прочитать настройки: %s", error)
+        LOG.warning(
+            "%s", tr("storage.read_settings_failed", error=str(error))
+        )
         return {}
 
 
@@ -424,7 +429,7 @@ def normalize_profiles(value: Any) -> list[dict[str, Any]]:
         name = raw_name.strip() if isinstance(raw_name, str) else ""
         name = name[:PROFILE_NAME_MAX_LENGTH]
         if not name:
-            name = "Профиль"
+            name = tr("storage.profile_default_name")
 
         app_ids: list[str] = []
         raw_apps = raw.get("app_ids")
@@ -677,7 +682,9 @@ def save_settings(path: Path, settings: dict[str, Any]) -> bool:
     try:
         write_json_atomic(Path(path), settings)
     except OSError as error:
-        LOG.warning("Не удалось сохранить настройки: %s", error)
+        LOG.warning(
+            "%s", tr("storage.save_settings_failed", error=str(error))
+        )
         return False
     return True
 
@@ -701,7 +708,9 @@ def save_apps_config(path: Path, config: dict[str, Any]) -> None:
     try:
         write_json_atomic(Path(path), config)
     except OSError as error:
-        raise StorageError(f"Не удалось сохранить {path}: {error}") from error
+        raise StorageError(
+            tr("common.file.save_failed", path=str(path), error=str(error))
+        ) from error
 
 
 def _target_key(target: str) -> str:

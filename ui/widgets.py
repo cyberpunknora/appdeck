@@ -5,6 +5,7 @@
 """
 
 from __future__ import annotations
+from i18n import tr, trn
 
 from typing import Any, Callable
 
@@ -160,8 +161,8 @@ class SearchField(QFrame):
         self.clear_button.setFixedSize(
             SEARCH_CLEAR_BUTTON_SIZE, SEARCH_CLEAR_BUTTON_SIZE
         )
-        self.clear_button.setToolTip("Очистить поиск")
-        self.clear_button.setAccessibleName("Очистить поиск")
+        self.clear_button.setToolTip(tr("common.search_clear"))
+        self.clear_button.setAccessibleName(tr("common.search_clear"))
         self.clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clear_button.setVisible(False)
         self.clear_button.clicked.connect(self.clear)
@@ -270,7 +271,7 @@ class ProfileChip(QPushButton):
             )
         layout.addWidget(self.dot)
         layout.addWidget(self.caption_label)
-        self.setToolTip(f"Профиль «{name}»")
+        self.setToolTip(tr("app.profiles.chip.accessible", name=name))
 
     def sizeHint(self) -> QSize:
         hint = super().sizeHint()
@@ -372,8 +373,8 @@ class FilterClearChip(QPushButton):
         super().__init__(parent)
         self.setObjectName("filterClearChip")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName("Сбросить фильтр и скрыть чипы")
-        self.setToolTip("Сбросить фильтр и скрыть полосу чипов")
+        self.setAccessibleName(tr("app.filters.clear.tooltip"))
+        self.setToolTip(tr("app.filters.clear.tooltip"))
         self.setIcon(icons.icon("x", theme.ICON_TEXT, 14))
         self.setIconSize(QSize(14, 14))
         self.setFixedSize(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
@@ -788,16 +789,16 @@ class SummaryPanel(QWidget):
         columns_layout.setContentsMargins(0, 0, 0, 0)
         columns_layout.setSpacing(SUMMARY_COLUMN_GAP)
         self.open_column = SummaryColumn(
-            "Откроется",
+            tr("summary.open.title"),
             icons.icon("play", theme.ICON_RUNNING, 14),
-            "При нажатии на СТАРТ",
-            "Ничего не выбрано",
+            tr("summary.open.subtitle"),
+            tr("dialog.profile.edit.empty_list"),
         )
         self.close_column = SummaryColumn(
-            "Закроется",
+            tr("summary.close.title"),
             icons.icon("stop", theme.ICON_DANGER, 14),
-            "При нажатии на СТОП",
-            "Среди выбранных нет запущенных",
+            tr("summary.close.subtitle"),
+            tr("summary.close.empty"),
         )
         columns_layout.addWidget(self.open_column)
         columns_layout.addWidget(self.close_column)

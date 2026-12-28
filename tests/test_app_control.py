@@ -151,7 +151,7 @@ class ProcessControlTest(unittest.TestCase):
 
         self.assertEqual(outcome.matched, 0)
         self.assertEqual(
-            outcome.errors, ["Заблокированный: приложение защищено от закрытия"]
+            outcome.errors, ["Заблокированный: защищено от закрытия"]
         )
 
     def test_locked_app_is_allowed_for_profile(self) -> None:
@@ -333,7 +333,7 @@ class ProcessControlTest(unittest.TestCase):
         outcome = close_app(explorer)
 
         self.assertEqual(outcome.matched, 0)
-        self.assertIn("защищённый список", outcome.errors[0])
+        self.assertIn("защищённый процесс", outcome.errors[0])
 
     def test_allow_protected_close_refuses_locked_and_own_pid(self) -> None:
         locked = AppInfo(
@@ -2058,7 +2058,7 @@ class EscalationTest(unittest.TestCase):
 
         def fake_elevated(requests, timeout=20.0):
             return ElevationResult(
-                failed=[FailedProcess(12596, "нет прав даже с правами администратора", "Revo Uninstaller")]
+                failed=[FailedProcess(12596, "нет прав даже от администратора", "Revo Uninstaller")]
             )
 
         with mock.patch("app_control.close_app", side_effect=fake_close), mock.patch(
@@ -2068,7 +2068,7 @@ class EscalationTest(unittest.TestCase):
 
         self.assertEqual(
             result.errors,
-            ["Revo Uninstaller: нет прав даже с правами администратора"],
+            ["Revo Uninstaller: нет прав даже от администратора"],
         )
 
     def test_helper_exception_does_not_abort_the_run(self) -> None:

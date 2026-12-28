@@ -63,8 +63,11 @@ class UiArgumentTest(unittest.TestCase):
 
 class FreshEnvironmentTest(unittest.TestCase):
     def test_fresh_paths_are_isolated_and_restored(self) -> None:
+        import i18n
+
         old_cache = discovery.CACHE_PATH
         old_apps = discovery.APPS_CONFIG_PATH
+        old_override = i18n.OVERRIDE_PATH
         with tempfile.TemporaryDirectory() as directory:
             fresh_dir = Path(directory)
             with fresh_environment(fresh_dir):
@@ -74,6 +77,10 @@ class FreshEnvironmentTest(unittest.TestCase):
                 self.assertEqual(
                     discovery.APPS_CONFIG_PATH, fresh_dir / "apps.json"
                 )
+                self.assertEqual(
+                    i18n.OVERRIDE_PATH,
+                    fresh_dir / i18n.OVERRIDE_FILENAME,
+                )
                 self.assertFalse((fresh_dir / "settings.json").exists())
                 self.assertFalse((fresh_dir / "apps.json").exists())
                 config = discovery.load_manual_config()
@@ -81,6 +88,7 @@ class FreshEnvironmentTest(unittest.TestCase):
                 self.assertEqual(config["exclude_name_patterns"], [])
             self.assertEqual(discovery.CACHE_PATH, old_cache)
             self.assertEqual(discovery.APPS_CONFIG_PATH, old_apps)
+            self.assertEqual(i18n.OVERRIDE_PATH, old_override)
 
     def test_fresh_environment_restores_paths_after_error(self) -> None:
         old_cache = discovery.CACHE_PATH

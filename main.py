@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import i18n
+from i18n import tr, trn
+
 import ctypes
 import logging
 import sys
@@ -59,8 +62,8 @@ def report_callback_exception(
 ) -> None:
     from tkinter import messagebox
 
-    LOG.exception("Необработанная ошибка", exc_info=(exc_type, exc_value, exc_tb))
-    messagebox.showerror("Ошибка", f"{exc_type.__name__}: {exc_value}")
+    LOG.exception(tr("app.log.error.unhandled"), exc_info=(exc_type, exc_value, exc_tb))
+    messagebox.showerror(tr("common.error"), f"{exc_type.__name__}: {exc_value}")
 
 
 def parse_ui_argument(arguments: list[str]) -> str:
@@ -76,7 +79,7 @@ def parse_ui_argument(arguments: list[str]) -> str:
         argument = arguments[index]
         if argument == "--ui":
             if index + 1 >= len(arguments):
-                raise SystemExit("--ui требует значение: qt или tk")
+                raise SystemExit(tr("cli.ui_argument_required"))
             ui = arguments[index + 1]
             index += 2
             continue
@@ -87,7 +90,7 @@ def parse_ui_argument(arguments: list[str]) -> str:
         index += 1
 
     if ui not in UI_CHOICES:
-        raise SystemExit(f"Неизвестный интерфейс: {ui!r}. Доступно: qt, tk")
+        raise SystemExit(tr("cli.ui_argument_unknown", ui=repr(ui)))
     return ui
 
 
@@ -112,18 +115,29 @@ def fresh_environment(directory: Path) -> Iterator[Path]:
     fresh_dir = Path(directory)
     old_cache = discovery.CACHE_PATH
     old_apps = discovery.APPS_CONFIG_PATH
+    old_override = i18n.OVERRIDE_PATH
     discovery.CACHE_PATH = fresh_dir / "apps_cache.json"
     discovery.APPS_CONFIG_PATH = fresh_dir / "apps.json"
+    i18n.OVERRIDE_PATH = fresh_dir / i18n.OVERRIDE_FILENAME
     try:
         yield fresh_dir
     finally:
         discovery.CACHE_PATH = old_cache
         discovery.APPS_CONFIG_PATH = old_apps
+        i18n.OVERRIDE_PATH = old_override
+
+
+def configure_language(controller: AppController) -> None:
+    """Включить сохранённый язык интерфейса и override-файл."""
+
+    settings = controller.ui_settings()
+    i18n.set_language(settings.get("language", i18n.DEFAULT_LANGUAGE))
 
 
 def run_tk(controller: AppController) -> None:
     import tkinter as tk
 
+    configure_language(controller)
     from gui import App
 
     # Tk не включает DPI-awareness сам. Qt 6 делает это лучше и раньше,
@@ -161,9 +175,11 @@ def run_qt(controller: AppController) -> None:
     started = perf.now()
     from PySide6.QtWidgets import QApplication
 
-    from gui_qt import App as QtApp
+    configure_language(controller)
+    import gui_qt
     from gui_qt import install_exception_hook
 
+    gui_qt.refresh_texts()
     perf.measure("import_qt", started, detail="PySide6 + gui_qt")
     started = perf.now()
     application = QApplication([sys.argv[0]])
@@ -176,13 +192,15 @@ def run_qt(controller: AppController) -> None:
         if not controller.set_ui_setting(
             "language", str(selection["language"])
         ):
-            LOG.warning("Не удалось сохранить язык интерфейса")
+            LOG.warning(tr("app.log.error.save_language"))
         if not controller.set_ui_setting("theme", str(selection["theme"])):
-            LOG.warning("Не удалось сохранить тему")
+            LOG.warning(tr("app.log.error.save_theme"))
         if not controller.set_scan_sources(selection["scan_sources"]):
-            LOG.warning("Не удалось сохранить источники сканирования")
+            LOG.warning(tr("app.log.error.save_scan_sources"))
+        configure_language(controller)
+        gui_qt.refresh_texts()
     started = perf.now()
-    window = QtApp(controller)
+    window = gui_qt.App(controller)
     perf.measure("window_init", started)
     started = perf.now()
     window.show()

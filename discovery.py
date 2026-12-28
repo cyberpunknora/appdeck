@@ -1,6 +1,7 @@
 """Поиск приложений: меню Пуск, рабочий стол и UWP/Store."""
 
 from __future__ import annotations
+from i18n import tr, trn
 
 import fnmatch
 import hashlib
@@ -160,10 +161,12 @@ def _load_json(path: Path, default: dict[str, Any]) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        raise DiscoveryError(f"Не удалось прочитать {path}: {error}") from error
+        raise DiscoveryError(
+            tr("common.file.read_failed", path=str(path), error=str(error))
+        ) from error
 
     if not isinstance(data, dict):
-        raise DiscoveryError(f"{path}: ожидался JSON-объект")
+        raise DiscoveryError(tr("common.file.read_not_object", path=str(path)))
     return data
 
 
@@ -417,8 +420,7 @@ def _discover_shortcuts(
 ) -> list[AppInfo]:
     if pythoncom is None or win32com is None:
         raise DiscoveryError(
-            "Для поиска приложений нужен pywin32. "
-            "Установите его командой: .\\.venv\\Scripts\\python.exe -m pip install pywin32"
+            tr("discovery.error.pywin32")
         )
 
     shell = win32com.client.Dispatch("WScript.Shell")
@@ -469,7 +471,14 @@ def _discover_shortcuts(
                 if current is None or _prefer(app, current):
                     found[key] = app
             except Exception as error:  # один битый ярлык не должен ломать скан
-                LOG.warning("Не удалось прочитать ярлык %s: %s", shortcut_path, error)
+                LOG.warning(
+                    "%s",
+                    tr(
+                        "discovery.log.shortcut_failed",
+                        path=str(shortcut_path),
+                        error=str(error),
+                    ),
+                )
 
     return _collapse_same_names(list(found.values()))
 
@@ -485,7 +494,10 @@ def _apps_folder_items() -> list[tuple[str, str]]:
         folder = shell.NameSpace("shell:AppsFolder")
         items = list(folder.Items())
     except Exception as error:  # COM может быть недоступен в урезанной среде
-        LOG.warning("Не удалось перечислить shell:AppsFolder: %s", error)
+        LOG.warning(
+            "%s",
+            tr("discovery.log.apps_folder_failed", error=str(error)),
+        )
         return []
 
     result: list[tuple[str, str]] = []
@@ -520,17 +532,24 @@ def _installed_packages() -> dict[str, str]:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.SubprocessError) as error:
-        LOG.warning("Не удалось получить список пакетов: %s", error)
+        LOG.warning(
+            "%s", tr("discovery.log.packages_failed", error=str(error))
+        )
         return {}
 
     if completed.returncode != 0 or not completed.stdout.strip():
-        LOG.warning("Get-AppxPackage вернул код %s", completed.returncode)
+        LOG.warning(
+            "%s",
+            tr("discovery.log.packages_code", code=completed.returncode),
+        )
         return {}
 
     try:
         data = json.loads(completed.stdout.lstrip("\ufeff"))
     except json.JSONDecodeError as error:
-        LOG.warning("Не удалось разобрать список пакетов: %s", error)
+        LOG.warning(
+            "%s", tr("discovery.log.packages_parse", error=str(error))
+        )
         return {}
 
     if isinstance(data, dict):
@@ -1146,23 +1165,31 @@ def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]
 
     for index, item in enumerate(config.get("manual_apps", [])):
         if not isinstance(item, dict):
-            LOG.warning("manual_apps[%s]: ожидался объект", index)
+            LOG.warning(
+                "%s", tr("discovery.log.manual_no_object", index=index)
+            )
             continue
 
         name = str(item.get("name", "")).strip()
         target_text = str(item.get("target", "")).strip()
         if not name or not target_text:
-            LOG.warning("manual_apps[%s]: нужны поля name и target", index)
+            LOG.warning(
+                "%s", tr("discovery.log.manual_required", index=index)
+            )
             continue
 
         target = Path(os.path.expandvars(target_text))
         if target.suffix.casefold() != ".exe":
-            LOG.warning("manual_apps[%s]: target должен указывать на .exe", index)
+            LOG.warning(
+                "%s", tr("discovery.log.manual_exe", index=index)
+            )
             continue
 
         raw_processes = item.get("processes") or [target.name]
         if not isinstance(raw_processes, list):
-            LOG.warning("manual_apps[%s]: processes должен быть списком", index)
+            LOG.warning(
+                "%s", tr("discovery.log.manual_processes", index=index)
+            )
             continue
 
         processes = tuple(str(process).strip() for process in raw_processes if str(process).strip())
@@ -1170,12 +1197,16 @@ def _manual_apps(config: dict[str, Any], never_close: set[str]) -> list[AppInfo]
             processes = (target.name,)
 
         if {process.casefold() for process in processes} & PROTECTED_PROCESSES:
-            LOG.warning("manual_apps[%s]: защищённый процесс, запись пропущена", index)
+            LOG.warning(
+                "%s", tr("discovery.log.manual_protected", index=index)
+            )
             continue
 
         raw_args = item.get("args") or []
         if not isinstance(raw_args, list):
-            LOG.warning("manual_apps[%s]: args должен быть списком", index)
+            LOG.warning(
+                "%s", tr("discovery.log.manual_args", index=index)
+            )
             continue
         args = tuple(str(argument) for argument in raw_args)
 
@@ -1345,7 +1376,14 @@ def load_cache() -> list[AppInfo] | None:
     try:
         data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        LOG.warning("Не удалось прочитать кэш %s: %s", CACHE_PATH, error)
+        LOG.warning(
+            "%s",
+            tr(
+                "discovery.log.cache_read_failed",
+                path=str(CACHE_PATH),
+                error=str(error),
+            ),
+        )
         return None
 
     if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
@@ -1396,7 +1434,14 @@ def cache_refreshed_at() -> datetime | None:
     try:
         data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        LOG.warning("Не удалось прочитать кэш %s: %s", CACHE_PATH, error)
+        LOG.warning(
+            "%s",
+            tr(
+                "discovery.log.cache_read_failed",
+                path=str(CACHE_PATH),
+                error=str(error),
+            ),
+        )
         return None
 
     if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:

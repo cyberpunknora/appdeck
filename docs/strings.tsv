@@ -499,11 +499,11 @@ first_run.appearance.title	Экран первого запуска	заголо
 first_run.appearance.subtitle	Экран первого запуска	подзаголовок	Выберите, как будет выглядеть приложение. Это можно изменить позже в настройках.	
 first_run.appearance.language	Экран первого запуска	подпись	Язык	
 first_run.appearance.theme	Экран первого запуска	подпись	Тема	
-first_run.appearance.note	Экран первого запуска	текст	Перевод и светлая тема подключаются в следующих обновлениях — выбор уже сохранится.	
+first_run.appearance.note	Экран первого запуска	текст	Светлая тема подключится позже — выбор уже сохранится.	
 first_run.language.ru	Экран первого запуска	опция	Русский	
-first_run.language.ru.hint	Экран первого запуска	подсказка	основной язык интерфейса	
+first_run.language.ru.hint	Экран первого запуска	подсказка	русский язык интерфейса	
 first_run.language.en	Экран первого запуска	опция	English	
-first_run.language.en.hint	Экран первого запуска	подсказка	перевод подключится позже	
+first_run.language.en.hint	Экран первого запуска	подсказка	английский язык интерфейса	
 first_run.theme.dark	Экран первого запуска	опция	Тёмная	
 first_run.theme.dark.hint	Экран первого запуска	подсказка	как сейчас	
 first_run.theme.light	Экран первого запуска	опция	Светлая	
@@ -518,3 +518,6 @@ first_run.welcome.feature1.title	Экран первого запуска	заг
 first_run.welcome.feature2.title	Экран первого запуска	заголовок карточки	СТАРТ	
 first_run.welcome.feature3.title	Экран первого запуска	заголовок карточки	СТОП	
 first_run.welcome.feature4.title	Экран первого запуска	заголовок карточки	Профили	
+dialog.settings.language	Настройки - язык	подпись	Язык интерфейса	
+dialog.settings.language.hint	Настройки - язык	подсказка	Язык применится после перезапуска приложения.	
+app.log.language_saved	Журнал	сообщение	Язык сохранён: применится после перезапуска приложения	

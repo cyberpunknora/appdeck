@@ -2,6 +2,15 @@
 
 Действующие решения и причины. Полные правила — `AGENTS.md`, детали — `docs/ARCHITECTURE.md`. Отменённые решения — в конце, помечены «устарело».
 
+## 2026-12-28 — S7: локализация `ru`/`en`, override, выбор языка
+
+- **Каталоги**: `locales/ru.tsv` (генерируется из `docs/strings.tsv` через `tools/build_locales.py`; заполненный «ваш вариант» приоритетнее «текущего текста») и `locales/en.tsv` (полный английский перевод), 2 колонки `key`/`text`, литерал `\\n`. Ключи и плейсхолдеры `en` совпадают с `ru` — проверяется `tests/test_strings.py`.
+- **`i18n.py`**: `tr(key, **kwargs)` — активный язык → русский fallback → ключ; ошибка форматирования не роняет UI; `trn(base_key, count, **kwargs)` — `.one/.few/.many` для `ru`, `.one`/`.few` для `en`; `resolve_language()` поддерживает `system` (язык ОС, fallback `en`), но `UI_DEFAULTS["language"]` пока `ru` до релиза (шаг 19). `configure()` задаёт override-путь для тестов/`--fresh`.
+- **Перевод кода**: все пользовательские литералы заменены на `tr`/`trn`; `ALREADY_RUNNING` в `app_control` стал внутренним ASCII-маркером (не показывается), чтобы сравнение не зависело от языка; строковые константы `gui_qt` пересчитываются `gui_qt.refresh_texts()` (вызывается в `main.run_qt` до окна и после онбординга). Смена языка в настройках только сохраняет `ui.language` и показывает подсказку о перезапуске (без live-перевода) — по выбору пользователя.
+- **Override**: `%APPDATA%\\apps-opener\\strings_override.tsv` (при `--fresh` — во временной папке) поверх активного языка; поддерживаются 2- и 5-колоночный формат. Ключ должен существовать в базовом каталоге, плейсхолдеры совпадать; иначе строка игнорируется с `LOG.warning`. Встроенного редактора текстов нет — по ответу пользователя отложен отдельным запросом.
+- **Тесты**: `tests/test_strings.py` расширен (`LocalesCatalogTest`, `I18nRuntimeTest` — fallback, плейсхолдеры, plural, `system`, override, валидация); `LocalizationTest` в `test_gui_qt.py` (комбобокс языка, подсказка, `refresh_texts`); `test_main` проверяет temp override при `--fresh`; старые тесты обновлены под русские варианты из `strings.tsv` (`Защита снята настройкой`, `нужно подтверждение`, `защищённый процесс`, `завершить процесс` и др.).
+- **Проверка**: `py_compile`, `tests.test_strings` (19 OK), `tests.test_main` (8 OK), `test_controller`/`test_app_control`/`test_elevation`, `LocalizationTest`; полный `test_gui_qt` — см. `handoff.md`. Коммит/push — только по запросу.
+
 ## 2026-12-28 — S6 (финальные правки): карточки знакомства, размер окна, баг источников
 
 - **Баг «после смены источников и обновления возвращается всё»**: `load_or_discover` передаёт в `discover_apps` словарь `scan_sources` (`{"shortcuts": true, "registry": false, ...}`), а `discovery.normalize_scan_sources` перебирала итерируемое как набор ключей — все ключи попадали в `enabled` независимо от `False`. Исправлено: для `Mapping` берутся только ключи с истинным значением. Тесты: `ScanSourcesTest.test_mapping_sources_use_only_enabled_values`, проверка `discovery.normalize_scan_sources` над словарём из контроллера.

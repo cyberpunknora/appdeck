@@ -10,6 +10,7 @@
 """
 
 from __future__ import annotations
+from i18n import tr, trn
 
 import ctypes
 import ctypes.wintypes as wintypes
@@ -87,7 +88,9 @@ class ProcessIdentity:
 
     @property
     def label(self) -> str:
-        return self.app_name or self.name or f"процесс {self.pid}"
+        return self.app_name or self.name or tr(
+            "elevation.process.label", pid=self.pid
+        )
 
 
 @dataclass(frozen=True)
@@ -98,7 +101,7 @@ class FailedProcess:
 
     @property
     def message(self) -> str:
-        label = self.app_name or f"процесс {self.pid}"
+        label = self.app_name or tr("elevation.process.label", pid=self.pid)
         return f"{label}: {self.error}"
 
 
@@ -177,10 +180,10 @@ def build_request(identities: Sequence[ProcessIdentity]) -> dict[str, Any]:
 def read_request(path: Path) -> list[ProcessIdentity]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError("ожидался JSON-объект")
+        raise ValueError(tr("elevation.error.no_object"))
     raw_processes = data.get("processes")
     if not isinstance(raw_processes, list):
-        raise ValueError("нет списка processes")
+        raise ValueError(tr("elevation.error.no_processes"))
 
     result: list[ProcessIdentity] = []
     for item in raw_processes:
@@ -210,7 +213,7 @@ def write_result(path: Path, result: ElevationResult) -> None:
 
 def result_from_dict(data: Any) -> ElevationResult:
     if not isinstance(data, dict):
-        return ElevationResult(errors=["помощник вернул некорректный результат"])
+        return ElevationResult(errors=[tr("elevation.error.invalid_result")])
 
     closed: list[int] = []
     raw_closed = data.get("closed", [])
@@ -234,7 +237,7 @@ def result_from_dict(data: Any) -> ElevationResult:
             failed.append(
                 FailedProcess(
                     pid=pid,
-                    error=str(item.get("error", "не удалось закрыть")),
+                    error=str(item.get("error", tr("elevation.error.close_failed"))),
                     app_name=str(item.get("app_name", "")).strip(),
                 )
             )
@@ -289,7 +292,7 @@ def terminate_processes(identities: Sequence[ProcessIdentity]) -> ElevationResul
             result.failed.append(
                 FailedProcess(
                     identity.pid,
-                    "процесс изменился (PID переиспользован), не трогаем",
+                    tr("elevation.error.pid_reused"),
                     identity.app_name,
                 )
             )
@@ -302,7 +305,7 @@ def terminate_processes(identities: Sequence[ProcessIdentity]) -> ElevationResul
             result.closed.append(identity.pid)
         except psutil.AccessDenied:
             result.failed.append(
-                FailedProcess(identity.pid, "нет прав даже с правами администратора", identity.app_name)
+                FailedProcess(identity.pid, tr("elevation.error.no_rights_terminate"), identity.app_name)
             )
         except psutil.Error as error:
             result.failed.append(FailedProcess(identity.pid, str(error), identity.app_name))
@@ -328,7 +331,7 @@ def terminate_processes(identities: Sequence[ProcessIdentity]) -> ElevationResul
             continue
         except psutil.AccessDenied:
             result.failed.append(
-                FailedProcess(identity.pid, "не удалось завершить принудительно", identity.app_name)
+                FailedProcess(identity.pid, tr("elevation.error.force_failed"), identity.app_name)
             )
             continue
         except psutil.Error as error:
@@ -384,10 +387,12 @@ def _shell_execute(request_path: Path, result_path: Path) -> int:
 
 def _shell_error_text(code: int) -> str:
     messages = {
-        ERROR_ACCESS_DENIED: "нет прав на запуск помощника (UAC отменён?)",
-        ERROR_CANCELLED: "запуск отменён в окне UAC",
+        ERROR_ACCESS_DENIED: tr("elevation.error.shell_no_rights"),
+        ERROR_CANCELLED: tr("app_control.shell_error.cancelled"),
     }
-    return messages.get(code, f"ShellExecute вернул код {code}")
+    return messages.get(
+        code, tr("elevation.error.shell_code", code=code)
+    )
 
 
 def _wait_for_result(path: Path, timeout: float) -> ElevationResult:
@@ -405,7 +410,7 @@ def _wait_for_result(path: Path, timeout: float) -> ElevationResult:
 
     return ElevationResult(
         timed_out=True,
-        errors=[f"помощник не ответил за {timeout:g} с"],
+        errors=[tr("elevation.error.wait_timeout", timeout=f"{timeout:g}")],
     )
 
 
@@ -452,7 +457,9 @@ def close_elevated(
     try:
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as error:
-        return ElevationResult(errors=[f"не удалось создать папку обмена: {error}"])
+        return ElevationResult(
+            errors=[tr("elevation.error.share_dir_failed", error=str(error))]
+        )
     cleanup_stale_files(directory)
 
     request_path = directory / f"close-{uuid.uuid4().hex}.json"
@@ -462,7 +469,11 @@ def close_elevated(
         try:
             write_json_atomic(request_path, build_request(requests))
         except OSError as error:
-            return ElevationResult(errors=[f"не удалось подготовить запрос: {error}"])
+            return ElevationResult(
+                errors=[
+                    tr("elevation.error.request_prepare_failed", error=str(error))
+                ]
+            )
 
         code = _shell_execute(request_path, result_path)
         if code <= SHELL_EXECUTE_MIN_SUCCESS or code == ERROR_CANCELLED:
@@ -492,13 +503,23 @@ def elevated_close_main(argv: Sequence[str]) -> int:
     result_path = Path(arguments[1])
 
     if not is_elevated():
-        write_result(result_path, ElevationResult(errors=["нет прав администратора"]))
+        write_result(result_path, ElevationResult(errors=[tr("elevation.error.no_admin")]))
         return 1
 
     try:
         identities = read_request(request_path)
     except (OSError, ValueError, json.JSONDecodeError) as error:
-        write_result(result_path, ElevationResult(errors=[f"не удалось прочитать запрос: {error}"]))
+        write_result(
+            result_path,
+            ElevationResult(
+                errors=[
+                    tr(
+                        "elevation.error.request_read_failed",
+                        error=str(error),
+                    )
+                ]
+            ),
+        )
         return 1
 
     result = terminate_processes(identities)
