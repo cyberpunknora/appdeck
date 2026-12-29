@@ -1922,11 +1922,14 @@ ui/
 | border / strong | `#dcd8d1` / `#bcb7af` | `#2c2c2d` / `#474748` |
 | text / muted / disabled | `#1b1a18` / `#5d5b56` / `#8c8982` | `#f0f0f0` / `#a3a3a4` / `#6e6e6f` |
 | selection / hover row | `#e7e3dd` / `#f0ede8` | `#202021` / `#1b1b1c` |
-| accent (mono) | `#1c1b19` | `#e9e7e2` (on-accent `#141415`) |
+| accent (mono) | `#3b3936` | `#c7c4be` (on-accent `#141415`) |
 | success / danger / warning | `#4a7357` / `#a24b40` / `#8c6a2f` | `#8fae96` / `#cf8a80` / `#c2a067` |
 
 - Пресеты акцента: `mono`, `copper`, `brass`, `plum`, `sage`; у каждого свои
   `accent`, `accent_hover/pressed/soft/border`, `on_accent` для обеих тем.
+  С 2026-12-29 (после 18c) акценты приглушены под тему: сплошные, менее
+  контрастные с фоном, контраст `on_accent`/`accent` ≥ 4.5 (`mono` светлая
+  `#3b3936`, тёмная `#c7c4be`).
 - Отступы 4 / 8 / 12 / 16; радиусы 6 / 10 / 12 / 16 / 18 (`RADIUS_CONTROL`
   — верхние капсулы и таблица) / pill.
 

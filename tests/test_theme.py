@@ -43,14 +43,14 @@ class ThemeTokensTest(unittest.TestCase):
         self.assertEqual(len(seen), 5)
 
         theme.set_theme("dark", "mono")
-        self.assertEqual(theme.ACCENT, "#e9e7e2")
+        self.assertEqual(theme.ACCENT, "#c7c4be")
         self.assertEqual(theme.ON_ACCENT, "#141415")
 
     def test_unknown_values_fall_back_to_defaults(self) -> None:
         theme.set_theme("blue", "unknown")
         self.assertEqual(theme.current_mode(), "dark")
         self.assertEqual(theme.current_accent(), "mono")
-        self.assertEqual(theme.ACCENT, "#e9e7e2")
+        self.assertEqual(theme.ACCENT, "#c7c4be")
 
     def test_system_mode_resolves_to_light_or_dark(self) -> None:
         with mock.patch.object(theme, "system_prefers_dark", return_value=True):
@@ -73,12 +73,12 @@ class ThemeTokensTest(unittest.TestCase):
     def test_apply_updates_palette_and_stylesheet(self) -> None:
         theme.apply(self.application, "light", "copper")
         self.assertEqual(theme.BG, "#f6f5f3")
-        self.assertEqual(theme.ACCENT, "#9a5a35")
+        self.assertEqual(theme.ACCENT, "#945f42")
         palette = self.application.palette()
         self.assertEqual(
             palette.color(palette.ColorRole.Window).name(), "#f6f5f3"
         )
-        self.assertIn("#9a5a35", self.application.styleSheet())
+        self.assertIn("#945f42", self.application.styleSheet())
 
 
 if __name__ == "__main__":
