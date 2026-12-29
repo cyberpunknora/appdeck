@@ -1921,7 +1921,7 @@ ui/
 | surface / solid / alt | `#fcfcfb` / `#ffffff` / `#f0eeea` | `#131314` / `#18181a` / `#1a1a1c` |
 | border / strong | `#dcd8d1` / `#bcb7af` | `#2c2c2d` / `#474748` |
 | text / muted / disabled | `#1b1a18` / `#5d5b56` / `#8c8982` | `#f0f0f0` / `#a3a3a4` / `#6e6e6f` |
-| selection / hover row | `#e7e3dd` / `#f0ede8` | `#202021` / `#1b1b1c` |
+| selection / hover row | `#ded9d1` / `#f0ede8` | `#272728` / `#1b1b1c` |
 | accent (mono) | `#3b3936` | `#c7c4be` (on-accent `#141415`) |
 | success / danger / warning | `#4a7357` / `#a24b40` / `#8c6a2f` | `#8fae96` / `#cf8a80` / `#c2a067` |
 
