@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QFileIconProvider
 
 from ui import icons, theme
 
-APP_ICON_SIZE = 18
+APP_ICON_SIZE = 20
 # Общий LRU на процесс: хватает на таблицу, сводку и диалоги без повторных
 # обращений к оболочке Windows при переключении окон.
 APP_ICON_CACHE_SIZE = 768

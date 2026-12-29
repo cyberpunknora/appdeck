@@ -51,16 +51,16 @@ _BASE: dict[str, dict[str, str]] = {
         "surface": "#fcfcfb",
         "surface_solid": "#ffffff",
         "surface_alt": "#f0eeea",
-        "surface_hover": "#f1f1f0",
-        "surface_pressed": "#e9e9e8",
-        "border": "#e5e5e4",
-        "border_strong": "#cccccb",
+        "surface_hover": "#e9e6e1",
+        "surface_pressed": "#dedad4",
+        "border": "#dcd8d1",
+        "border_strong": "#bcb7af",
         "text": "#1b1a18",
-        "text_muted": "#62605b",
+        "text_muted": "#5d5b56",
         "text_disabled": "#8c8982",
-        "selection_bg": "#f1f1f0",
-        "hover_row": "#f5f5f4",
-        "grid": "#ededec",
+        "selection_bg": "#e7e3dd",
+        "hover_row": "#f0ede8",
+        "grid": "#eae7e2",
         "success": "#4a7357",
         "success_soft": "#edf2ee",
         "danger": "#a24b40",
@@ -78,8 +78,8 @@ _BASE: dict[str, dict[str, str]] = {
         "surface_alt": "#1a1a1c",
         "surface_hover": "#202021",
         "surface_pressed": "#272728",
-        "border": "#262627",
-        "border_strong": "#3d3d3e",
+        "border": "#2c2c2d",
+        "border_strong": "#474748",
         "text": "#f0f0f0",
         "text_muted": "#a3a3a4",
         "text_disabled": "#6e6e6f",
@@ -465,7 +465,18 @@ def stylesheet() -> str:
     """Общий QSS: окна, диалоги, таблицы, меню и прокрутка."""
 
     values = dict(TOKENS)
-    values["check_icon"] = (ASSETS_DIR / "check.svg").as_posix()
+    check_name = (
+        "check-dark.svg"
+        if QColor(ON_ACCENT).lightness() < 128
+        else "check.svg"
+    )
+    values["check_icon"] = (ASSETS_DIR / check_name).as_posix()
+    arrow_name = (
+        "chevron-muted-dark.svg"
+        if QColor(SURFACE).lightness() < 128
+        else "chevron-muted-light.svg"
+    )
+    values["combo_arrow"] = (ASSETS_DIR / arrow_name).as_posix()
     return QSS % values
 
 
@@ -507,20 +518,21 @@ QSS = """
         color: %(text_disabled)s;
     }
     QMenu {
-        background: %(surface_alt)s;
+        background: %(surface_solid)s;
         border: 1px solid %(border_strong)s;
         padding: 4px;
+        font-size: 9.5pt;
     }
     QMenu::item {
-        padding: 6px 28px 6px 16px;
-        border-radius: 4px;
+        padding: 7px 28px 7px 22px;
+        border-radius: 6px;
         color: %(text)s;
     }
     QMenu::icon {
         padding-left: 10px;
     }
     QMenu::item:selected {
-        background: %(selection_bg)s;
+        background: %(surface_hover)s;
         color: %(text)s;
     }
     QMenu::item:disabled {
@@ -529,11 +541,12 @@ QSS = """
     QMenu::separator {
         height: 1px;
         background: %(border)s;
-        margin: 4px 8px;
+        margin: 4px 6px;
     }
     QLabel#menuHeader {
         color: %(text_muted)s;
         padding: 6px 10px 4px 10px;
+        font-size: 8.5pt;
         font-weight: 600;
         background: transparent;
     }
@@ -546,8 +559,8 @@ QSS = """
     QLineEdit, QPlainTextEdit {
         background: %(surface)s;
         border: 1px solid %(border_strong)s;
-        border-radius: 6px;
-        padding: 4px 8px;
+        border-radius: 17px;
+        padding: 4px 12px;
         min-height: 20px;
         color: %(text)s;
         selection-background-color: %(accent_soft)s;
@@ -556,7 +569,7 @@ QSS = """
     QPlainTextEdit {
         font-family: %(mono)s;
         font-size: 9pt;
-        border-radius: 4px;
+        border-radius: 12px;
     }
     QLineEdit:focus, QPlainTextEdit:focus {
         border-color: %(accent)s;
@@ -622,14 +635,14 @@ QSS = """
     }
     QLineEdit#inlineRenameEditor {
         border: 1px solid %(accent)s;
-        border-radius: 2px;
-        padding: 0 4px;
+        border-radius: 10px;
+        padding: 0 8px;
         min-height: 0;
     }
     QPushButton, QToolButton {
         background: %(surface_alt)s;
         border: 1px solid %(border_strong)s;
-        border-radius: 5px;
+        border-radius: 17px;
         padding: 4px 12px;
         min-height: 20px;
         color: %(text)s;
@@ -691,8 +704,8 @@ QSS = """
     QPushButton#accentPreview {
         background: %(surface_alt)s;
         border: 1px solid %(border_strong)s;
-        border-radius: 10px;
-        padding: 4px;
+        border-radius: 15px;
+        padding: 4px 10px;
         color: %(text)s;
     }
     QPushButton#accentPreview:hover {
@@ -748,7 +761,7 @@ QSS = """
     QFrame#choiceCard {
         background: %(surface)s;
         border: 1px solid %(border)s;
-        border-radius: 10px;
+        border-radius: 12px;
     }
     QFrame#choiceCard:hover {
         background: %(surface_alt)s;
@@ -777,7 +790,7 @@ QSS = """
     QPushButton#firstRunStart {
         background: %(accent)s;
         border: none;
-        border-radius: 10px;
+        border-radius: 22px;
         color: %(on_accent)s;
         font-size: 11pt;
         font-weight: 600;
@@ -792,7 +805,7 @@ QSS = """
     QPushButton#firstRunBack {
         background: transparent;
         border: 1px solid %(border_strong)s;
-        border-radius: 10px;
+        border-radius: 22px;
         color: %(text)s;
         font-size: 10.5pt;
         padding: 0 20px;
@@ -973,7 +986,7 @@ QSS = """
     }
     QListWidget#summaryList::item {
         padding: 2px 4px;
-        border-radius: 5px;
+        border-radius: 6px;
     }
     QListWidget#summaryList::item:hover {
         background: %(surface_hover)s;
@@ -987,7 +1000,7 @@ QSS = """
         color: %(warning)s;
         background: %(surface_alt)s;
         border: 1px solid %(border_strong)s;
-        border-radius: 6px;
+        border-radius: 12px;
         font-size: 9pt;
         padding: 6px 8px;
         margin-bottom: 6px;
@@ -1000,7 +1013,7 @@ QSS = """
     QPlainTextEdit#logView {
         background: %(surface_alt)s;
         border: 1px solid %(border_strong)s;
-        border-radius: 8px;
+        border-radius: 12px;
         padding: 8px;
         color: %(text)s;
         selection-background-color: %(accent_soft)s;
@@ -1012,7 +1025,7 @@ QSS = """
     QTextBrowser#helpBrowser {
         background: %(surface_alt)s;
         border: 1px solid %(border_strong)s;
-        border-radius: 8px;
+        border-radius: 12px;
         padding: 12px;
         color: %(text)s;
         selection-background-color: %(accent_soft)s;
@@ -1137,7 +1150,7 @@ QSS = """
     QPushButton#primary {
         background: %(accent)s;
         border: none;
-        border-radius: 5px;
+        border-radius: 17px;
         color: %(on_accent)s;
         padding: 5px 16px;
         font-weight: 600;
@@ -1165,6 +1178,7 @@ QSS = """
     }
     QToolButton#profileColorButton {
         padding: 0;
+        border-radius: 15px;
         min-width: 26px;
         max-width: 26px;
         min-height: 26px;
@@ -1172,6 +1186,7 @@ QSS = """
     }
     QToolButton#profileColorSwatch {
         padding: 0;
+        border-radius: 13px;
         min-width: 22px;
         max-width: 22px;
         min-height: 22px;
@@ -1211,7 +1226,7 @@ QSS = """
     QPushButton#profilePickButton {
         background: transparent;
         border: 1px solid %(border_strong)s;
-        border-radius: 15px;
+        border-radius: 17px;
         color: %(accent)s;
         padding: 0 12px;
         font-weight: 600;
@@ -1226,7 +1241,7 @@ QSS = """
     QPushButton#profileModeChip {
         background: transparent;
         border: 1px solid %(border_strong)s;
-        border-radius: 13px;
+        border-radius: 15px;
         color: %(text_muted)s;
         padding: 0 10px;
     }
@@ -1242,8 +1257,8 @@ QSS = """
         font-weight: 600;
     }
     QFrame#tableCard {
-        background: %(surface)s;
-        border: 1px solid %(border_strong)s;
+        background: transparent;
+        border: none;
         border-radius: %(radius_control)s;
     }
     QTableView {
@@ -1265,10 +1280,10 @@ QSS = """
         color: %(text)s;
     }
     QTableView::indicator, QCheckBox::indicator {
-        width: 15px;
-        height: 15px;
+        width: 16px;
+        height: 16px;
         border: 1px solid %(border_strong)s;
-        border-radius: 3px;
+        border-radius: 4px;
         background: %(bg)s;
     }
     QTableView::indicator:hover, QCheckBox::indicator:hover {
@@ -1309,9 +1324,21 @@ QSS = """
     QComboBox {
         background: %(surface_alt)s;
         border: 1px solid %(border_strong)s;
-        border-radius: 5px;
-        padding: 3px 8px;
+        border-radius: 13px;
+        padding: 3px 10px;
         color: %(text)s;
+    }
+    QComboBox::drop-down {
+        subcontrol-origin: padding;
+        subcontrol-position: top right;
+        width: 22px;
+        border: none;
+        background: transparent;
+    }
+    QComboBox::down-arrow {
+        image: url("%(combo_arrow)s");
+        width: 12px;
+        height: 12px;
     }
     QComboBox QAbstractItemView {
         background: %(surface_alt)s;

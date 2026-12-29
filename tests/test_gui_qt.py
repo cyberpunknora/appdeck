@@ -1692,8 +1692,12 @@ class GuiQtTest(unittest.TestCase):
         self.application.processEvents()
         central = self.window.centralWidget()
         card = self.window.table_card
-        self.assertEqual(card.width(), central.width())
-        self.assertEqual(card.geometry().left(), 0)
+        margin = 12
+        self.assertEqual(card.width(), central.width() - margin * 2)
+        self.assertEqual(card.geometry().left(), margin)
+        self.assertEqual(
+            card.geometry().right(), central.width() - margin - 1
+        )
         self.assertEqual(self.window.bottom_bar.width(), central.width())
         self.assertEqual(self.window.bottom_bar.geometry().left(), 0)
         self.assertEqual(
@@ -2088,8 +2092,8 @@ class GuiQtTest(unittest.TestCase):
         )
 
         table = self.window.table
-        # Таблица занимает всю ширину карточки (без полей компоновки).
-        expected_width = self.window.table_card.contentsRect().width()
+        # Таблица занимает карточку за вычетом 1 px рамки с каждой стороны.
+        expected_width = self.window.table_card.contentsRect().width() - 2
         self.assertEqual(table.width(), expected_width)
         width = table.width()
 
@@ -4337,7 +4341,9 @@ class BottomOverlayTest(unittest.TestCase):
         self.assertEqual(layout.indexOf(self.window.filter_host), -1)
         self.assertEqual(layout.indexOf(self.window.popup_host), -1)
         self.assertEqual(layout.indexOf(self.window.table), -1)
-        self.assertIs(layout.itemAt(2).widget(), self.window.table_card)
+        table_row = layout.itemAt(2).layout()
+        self.assertIsNotNone(table_row)
+        self.assertIs(table_row.itemAt(0).widget(), self.window.table_card)
         self.assertEqual(layout.indexOf(self.window.bottom_bar), 3)
         self.assertIs(
             self.window.table.parentWidget(), self.window.table_card
@@ -4648,13 +4654,14 @@ class BottomOverlayTest(unittest.TestCase):
         dock = self.window.filter_host.geometry()
         self.assertEqual(dock.left(), 0)
         self.assertEqual(dock.width(), viewport.width())
+        central = self.window.centralWidget()
+        self.assertEqual(self.window.bottom_bar.geometry().left(), 0)
         self.assertEqual(
-            self.window.bottom_bar.geometry().left(),
-            self.window.table_card.geometry().left(),
+            self.window.bottom_bar.geometry().width(), central.width()
         )
+        self.assertEqual(self.window.table_card.geometry().left(), 12)
         self.assertEqual(
-            self.window.bottom_bar.geometry().width(),
-            self.window.table_card.width(),
+            self.window.table_card.width(), central.width() - 24
         )
 
     def _popup_card_geometry(self) -> tuple[int, int, int, int]:
@@ -8615,7 +8622,7 @@ class S4aComponentsTest(unittest.TestCase):
                 dialog.close()
                 dialog.deleteLater()
 
-    def test_check_header_icon_is_centered_in_column(self) -> None:
+    def test_check_header_has_no_icon(self) -> None:
         window = self.make_window()
         picker = self.make_picker()
         running = self.make_running()
@@ -8635,7 +8642,7 @@ class S4aComponentsTest(unittest.TestCase):
                     header = table.horizontalHeader()
                     width = table.columnWidth(check_column)
                     image = header.grab().toImage()
-                    xs: list[int] = []
+                    icon_pixels = 0
                     for y in range(2, header.height() - 2):
                         for x in range(2, width - 2):
                             color = image.pixelColor(x, y)
@@ -8644,11 +8651,8 @@ class S4aComponentsTest(unittest.TestCase):
                                 and abs(color.green() - target.green()) < 25
                                 and abs(color.blue() - target.blue()) < 25
                             ):
-                                xs.append(x)
-                    self.assertTrue(xs)
-                    self.assertLessEqual(
-                        abs((min(xs) + max(xs)) / 2 - width / 2), 1.5
-                    )
+                                icon_pixels += 1
+                    self.assertEqual(icon_pixels, 0)
         finally:
             for owner in (window, picker, running):
                 owner.close()

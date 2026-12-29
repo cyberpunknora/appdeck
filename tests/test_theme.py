@@ -58,6 +58,18 @@ class ThemeTokensTest(unittest.TestCase):
         with mock.patch.object(theme, "system_prefers_dark", return_value=False):
             self.assertEqual(theme.resolve_mode("system"), "light")
 
+    def test_check_icon_contrasts_with_accent(self) -> None:
+        theme.set_theme("light", "mono")
+        light_qss = theme.stylesheet()
+        self.assertIn("check.svg", light_qss)
+        self.assertNotIn("check-dark.svg", light_qss)
+        self.assertIn("chevron-muted-light.svg", light_qss)
+
+        theme.set_theme("dark", "mono")
+        dark_qss = theme.stylesheet()
+        self.assertIn("check-dark.svg", dark_qss)
+        self.assertIn("chevron-muted-dark.svg", dark_qss)
+
     def test_apply_updates_palette_and_stylesheet(self) -> None:
         theme.apply(self.application, "light", "copper")
         self.assertEqual(theme.BG, "#f6f5f3")

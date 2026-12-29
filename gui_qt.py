@@ -33,6 +33,7 @@ from PySide6.QtCore import (
     QPoint,
     QPropertyAnimation,
     QRect,
+    QRectF,
     QSize,
     Qt,
     QTimer,
@@ -48,6 +49,8 @@ from PySide6.QtGui import (
     QIcon,
     QKeySequence,
     QPainter,
+    QPainterPath,
+    QPen,
     QPixmap,
     QRegion,
     QShortcut,
@@ -76,6 +79,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStyle,
     QStyledItemDelegate,
+    QStyleOptionHeader,
     QStyleOptionViewItem,
     QSizePolicy,
     QTableView,
@@ -249,11 +253,13 @@ DRAG_SCROLL_START_DISTANCE = 6
 MORE_BUTTON_WIDTH = 30
 MORE_DOT_SIZE = 3
 MORE_DOT_STEP = 5
-# Иконка приложения перед названием: отступ от края совпадает с padding
-# ячейки в QSS, зазор отделяет иконку от текста.
-NAME_CELL_PADDING = 6
+# Иконка приложения перед названием: отступ 12 px от края колонки,
+# мягкая плашка под иконкой и зазор 8 px до текста (B2 Graphite).
+NAME_CELL_PADDING = 12
 APP_ICON_GAP = 8
 APP_ICON_SLOT = APP_ICON_SIZE + APP_ICON_GAP
+MAIN_TABLE_ROW_HEIGHT = 31
+TABLE_HEADER_HEIGHT = 30
 
 CELL_TOOLTIPS = {
     COLUMN_STATUS: tr("app.table.cell.status.tooltip"),
@@ -318,7 +324,98 @@ SELECTION_BG = theme.SELECTION_BG
 HOVER_ROW_BG = theme.HOVER_ROW_BG
 GRID_LINE = theme.GRID_LINE
 # Галочка строки: размер; положение — ровно по центру ячейки.
-CHECK_BOX_SIZE = 15
+CHECK_BOX_SIZE = 16
+CHECK_BOX_RADIUS = 4
+CHECK_BOX_BORDER = 1.5
+CHECK_MARK_WIDTH = 1.8
+SELECTION_STRIP_WIDTH = 4
+
+
+def paint_check_box(
+    painter: QPainter,
+    box: QRect,
+    *,
+    checked: bool,
+    hovered: bool = False,
+    enabled: bool = True,
+) -> None:
+    """Кастомный чекбокс B2 Graphite: 16 px, радиус 4, заливка акцентом."""
+
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    if not enabled:
+        painter.setOpacity(0.4)
+    rect = QRectF(box).adjusted(
+        CHECK_BOX_BORDER / 2,
+        CHECK_BOX_BORDER / 2,
+        -CHECK_BOX_BORDER / 2,
+        -CHECK_BOX_BORDER / 2,
+    )
+    if checked:
+        border = QColor(theme.ACCENT)
+        painter.setBrush(border)
+    else:
+        border = QColor(theme.ACCENT if hovered else theme.BORDER_STRONG)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(border, CHECK_BOX_BORDER))
+    painter.drawRoundedRect(rect, CHECK_BOX_RADIUS, CHECK_BOX_RADIUS)
+    if checked:
+        mark = QPen(QColor(theme.ON_ACCENT), CHECK_MARK_WIDTH)
+        mark.setCapStyle(Qt.PenCapStyle.RoundCap)
+        mark.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(mark)
+        x = box.left()
+        y = box.top()
+        w = box.width()
+        h = box.height()
+        path = QPainterPath()
+        path.moveTo(x + 0.22 * w, y + 0.52 * h)
+        path.lineTo(x + 0.42 * w, y + 0.72 * h)
+        path.lineTo(x + 0.78 * w, y + 0.30 * h)
+        painter.drawPath(path)
+    painter.restore()
+
+
+def paint_selection_strip(
+    painter: QPainter,
+    view: QTableView,
+    option: Any,
+    index: QModelIndex,
+    selected_role: int,
+) -> None:
+    """Полоса выделения слева: 4 px, скруглённые концы, непрерывна у группы."""
+
+    model = index.model()
+    if model is None:
+        return
+    row = index.row()
+    row_count = model.rowCount()
+    column = index.column()
+
+    def selected_at(other: int) -> bool:
+        if other < 0 or other >= row_count:
+            return False
+        return bool(
+            model.index(other, column).data(selected_role)
+        )
+
+    above = selected_at(row - 1)
+    below = selected_at(row + 1)
+    rect = option.rect
+    radius = SELECTION_STRIP_WIDTH / 2
+    top = rect.top() - (radius if above else 0)
+    bottom = rect.top() + rect.height() + (radius if below else 0)
+    painter.save()
+    painter.setClipRect(rect)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(theme.ACCENT))
+    painter.drawRoundedRect(
+        QRectF(rect.left(), top, SELECTION_STRIP_WIDTH, bottom - top),
+        radius,
+        radius,
+    )
+    painter.restore()
 NAME_EDITOR_OBJECT = "inlineRenameEditor"
 
 # Массовые статусы в ПКМ-меню по отмеченным строкам. Ключ, подпись когда
@@ -365,6 +462,7 @@ SECURITY_SUMMARY_NOTICE = (
 )
 BOTTOM_BAR_HEIGHT = 44
 BOTTOM_BAR_SIDE_PADDING = 20
+TABLE_SIDE_MARGIN = 12
 SECONDARY_BUTTON_HEIGHT = 30
 DETAILS_POPUP_HEIGHT = 200
 DETAILS_POPUP_GAP = 16
@@ -1060,8 +1158,146 @@ def check_header_icon() -> QIcon:
     return icons.icon("checkbox", ICON_MUTED, CHECK_HEADER_ICON_SIZE)
 
 
+class EmptyStateLabel(QLabel):
+    """Пустое состояние таблицы: иконка в круге, заголовок и подсказка."""
+
+    ICON_CIRCLE = 44
+    ICON_GLYPH = 20
+    TEXT_MAX_WIDTH = 360
+
+    def paintEvent(self, _event: Any) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = self.rect()
+        lines = self.text().split("\n")
+        title = lines[0] if lines else ""
+        body = "\n".join(lines[1:]) if len(lines) > 1 else ""
+        width = min(max(180, rect.width() - 64), self.TEXT_MAX_WIDTH)
+        title_font = QFont(self.font())
+        title_font.setPointSizeF(10.5)
+        title_font.setWeight(QFont.Weight.DemiBold)
+        body_font = QFont(self.font())
+        body_font.setPointSizeF(9.5)
+        title_metrics = QFontMetrics(title_font)
+        body_metrics = QFontMetrics(body_font)
+        flags = (
+            Qt.AlignmentFlag.AlignHCenter
+            | Qt.AlignmentFlag.AlignTop
+            | Qt.TextFlag.TextWordWrap
+        )
+        title_rect = (
+            title_metrics.boundingRect(
+                QRect(0, 0, width, 10000), Qt.TextFlag.TextWordWrap, title
+            )
+            if title
+            else QRect()
+        )
+        body_rect = (
+            body_metrics.boundingRect(
+                QRect(0, 0, width, 10000), Qt.TextFlag.TextWordWrap, body
+            )
+            if body
+            else QRect()
+        )
+        gap = 12
+        text_gap = 6 if title and body else 0
+        total = (
+            self.ICON_CIRCLE
+            + gap
+            + (title_rect.height() if title else 0)
+            + text_gap
+            + (body_rect.height() if body else 0)
+        )
+        y = max(8, (rect.height() - total) // 2)
+        cx = rect.center().x()
+        circle = QRectF(
+            cx - self.ICON_CIRCLE / 2, y, self.ICON_CIRCLE, self.ICON_CIRCLE
+        )
+        painter.setPen(QPen(QColor(theme.BORDER), 1))
+        painter.setBrush(QColor(theme.SURFACE))
+        painter.drawEllipse(circle)
+        pixmap = icons.pixmap("search", theme.ICON_MUTED, self.ICON_GLYPH)
+        ratio = pixmap.devicePixelRatio() or 1.0
+        glyph_w = pixmap.width() / ratio
+        glyph_h = pixmap.height() / ratio
+        painter.drawPixmap(
+            QPoint(
+                round(cx - glyph_w / 2),
+                round(y + self.ICON_CIRCLE / 2 - glyph_h / 2),
+            ),
+            pixmap,
+        )
+        y += self.ICON_CIRCLE + gap
+        if title:
+            painter.setFont(title_font)
+            painter.setPen(QColor(theme.TEXT))
+            painter.drawText(
+                QRect(round(cx - width / 2), y, width, title_rect.height()),
+                flags,
+                title,
+            )
+            y += title_rect.height() + text_gap
+        if body:
+            painter.setFont(body_font)
+            painter.setPen(QColor(theme.TEXT_MUTED))
+            painter.drawText(
+                QRect(round(cx - width / 2), y, width, body_rect.height()),
+                flags,
+                body,
+            )
+        painter.end()
+
+
+def align_table_scrollbars(view: QTableView) -> None:
+    """Ограничить вертикальный скроллбар областью под заголовком.
+
+    Штатный QTableView растягивает полосу прокрутки на всю высоту, включая
+    заголовок, и её верх обрезается скруглённым углом карточки. Здесь полоса
+    ставится ровно по высоте viewport (под заголовком), а заголовок
+    растягивается на всю ширину таблицы, чтобы справа не было просвета.
+    """
+
+    if getattr(view, "_aligning_scrollbars", False):
+        return
+    header = view.horizontalHeader()
+    vbar = view.verticalScrollBar()
+    viewport = view.viewport()
+    view._aligning_scrollbars = True
+    try:
+        if header is not None and not header.isHidden():
+            height = header.height()
+            if header.width() != view.width():
+                header.setGeometry(0, 0, view.width(), height)
+        if vbar is not None:
+            vp = viewport.geometry()
+            height = max(0, vp.height())
+            container = vbar.parentWidget()
+            if container is not None and container is not view:
+                # Qt6 держит скроллбар внутри qt_scrollarea_vcontainer:
+                # двигаем контейнер под заголовок, полоса — в его (0, 0).
+                container.setGeometry(
+                    view.width() - container.width(),
+                    vp.top(),
+                    container.width(),
+                    height,
+                )
+                vbar.setGeometry(0, 0, container.width(), height)
+            else:
+                vbar.setGeometry(
+                    view.width() - vbar.width(),
+                    vp.top(),
+                    vbar.width(),
+                    height,
+                )
+    finally:
+        view._aligning_scrollbars = False
+
+
 class CenteredCheckHeader(QHeaderView):
-    """Заголовок, который рисует иконку чекбокса ровно по центру колонки."""
+    """Заголовок в стиле B2: чекбокс по центру, шеврон сортировки у текста."""
+
+    SORT_ICON_SIZE = 12
+    TEXT_PADDING = 6
 
     def __init__(
         self,
@@ -1070,28 +1306,98 @@ class CenteredCheckHeader(QHeaderView):
     ) -> None:
         super().__init__(orientation, parent)
         self.check_column = 0
+        self._hover_section = -1
+        self.setMouseTracking(True)
+
+    def _header_text(self, logical_index: int) -> str:
+        model = self.model()
+        if model is None:
+            return ""
+        value = model.headerData(
+            logical_index,
+            Qt.Orientation.Horizontal,
+            Qt.ItemDataRole.DisplayRole,
+        )
+        return str(value) if value is not None else ""
+
+    def _paint_sort_chevron(
+        self, painter: QPainter, rect: QRect, logical_index: int
+    ) -> None:
+        if (
+            not self.isSortIndicatorShown()
+            or self.sortIndicatorSection() != logical_index
+            or self.isSectionHidden(logical_index)
+        ):
+            return
+        text = self._header_text(logical_index)
+        font = QFont(self.font())
+        font.setWeight(QFont.Weight.DemiBold)
+        metrics = QFontMetrics(font)
+        name = (
+            "chevron-down"
+            if self.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
+            else "chevron-up"
+        )
+        pixmap = icons.pixmap(name, ICON_MUTED, self.SORT_ICON_SIZE)
+        ratio = pixmap.devicePixelRatio() or 1.0
+        width = pixmap.width() / ratio
+        height = pixmap.height() / ratio
+        if text:
+            x = (
+                rect.left()
+                + self.TEXT_PADDING
+                + metrics.horizontalAdvance(text)
+                + 4
+            )
+            if x + width > rect.right():
+                return
+        else:
+            x = rect.center().x() - width / 2
+        painter.drawPixmap(
+            QPoint(
+                round(x),
+                round(rect.center().y() - height / 2),
+            ),
+            pixmap,
+        )
 
     def paintSection(
         self, painter: QPainter, rect: QRect, logicalIndex: int
     ) -> None:
-        super().paintSection(painter, rect, logicalIndex)
-        if logicalIndex != self.check_column or self.isSectionHidden(
-            logicalIndex
-        ):
-            return
-        pixmap = icons.pixmap("checkbox", ICON_MUTED, CHECK_HEADER_ICON_SIZE)
-        ratio = pixmap.devicePixelRatio() or 1.0
-        width = pixmap.width() / ratio
-        height = pixmap.height() / ratio
-        painter.save()
-        painter.drawPixmap(
-            QPoint(
-                rect.left() + round((rect.width() - width) / 2),
-                rect.top() + round((rect.height() - height) / 2),
-            ),
-            pixmap,
+        option = QStyleOptionHeader()
+        self.initStyleOption(option)
+        option.rect = rect
+        option.section = logicalIndex
+        option.text = self._header_text(logicalIndex)
+        option.textAlignment = (
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
+        option.icon = QIcon()
+        option.sortIndicator = QStyleOptionHeader.SortIndicator.None_
+        option.state &= ~QStyle.StateFlag.State_Sunken
+        if self._hover_section == logicalIndex:
+            option.state |= QStyle.StateFlag.State_MouseOver
+        else:
+            option.state &= ~QStyle.StateFlag.State_MouseOver
+        self.style().drawControl(
+            QStyle.ControlElement.CE_Header, option, painter, self
+        )
+        painter.save()
+        self._paint_sort_chevron(painter, rect, logicalIndex)
         painter.restore()
+
+    def mouseMoveEvent(self, event: Any) -> None:
+        section = self.logicalIndexAt(event.position().toPoint())
+        if section != self._hover_section:
+            self._hover_section = section
+            self.viewport().update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: Any) -> None:
+        if self._hover_section != -1:
+            self._hover_section = -1
+            self.viewport().update()
+        super().leaveEvent(event)
 
 
 class CenteredDialog(QDialog):
@@ -2652,26 +2958,15 @@ class ProfileAppsDelegate(QStyledItemDelegate):
             CHECK_BOX_SIZE,
             CHECK_BOX_SIZE,
         )
-        opt = QStyleOptionViewItem(option)
-        opt.rect = box
-        if index.data(self.excluded_role):
-            opt.state &= ~QStyle.StateFlag.State_Enabled
-        else:
-            opt.state |= QStyle.StateFlag.State_Enabled
-        checked = (
-            index.data(Qt.ItemDataRole.CheckStateRole)
-            == Qt.CheckState.Checked
-        )
-        opt.state |= (
-            QStyle.StateFlag.State_On
-            if checked
-            else QStyle.StateFlag.State_Off
-        )
-        self.view.style().drawPrimitive(
-            QStyle.PrimitiveElement.PE_IndicatorItemViewItemCheck,
-            opt,
+        paint_check_box(
             painter,
-            self.view,
+            box,
+            checked=(
+                index.data(Qt.ItemDataRole.CheckStateRole)
+                == Qt.CheckState.Checked
+            ),
+            hovered=self.hover_row == index.row(),
+            enabled=not bool(index.data(self.excluded_role)),
         )
 
     def _paint_name(
@@ -2726,14 +3021,8 @@ class ProfileAppsDelegate(QStyledItemDelegate):
             else self.check_column
         )
         if checked and index.column() == first_column:
-            painter.fillRect(
-                QRect(
-                    option.rect.left(),
-                    option.rect.top(),
-                    2,
-                    option.rect.height(),
-                ),
-                QColor(theme.ACCENT),
+            paint_selection_strip(
+                painter, self.view, option, index, self.checked_role
             )
 
         if index.column() == self.check_column:
@@ -2870,7 +3159,7 @@ class CheckableTable(QTableView):
         self._icon_prewarm_timer = QTimer(self)
         self._icon_prewarm_timer.setInterval(ICON_PREWARM_INTERVAL_MS)
         self._icon_prewarm_timer.timeout.connect(self._prewarm_icons_step)
-        self.empty_label = QLabel(self.viewport())
+        self.empty_label = EmptyStateLabel(self.viewport())
         self.empty_label.setObjectName("emptyState")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.setWordWrap(True)
@@ -3050,13 +3339,28 @@ class CheckableTable(QTableView):
         if self._on_column_widths is not None:
             self._column_save_timer.start()
 
+    def _align_scrollbars_now(self) -> None:
+        align_table_scrollbars(self)
+
+    def _schedule_scrollbar_align(self) -> None:
+        align_table_scrollbars(self)
+        # QAbstractScrollArea пересобирает контейнеры скроллбаров уже после
+        # resize/show, поэтому повторяем выравнивание на следующем тике.
+        QTimer.singleShot(0, self, self._align_scrollbars_now)
+
+    def updateGeometries(self) -> None:
+        super().updateGeometries()
+        self._schedule_scrollbar_align()
+
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
+        self._schedule_scrollbar_align()
         self._place_empty_label()
         self.schedule_icon_prewarm()
 
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
+        self._schedule_scrollbar_align()
         if not self._shown_fit_done:
             self._shown_fit_done = True
             if not self._columns_user_resized:
@@ -5004,23 +5308,15 @@ class AppItemDelegate(QStyledItemDelegate):
             CHECK_BOX_SIZE,
         )
 
-        opt = QStyleOptionViewItem(option)
-        opt.rect = box
-        opt.state |= QStyle.StateFlag.State_Enabled
-        checked = (
-            index.data(Qt.ItemDataRole.CheckStateRole)
-            == Qt.CheckState.Checked
-        )
-        opt.state |= (
-            QStyle.StateFlag.State_On
-            if checked
-            else QStyle.StateFlag.State_Off
-        )
-        self.view.style().drawPrimitive(
-            QStyle.PrimitiveElement.PE_IndicatorItemViewItemCheck,
-            opt,
+        paint_check_box(
             painter,
-            self.view,
+            box,
+            checked=(
+                index.data(Qt.ItemDataRole.CheckStateRole)
+                == Qt.CheckState.Checked
+            ),
+            hovered=self.hover_row == index.row(),
+            enabled=not bool(index.data(BUSY_ROLE)),
         )
 
     def _paint_separator(
@@ -5135,13 +5431,9 @@ class AppItemDelegate(QStyledItemDelegate):
                 1 if self.view.isColumnHidden(COLUMN_CHECK) else COLUMN_CHECK
             )
             if index.column() == first_column:
-                strip = QRect(
-                    option.rect.left(),
-                    option.rect.top(),
-                    2,
-                    option.rect.height(),
+                paint_selection_strip(
+                    painter, self.view, option, index, SELECTED_ROLE
                 )
-                painter.fillRect(strip, QColor(theme.ACCENT))
 
         if index.column() == COLUMN_CHECK:
             self._paint_check_indicator(painter, option, index)
@@ -5245,7 +5537,7 @@ class AppTableView(QTableView):
         self.customContextMenuRequested.connect(self._on_context_menu)
         # Заглушка пустого списка или пустого результата поиска. Живёт поверх
         # viewport и не перехватывает мышь.
-        self.empty_label = QLabel(self.viewport())
+        self.empty_label = EmptyStateLabel(self.viewport())
         self.empty_label.setObjectName("emptyState")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.setWordWrap(True)
@@ -5300,13 +5592,26 @@ class AppTableView(QTableView):
     def _place_empty_label(self) -> None:
         self.empty_label.setGeometry(self.viewport().rect())
 
+    def _align_scrollbars_now(self) -> None:
+        align_table_scrollbars(self)
+
+    def _schedule_scrollbar_align(self) -> None:
+        align_table_scrollbars(self)
+        QTimer.singleShot(0, self, self._align_scrollbars_now)
+
+    def updateGeometries(self) -> None:
+        super().updateGeometries()
+        self._schedule_scrollbar_align()
+
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
+        self._schedule_scrollbar_align()
         self._place_empty_label()
         self.schedule_icon_prewarm()
 
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
+        self._schedule_scrollbar_align()
         self.schedule_icon_prewarm()
 
     def schedule_icon_prewarm(self) -> None:
@@ -5927,7 +6232,9 @@ class App(QMainWindow):
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.setFrameShape(QFrame.Shape.NoFrame)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(28)
+        self.table.verticalHeader().setDefaultSectionSize(
+            MAIN_TABLE_ROW_HEIGHT
+        )
         self.table.action_triggered.connect(self._on_row_action)
         self.table.row_toggled.connect(self._on_row_toggled)
         self.table.rows_dragged.connect(self._on_rows_dragged)
@@ -5942,6 +6249,7 @@ class App(QMainWindow):
         self.model.rename_finished.connect(self._on_rename_finished)
 
         header = self.table.horizontalHeader()
+        header.setFixedHeight(TABLE_HEADER_HEIGHT)
         # Все столбцы можно перетаскивать; стартовые ширины задаются
         # настройками или значениями по умолчанию.
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -5986,7 +6294,13 @@ class App(QMainWindow):
         # области строк/поверх таблицы, они не сжимают её и не закрывают
         # полосы прокрутки.
         self.table_card = TableCard(self.table, central)
-        layout.addWidget(self.table_card, 1)
+        table_row = QVBoxLayout()
+        table_row.setContentsMargins(
+            TABLE_SIDE_MARGIN, 0, TABLE_SIDE_MARGIN, 0
+        )
+        table_row.setSpacing(0)
+        table_row.addWidget(self.table_card)
+        layout.addLayout(table_row, 1)
         self.bottom_bar = self._build_bottom_bar()
         layout.addWidget(self.bottom_bar)
         self.busy_overlay = BusyOverlay(self.table.viewport())
@@ -6871,6 +7185,8 @@ class App(QMainWindow):
                 refresh()
         if hasattr(self, "table"):
             self.table.viewport().update()
+        for card in self.findChildren(TableCard):
+            card.update()
         self.update()
 
     # ---------------------------------------------------- события контроллера
@@ -8035,9 +8351,12 @@ class App(QMainWindow):
             and hasattr(top, "row")
             and hasattr(bottom, "row")
         ):
-            self._invalidate_rows(
-                range(top.row(), bottom.row() + 1)
-            )
+            # Соседние строки тоже перерисовываем: у полосы выделения
+            # меняются скруглённые концы на границе группы.
+            count = self.model.rowCount()
+            start = max(0, top.row() - 1)
+            end = min(count - 1, bottom.row() + 1)
+            self._invalidate_rows(range(start, end + 1))
         self._mark_state_changed(("check",))
         if not self.table.drag_active:
             self._schedule_counts_update()

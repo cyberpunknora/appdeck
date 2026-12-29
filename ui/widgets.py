@@ -283,11 +283,29 @@ class TableCard(QFrame):
         self.setObjectName("tableCard")
         self.table = table
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        # 1 px — под собственную рамку: таблица начинается на внутреннем
+        # контуре и не перекрывает линию, нарисованную карточкой.
+        layout.setContentsMargins(1, 1, 1, 1)
         layout.setSpacing(0)
         layout.addWidget(table)
         table.installEventFilter(self)
         self._apply_mask()
+
+    def paintEvent(self, _event: Any) -> None:
+        """Своя рамка с антиалиасингом: на скруглениях линия не тускнеет."""
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        radius = max(0.0, theme.RADIUS_CONTROL - 0.5)
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+        painter.fillPath(path, QColor(theme.SURFACE))
+        pen = QPen(QColor(theme.BORDER_STRONG), 1.2)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.drawPath(path)
+        painter.end()
 
     def _apply_mask(self) -> None:
         inner = self.table.rect()
