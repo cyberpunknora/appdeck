@@ -17,18 +17,23 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QTimer,
+    QVariantAnimation,
 )
 from PySide6.QtGui import (
     QColor,
+    QFont,
+    QFontMetrics,
     QIcon,
     QPainter,
     QPainterPath,
     QPalette,
     QPen,
+    QPixmap,
     QRegion,
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QAbstractItemView,
     QComboBox,
     QFrame,
     QGraphicsDropShadowEffect,
@@ -56,12 +61,14 @@ ROUND_BUTTON_SIZE = 30
 PLAQUE_PADDING = 3
 PLAQUE_HEIGHT = ROUND_BUTTON_SIZE + PLAQUE_PADDING * 2
 BUTTON_ICON_SIZE = 16
+HISTORY_BUTTON_SIZE = 26
+HISTORY_ICON_SIZE = 14
 # Высота кнопок капсулы профилей совпадает с кнопками второй строки.
 PROFILE_CHIP_HEIGHT = 34
 PROFILE_DOT_SIZE = 8
-FILTER_CHIP_SHADOW_BLUR = 10
-FILTER_CHIP_SHADOW_OFFSET_Y = 2
-FILTER_CHIP_SHADOW_ALPHA = 150
+FILTER_CHIP_SHADOW_BLUR = 18
+FILTER_CHIP_SHADOW_OFFSET_Y = 1
+FILTER_CHIP_SHADOW_ALPHA = 55
 FILTER_SCROLL_WHEEL_STEP = 96
 SUMMARY_COLUMN_WIDTH = 260
 SUMMARY_COLUMN_GAP = 24
@@ -73,18 +80,225 @@ BUSY_SPINNER_SWEEP = 280
 BUSY_SPINNER_STEP_DEG = 9
 BUSY_SPINNER_FRAME_MS = 16
 BUSY_OVERLAY_FADE_MS = 160
+HOVER_ICON_GROW = 2
+HOVER_ICON_MS = 110
+DIALOG_FADE_MS = 140
+MENU_FADE_MS = 90
+INFO_BAR_FADE_MS = 160
+TOGGLE_ANIM_MS = 120
 
 
-def round_icon_button(icon: QIcon, tooltip: str) -> QToolButton:
+def fade_in_window(widget: QWidget, duration: int = DIALOG_FADE_MS) -> None:
+    """Плавное появление окна/меню через нативную прозрачность (дёшево)."""
+
+    animation = getattr(widget, "_fade_in_animation", None)
+    if animation is None:
+        animation = QPropertyAnimation(widget, b"windowOpacity", widget)
+        widget._fade_in_animation = animation  # type: ignore[attr-defined]
+    animation.stop()
+    animation.setDuration(duration)
+    animation.setStartValue(0.0)
+    animation.setEndValue(1.0)
+    animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+    animation.start()
+
+
+def install_popup_fade(menu: QWidget, duration: int = MENU_FADE_MS) -> None:
+    """Один раз подключить плавное появление popup-меню."""
+
+    if menu.property("fadeInstalled"):
+        return
+    menu.setProperty("fadeInstalled", True)
+    menu.aboutToShow.connect(
+        lambda: QTimer.singleShot(0, lambda: fade_in_window(menu, duration))
+    )
+
+
+class HoverIconButton(QToolButton):
+    """Иконочная кнопка с плавным hover: подсветка и рост иконки.
+
+    QSS-фон для этих кнопок прозрачный, поэтому цвет подсветки рисуется
+    здесь: альфа интерполируется по прогрессу (поверх родителя получается
+    оттенок из той же палитры), а иконка масштабируется дробно в paintEvent
+    — без смены iconSize, шагов и дрожания. Анимация одна на кнопку и тикает
+    только во время перехода.
+    """
+
+    def __init__(
+        self,
+        tooltip: str = "",
+        parent: QWidget | None = None,
+        hover_radius: float = 15.0,
+    ) -> None:
+        super().__init__(parent)
+        self._icon_name = ""
+        self._icon_color = ""
+        self._icon_disabled: str | None = None
+        self._base_icon_size = BUTTON_ICON_SIZE
+        self._hover_radius = float(hover_radius)
+        self._pixmap: QPixmap | None = None
+        self._disabled_pixmap: QPixmap | None = None
+        self._hover_progress = 0.0
+        if tooltip:
+            self.setToolTip(tooltip)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self._hover_animation = QVariantAnimation(self)
+        self._hover_animation.setDuration(HOVER_ICON_MS)
+        self._hover_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._hover_animation.valueChanged.connect(self._on_hover_progress)
+
+    def set_hover_radius(self, radius: float) -> None:
+        self._hover_radius = float(radius)
+        self.update()
+
+    def set_tinted_icon(
+        self,
+        name: str,
+        color: str,
+        size: int = BUTTON_ICON_SIZE,
+        disabled_color: str | None = None,
+    ) -> None:
+        self._icon_name = name
+        self._icon_color = color
+        self._icon_disabled = disabled_color
+        self._base_icon_size = size
+        render = size + HOVER_ICON_GROW * 2
+        self._pixmap = icons.pixmap(name, color, render)
+        self._disabled_pixmap = (
+            icons.pixmap(name, disabled_color, render)
+            if disabled_color
+            else None
+        )
+        result = icons.icon(name, color, size)
+        if disabled_color:
+            result.addPixmap(
+                icons.pixmap(name, disabled_color, size),
+                QIcon.Mode.Disabled,
+            )
+        super().setIcon(result)
+        self.setIconSize(QSize(size, size))
+        self.update()
+
+    def set_icon_object(
+        self, icon: QIcon, size: int = BUTTON_ICON_SIZE
+    ) -> None:
+        self._icon_name = ""
+        self._base_icon_size = size
+        render = size + HOVER_ICON_GROW * 2
+        self._pixmap = icon.pixmap(QSize(render, render))
+        self._disabled_pixmap = None
+        super().setIcon(icon)
+        self.setIconSize(QSize(size, size))
+        self.update()
+
+    def setIcon(self, icon: QIcon) -> None:  # noqa: N802
+        if icon.isNull() and self._icon_name:
+            return
+        self._icon_name = ""
+        self._pixmap = icon.pixmap(
+            QSize(
+                self._base_icon_size + HOVER_ICON_GROW * 2,
+                self._base_icon_size + HOVER_ICON_GROW * 2,
+            )
+        )
+        self._disabled_pixmap = None
+        super().setIcon(icon)
+        self.update()
+
+    def paintEvent(self, _event: Any) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        progress = self._hover_progress if self.isEnabled() else 0.0
+        if progress > 0.001:
+            color = QColor(
+                theme.SURFACE_PRESSED
+                if self.isDown()
+                else theme.SURFACE_HOVER
+            )
+            color.setAlphaF(min(1.0, progress))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            radius = min(
+                self._hover_radius,
+                self.width() / 2.0,
+                self.height() / 2.0,
+            )
+            painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
+        pixmap = self._pixmap
+        if pixmap is not None and not pixmap.isNull():
+            if not self.isEnabled() and self._disabled_pixmap is not None:
+                pixmap = self._disabled_pixmap
+            base = max(1, self._base_icon_size)
+            scale = 1.0 + (HOVER_ICON_GROW / base) * progress
+            size = base * scale
+            target = QRectF(
+                (self.width() - size) / 2.0,
+                (self.height() - size) / 2.0,
+                size,
+                size,
+            )
+            painter.drawPixmap(
+                target, pixmap, QRectF(pixmap.rect())
+            )
+        painter.end()
+
+    def enterEvent(self, event: Any) -> None:
+        if self.isEnabled():
+            self._animate_hover(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: Any) -> None:
+        self._animate_hover(0.0)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event: Any) -> None:
+        super().mousePressEvent(event)
+        self.update()
+
+    def mouseReleaseEvent(self, event: Any) -> None:
+        super().mouseReleaseEvent(event)
+        self.update()
+
+    def changeEvent(self, event: Any) -> None:
+        if event.type() == QEvent.Type.EnabledChange:
+            if not self.isEnabled():
+                self._hover_progress = 0.0
+                self._hover_animation.stop()
+            self.update()
+        super().changeEvent(event)
+
+    def _animate_hover(self, target: float) -> None:
+        self._hover_animation.stop()
+        self._hover_animation.setStartValue(float(self._hover_progress))
+        self._hover_animation.setEndValue(float(target))
+        self._hover_animation.start()
+
+    def _on_hover_progress(self, value: Any) -> None:
+        self._hover_progress = float(value)
+        self.update()
+
+
+def round_icon_button(
+    icon: QIcon,
+    tooltip: str,
+    size: int = ROUND_BUTTON_SIZE,
+    icon_size: int = BUTTON_ICON_SIZE,
+    *,
+    icon_name: str = "",
+    icon_color: str = "",
+    disabled_color: str | None = None,
+) -> HoverIconButton:
     """Круглая кнопка только с иконкой: размеры и вид задаёт QSS."""
 
-    button = QToolButton()
+    button = HoverIconButton(tooltip, hover_radius=size / 2.0)
     button.setObjectName("roundIconButton")
-    button.setIcon(icon)
-    button.setIconSize(QSize(BUTTON_ICON_SIZE, BUTTON_ICON_SIZE))
-    button.setFixedSize(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
-    button.setToolTip(tooltip)
-    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    button.setFixedSize(size, size)
+    if icon_name:
+        button.set_tinted_icon(icon_name, icon_color, icon_size, disabled_color)
+    else:
+        button.set_icon_object(icon, icon_size)
     return button
 
 
@@ -107,6 +321,8 @@ class InfoBar(QFrame):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.dismiss)
+        self._fade_effect: QGraphicsOpacityEffect | None = None
+        self._fade_animation: QPropertyAnimation | None = None
         layout = QHBoxLayout(self)
         layout.setContentsMargins(16, 8, 8, 8)
         layout.setSpacing(8)
@@ -141,6 +357,7 @@ class InfoBar(QFrame):
         self._severity = severity
         self.label.setText(message)
         self.setVisible(True)
+        self._start_fade_in()
         self._timer.stop()
         if timeout_ms is None:
             timeout_ms = INFO_BAR_TIMEOUTS[severity]
@@ -149,7 +366,37 @@ class InfoBar(QFrame):
 
     def dismiss(self) -> None:
         self._timer.stop()
+        self._stop_fade()
         self.setVisible(False)
+
+    def _start_fade_in(self) -> None:
+        self._stop_fade()
+        effect = QGraphicsOpacityEffect(self)
+        effect.setOpacity(0.0)
+        self.setGraphicsEffect(effect)
+        animation = QPropertyAnimation(effect, b"opacity", self)
+        animation.setDuration(INFO_BAR_FADE_MS)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.finished.connect(self._finish_fade_in)
+        self._fade_effect = effect
+        self._fade_animation = animation
+        animation.start()
+
+    def _finish_fade_in(self) -> None:
+        if self._fade_effect is not None:
+            self.setGraphicsEffect(None)
+        self._fade_effect = None
+        self._fade_animation = None
+
+    def _stop_fade(self) -> None:
+        if self._fade_animation is not None:
+            self._fade_animation.stop()
+        if self._fade_effect is not None:
+            self.setGraphicsEffect(None)
+        self._fade_effect = None
+        self._fade_animation = None
 
     def paintEvent(self, event: Any) -> None:
         super().paintEvent(event)
@@ -169,40 +416,88 @@ class InfoBar(QFrame):
 
 
 class PivotTabBar(QTabBar):
-    """Пивоты-вкладки B2: подпись без фона и короткое подчёркивание акцентом."""
+    """Вкладки-чипы B2: скруглённые пилюли, выбранная — акцентом."""
 
-    INDICATOR_WIDTH = 14
-    INDICATOR_HEIGHT = 3
-    INDICATOR_BOTTOM = 4
+    CHIP_HEIGHT = 30
+    CHIP_GAP = 6
+    CHIP_PADDING = 12
+    CHIP_RADIUS = 15
 
-    def paintEvent(self, event: Any) -> None:
-        super().paintEvent(event)
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setDrawBase(False)
+        self.setExpanding(False)
+        self.setMouseTracking(True)
+        self._hover_index = -1
+
+    def _chip_font(self, selected: bool) -> QFont:
+        font = QFont(self.font())
+        font.setPointSizeF(9.5)
+        font.setWeight(
+            QFont.Weight.DemiBold if selected else QFont.Weight.Medium
+        )
+        return font
+
+    def tabSizeHint(self, index: int) -> QSize:
+        metrics = QFontMetrics(self._chip_font(False))
+        text = self.tabText(index)
+        width = (
+            metrics.horizontalAdvance(text)
+            + 2 * self.CHIP_PADDING
+            + self.CHIP_GAP
+        )
+        return QSize(width, self.CHIP_HEIGHT)
+
+    def mouseMoveEvent(self, event: Any) -> None:
+        index = self.tabAt(event.position().toPoint())
+        if index != self._hover_index:
+            self._hover_index = index
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: Any) -> None:
+        if self._hover_index != -1:
+            self._hover_index = -1
+            self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event: Any) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        # Тонкая линия под вкладками вместо рамки QTabWidget::pane.
-        painter.setPen(QPen(QColor(theme.BORDER), 1))
-        painter.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
-        index = self.currentIndex()
-        if index >= 0:
+        for index in range(self.count()):
             rect = self.tabRect(index)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(theme.ACCENT))
-            x = rect.center().x() - self.INDICATOR_WIDTH / 2
-            y = (
-                rect.bottom()
-                - self.INDICATOR_BOTTOM
-                - self.INDICATOR_HEIGHT
-                + 1
-            )
+            if rect.isEmpty():
+                continue
+            chip = QRectF(rect).adjusted(
+                0.0, 0.0, -float(self.CHIP_GAP), 0.0
+            ).adjusted(0.5, 0.5, -0.5, -0.5)
+            selected = index == self.currentIndex()
+            hovered = index == self._hover_index
+            if selected:
+                background = theme.SELECTION_BG
+                border = theme.ACCENT_BORDER
+                text_color = theme.TEXT
+            else:
+                background = (
+                    theme.SURFACE_HOVER if hovered else theme.SURFACE_ALT
+                )
+                border = (
+                    theme.ACCENT_BORDER if hovered else theme.BORDER_STRONG
+                )
+                text_color = theme.TEXT
+            painter.setPen(QPen(QColor(border), 1))
+            painter.setBrush(QColor(background))
             painter.drawRoundedRect(
-                QRectF(
-                    x,
-                    y,
-                    self.INDICATOR_WIDTH,
-                    self.INDICATOR_HEIGHT,
+                chip, self.CHIP_RADIUS, self.CHIP_RADIUS
+            )
+            painter.setFont(self._chip_font(selected))
+            painter.setPen(QColor(text_color))
+            painter.drawText(
+                chip.toRect(),
+                int(
+                    Qt.AlignmentFlag.AlignCenter
                 ),
-                1.5,
-                1.5,
+                self.tabText(index),
             )
         painter.end()
 
@@ -241,9 +536,9 @@ class ComboItemDelegate(QStyledItemDelegate):
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(theme.SURFACE_HOVER))
+            painter.setBrush(QColor(theme.MENU_HOVER))
             rect = QRectF(opt.rect).adjusted(0.0, 0.0, 0.0, 0.0)
-            painter.drawRoundedRect(rect, 6.0, 6.0)
+            painter.drawRoundedRect(rect, 9.0, 9.0)
             painter.restore()
         super().paint(painter, opt, index)
 
@@ -261,6 +556,20 @@ class StyledComboBox(QComboBox):
         self.setItemDelegate(ComboItemDelegate(self))
 
     def showPopup(self) -> None:
+        view = self.view()
+        container = view.window()
+        if container is not self:
+            # Готовим прозрачный контейнер ДО показа: иначе на Windows
+            # успевает отрисоваться чёрная подложка над и под списком.
+            container.setWindowFlags(
+                container.windowFlags()
+                | Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.NoDropShadowWindowHint
+            )
+            container.setAttribute(
+                Qt.WidgetAttribute.WA_TranslucentBackground, True
+            )
+            container.setAutoFillBackground(False)
         super().showPopup()
         view = self.view()
         view.setMouseTracking(True)
@@ -270,11 +579,12 @@ class StyledComboBox(QComboBox):
         container.setAttribute(
             Qt.WidgetAttribute.WA_TranslucentBackground, True
         )
+        container.setAutoFillBackground(False)
         self._apply_popup_mask(container)
 
     def _apply_popup_mask(self, container: QWidget) -> None:
         path = _rounded_rect_path(
-            container.rect(), theme.RADIUS_MD
+            container.rect(), theme.RADIUS_POPUP
         )
         if path.isEmpty():
             container.clearMask()
@@ -305,6 +615,24 @@ class ToggleSwitch(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self._knob = 1.0 if self.isChecked() else 0.0
+        self._toggle_animation = QVariantAnimation(self)
+        self._toggle_animation.setDuration(TOGGLE_ANIM_MS)
+        self._toggle_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._toggle_animation.valueChanged.connect(
+            self._on_toggle_progress
+        )
+        self.toggled.connect(self._animate_toggle)
+
+    def _animate_toggle(self, checked: bool) -> None:
+        self._toggle_animation.stop()
+        self._toggle_animation.setStartValue(float(self._knob))
+        self._toggle_animation.setEndValue(1.0 if checked else 0.0)
+        self._toggle_animation.start()
+
+    def _on_toggle_progress(self, value: Any) -> None:
+        self._knob = float(value)
+        self.update()
 
     def paintEvent(self, _event: Any) -> None:
         painter = QPainter(self)
@@ -335,11 +663,8 @@ class ToggleSwitch(QAbstractButton):
         painter.setPen(QPen(border, 1))
         painter.setBrush(track)
         painter.drawRoundedRect(rect, radius, radius)
-        knob_x = (
-            self.width() - TOGGLE_KNOB_INSET - TOGGLE_KNOB_SIZE
-            if checked
-            else TOGGLE_KNOB_INSET
-        )
+        knob_travel = self.width() - 2 * TOGGLE_KNOB_INSET - TOGGLE_KNOB_SIZE
+        knob_x = TOGGLE_KNOB_INSET + self._knob * knob_travel
         knob_top = (self.height() - TOGGLE_KNOB_SIZE) / 2
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(knob)
@@ -422,21 +747,16 @@ class SearchField(QFrame):
         self.edit.installEventFilter(self)
         layout.addWidget(self.edit, 1)
 
-        self.clear_button = QToolButton()
-        self.clear_button.setObjectName("searchClearButton")
-        self.clear_button.setIcon(
-            icons.icon(
-                "x",
-                theme.ICON_TEXT,
-                12,
-                disabled_color=theme.ICON_DISABLED,
-            )
+        self.clear_button = HoverIconButton(
+            tr("common.search_clear"), hover_radius=11.0
         )
-        self.clear_button.setIconSize(QSize(12, 12))
+        self.clear_button.setObjectName("searchClearButton")
+        self.clear_button.set_tinted_icon(
+            "x", theme.ICON_TEXT, 12, theme.ICON_DISABLED
+        )
         self.clear_button.setFixedSize(
             SEARCH_CLEAR_BUTTON_SIZE, SEARCH_CLEAR_BUTTON_SIZE
         )
-        self.clear_button.setToolTip(tr("common.search_clear"))
         self.clear_button.setAccessibleName(tr("common.search_clear"))
         self.clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clear_button.setVisible(False)
@@ -457,13 +777,8 @@ class SearchField(QFrame):
         self.icon_label.setPixmap(
             icons.pixmap("search", theme.ICON_MUTED, 14)
         )
-        self.clear_button.setIcon(
-            icons.icon(
-                "x",
-                theme.ICON_TEXT,
-                12,
-                disabled_color=theme.ICON_DISABLED,
-            )
+        self.clear_button.set_tinted_icon(
+            "x", theme.ICON_TEXT, 12, theme.ICON_DISABLED
         )
 
     def clear(self) -> None:
@@ -536,6 +851,30 @@ def _rounded_rect_path(rect: Any, radius: float) -> QPainterPath:
     return path
 
 
+def _top_rounded_path(rect: Any, radius: float) -> QPainterPath:
+    """Прямоугольник со скруглёнными только верхними углами (маска заголовка)."""
+
+    path = QPainterPath()
+    width = float(rect.width())
+    height = float(rect.height())
+    if width <= 0 or height <= 0:
+        return path
+    x0, y0 = float(rect.x()), float(rect.y())
+    x1, y1 = x0 + width, y0 + height
+    r = min(float(radius), width / 2.0, height / 2.0)
+    if r <= 0:
+        path.addRect(x0, y0, width, height)
+        return path
+    path.moveTo(x0, y1)
+    path.lineTo(x0, y0 + r)
+    path.arcTo(QRectF(x0, y0, 2 * r, 2 * r), 180, -90)
+    path.lineTo(x1 - r, y0)
+    path.arcTo(QRectF(x1 - 2 * r, y0, 2 * r, 2 * r), 90, -90)
+    path.lineTo(x1, y1)
+    path.closeSubpath()
+    return path
+
+
 class TableCard(QFrame):
     """Скруглённая карточка таблицы: рамка и клип содержимого по радиусу.
 
@@ -557,6 +896,12 @@ class TableCard(QFrame):
         layout.setSpacing(0)
         layout.addWidget(table)
         table.installEventFilter(self)
+        header_getter = getattr(table, "horizontalHeader", None)
+        self._header = (
+            header_getter() if callable(header_getter) else None
+        )
+        if self._header is not None:
+            self._header.installEventFilter(self)
         self._apply_mask()
 
     def paintEvent(self, _event: Any) -> None:
@@ -565,7 +910,7 @@ class TableCard(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        radius = max(0.0, theme.RADIUS_CONTROL - 0.5)
+        radius = max(0.0, theme.RADIUS_LG - 0.5)
         path = QPainterPath()
         path.addRoundedRect(rect, radius, radius)
         painter.fillPath(path, QColor(theme.SURFACE))
@@ -577,7 +922,7 @@ class TableCard(QFrame):
 
     def _apply_mask(self) -> None:
         inner = self.table.rect()
-        radius = max(0, theme.RADIUS_CONTROL - 1)
+        radius = max(0, theme.RADIUS_LG - 1)
         path = _rounded_rect_path(inner, radius)
         if path.isEmpty():
             self.table.clearMask()
@@ -585,11 +930,20 @@ class TableCard(QFrame):
             self.table.setMask(
                 QRegion(path.toFillPolygon().toPolygon())
             )
+        header = getattr(self, "_header", None)
+        if header is not None:
+            header_path = _top_rounded_path(header.rect(), radius)
+            if header_path.isEmpty():
+                header.clearMask()
+            else:
+                header.setMask(
+                    QRegion(header_path.toFillPolygon().toPolygon())
+                )
 
     def eventFilter(self, watched: Any, event: Any) -> bool:
-        if watched is self.table and event.type() in (
-            QEvent.Type.Resize,
-            QEvent.Type.Show,
+        if watched in (self.table, getattr(self, "_header", None)) and (
+            event.type()
+            in (QEvent.Type.Resize, QEvent.Type.Show)
         ):
             self._apply_mask()
         return super().eventFilter(watched, event)
@@ -610,9 +964,13 @@ class IconPlaque(QFrame):
         self,
         buttons: list[QToolButton],
         parent: QWidget | None = None,
+        button_size: int = ROUND_BUTTON_SIZE,
+        icon_size: int = BUTTON_ICON_SIZE,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("iconPlaque")
+        compact = button_size != ROUND_BUTTON_SIZE
+        self.setProperty("compact", compact)
         self.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
@@ -624,10 +982,14 @@ class IconPlaque(QFrame):
         self.buttons = buttons
         for button in buttons:
             button.setObjectName("roundIconButton")
-            button.setFixedSize(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
+            button.setProperty("compact", compact)
+            if isinstance(button, HoverIconButton):
+                button.set_hover_radius(button_size / 2.0)
+            button.setIconSize(QSize(icon_size, icon_size))
+            button.setFixedSize(button_size, button_size)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             layout.addWidget(button)
-        self.setFixedHeight(PLAQUE_HEIGHT)
+        self.setFixedHeight(button_size + PLAQUE_PADDING * 2)
 
 
 class ProfileChip(QPushButton):
@@ -1005,6 +1367,203 @@ class SummaryColumn(QFrame):
         if 0 <= row < len(self._item_targets):
             return self._item_targets[row]
         return None
+
+
+class HotkeyKeys(QWidget):
+    """Сочетание клавиш как ряд отдельных «клавиш»-капсул."""
+
+    def __init__(
+        self, sequence: str, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self.sequence = sequence
+        self.setObjectName("hotkeyKeys")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+        parts = sequence.split("+") if "+" in sequence else [sequence]
+        for index, part in enumerate(parts):
+            if index:
+                plus = QLabel("+")
+                plus.setObjectName("hotkeyPlus")
+                plus.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                layout.addWidget(plus)
+            key = QLabel(part)
+            key.setObjectName("hotkeyKey")
+            key.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            key.setMinimumHeight(22)
+            layout.addWidget(key)
+        layout.addStretch(0)
+
+
+LOG_TIME_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+LOG_LEVEL_ROLE = int(Qt.ItemDataRole.UserRole) + 2
+
+
+class LogEntryDelegate(QStyledItemDelegate):
+    """Строка современного журнала: точка уровня, время и сообщение."""
+
+    ROW_HEIGHT = 28
+    DOT_SIZE = 6
+    TIME_WIDTH = 58
+    LEFT_PAD = 12
+
+    def sizeHint(self, option: Any, index: Any) -> QSize:
+        return QSize(0, self.ROW_HEIGHT)
+
+    def paint(self, painter: QPainter, option: Any, index: Any) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(option.rect).adjusted(4.0, 1.5, -4.0, -1.5)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        if hovered:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.SURFACE_HOVER))
+            painter.drawRoundedRect(rect, 7.0, 7.0)
+        level = str(index.data(LOG_LEVEL_ROLE) or "info")
+        if level == "error":
+            level_color = theme.DANGER
+        elif level == "warning":
+            level_color = theme.WARNING
+        elif level == "success":
+            level_color = theme.SUCCESS
+        else:
+            level_color = theme.ICON_MUTED
+        center_y = rect.center().y()
+        dot_x = rect.left() + self.LEFT_PAD
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(level_color))
+        painter.drawEllipse(
+            QRectF(
+                dot_x,
+                center_y - self.DOT_SIZE / 2.0,
+                self.DOT_SIZE,
+                self.DOT_SIZE,
+            )
+        )
+        time_font = QFont(option.font)
+        time_font.setPointSizeF(8.5)
+        time_font.setFamily(theme.MONO_FAMILY.split(",")[0].strip('"'))
+        painter.setFont(time_font)
+        painter.setPen(QColor(theme.TEXT_MUTED))
+        time_rect = QRectF(
+            dot_x + self.DOT_SIZE + 8.0,
+            rect.top(),
+            self.TIME_WIDTH,
+            rect.height(),
+        )
+        painter.drawText(
+            time_rect,
+            int(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            ),
+            str(index.data(LOG_TIME_ROLE) or ""),
+        )
+        message_font = QFont(option.font)
+        message_font.setPointSizeF(9.5)
+        painter.setFont(message_font)
+        painter.setPen(QColor(level_color if level != "info" else theme.TEXT))
+        message_left = time_rect.right() + 6.0
+        message_rect = QRectF(
+            message_left,
+            rect.top(),
+            max(10.0, rect.right() - message_left - 6.0),
+            rect.height(),
+        )
+        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        metrics = QFontMetrics(message_font)
+        painter.drawText(
+            message_rect,
+            int(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            ),
+            metrics.elidedText(
+                text, Qt.TextElideMode.ElideRight, int(message_rect.width())
+            ),
+        )
+        painter.restore()
+
+
+class LogView(QListWidget):
+    """Журнал главного окна: список строк с hover-подсветкой и заглушкой."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("logView")
+        self.setSelectionMode(
+            QAbstractItemView.SelectionMode.NoSelection
+        )
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setMouseTracking(True)
+        self.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setVerticalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
+        )
+        self.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.setUniformItemSizes(True)
+        self.setItemDelegate(LogEntryDelegate(self))
+        self._placeholder = ""
+
+    def set_placeholder(self, text: str) -> None:
+        self._placeholder = text
+        self.viewport().update()
+
+    def clear_entries(self, placeholder: str = "") -> None:
+        self.clear()
+        self.set_placeholder(placeholder)
+
+    def _add_row(self, timestamp: str, message: str, level: str) -> None:
+        item = QListWidgetItem(message)
+        item.setData(LOG_TIME_ROLE, timestamp)
+        item.setData(LOG_LEVEL_ROLE, level)
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        self.addItem(item)
+
+    def set_entries(
+        self, entries: list[tuple[str, str, str]], placeholder: str = ""
+    ) -> None:
+        self.clear()
+        self.set_placeholder(placeholder)
+        for timestamp, message, level in entries:
+            self._add_row(timestamp, message, level)
+        self.scrollToBottom()
+
+    def append_entry(
+        self, timestamp: str, message: str, level: str
+    ) -> None:
+        self._placeholder = ""
+        self._add_row(timestamp, message, level)
+        self.scrollToBottom()
+
+    def toPlainText(self) -> str:
+        lines: list[str] = []
+        for row in range(self.count()):
+            item = self.item(row)
+            if item is None:
+                continue
+            lines.append(
+                f"[{item.data(LOG_TIME_ROLE)}] {item.text()}"
+            )
+        return "\n".join(lines)
+
+    def paintEvent(self, event: Any) -> None:
+        super().paintEvent(event)
+        if self.count() == 0 and self._placeholder:
+            painter = QPainter(self.viewport())
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            font = QFont(self.font())
+            font.setPointSizeF(9.5)
+            painter.setFont(font)
+            painter.setPen(QColor(theme.TEXT_DISABLED))
+            painter.drawText(
+                self.viewport().rect(),
+                int(Qt.AlignmentFlag.AlignCenter),
+                self._placeholder,
+            )
+            painter.end()
 
 
 class BusyOverlay(QWidget):

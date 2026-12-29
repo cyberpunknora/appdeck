@@ -31,6 +31,7 @@ RADIUS_SM = 6
 RADIUS_MD = 10
 RADIUS_LG = 12
 RADIUS_XL = 16
+RADIUS_POPUP = 14
 RADIUS_CONTROL = 18
 RADIUS_PILL = 999
 FONT_FAMILY = '"Inter", "Segoe UI Variable Text", "Segoe UI", sans-serif'
@@ -48,25 +49,27 @@ _BASE: dict[str, dict[str, str]] = {
     "light": {
         "page": "#e8e6e2",
         "bg": "#f6f5f3",
-        "surface": "#fcfcfb",
-        "surface_solid": "#ffffff",
-        "surface_alt": "#f0eeea",
-        "surface_hover": "#e9e6e1",
-        "surface_pressed": "#dedad4",
-        "border": "#dcd8d1",
-        "border_strong": "#bcb7af",
+        "surface": "#fbfaf8",
+        "surface_solid": "#fffdfb",
+        "surface_alt": "#f0ede8",
+        "surface_hover": "#eae7e2",
+        "surface_pressed": "#e0dcd6",
+        "border": "#e0dcd6",
+        "border_strong": "#d2cdc6",
         "text": "#1b1a18",
-        "text_muted": "#5d5b56",
-        "text_disabled": "#8c8982",
-        "selection_bg": "#ded9d1",
-        "hover_row": "#f0ede8",
-        "grid": "#eae7e2",
-        "success": "#4a7357",
+        "text_muted": "#64615c",
+        "text_disabled": "#94908a",
+        "selection_bg": "#e6e2dc",
+        "hover_row": "#eeebe6",
+        "icon_hover_bg": "#e3dfd9",
+        "menu_hover": "#e6e2dc",
+        "grid": "#ece9e4",
+        "success": "#52765d",
         "success_soft": "#edf2ee",
-        "danger": "#a24b40",
-        "danger_soft": "#f5ecea",
-        "warning": "#8c6a2f",
-        "favorite": "#8c6a2f",
+        "danger": "#a45145",
+        "danger_soft": "#f6ecea",
+        "warning": "#8c6a34",
+        "favorite": "#8c6a34",
         "shadow": "#000000",
         "white": "#ffffff",
     },
@@ -79,12 +82,14 @@ _BASE: dict[str, dict[str, str]] = {
         "surface_hover": "#202021",
         "surface_pressed": "#272728",
         "border": "#2c2c2d",
-        "border_strong": "#474748",
+        "border_strong": "#363637",
         "text": "#f0f0f0",
         "text_muted": "#a3a3a4",
         "text_disabled": "#6e6e6f",
         "selection_bg": "#272728",
-        "hover_row": "#1b1b1c",
+        "hover_row": "#222224",
+        "icon_hover_bg": "#2e2e30",
+        "menu_hover": "#2b2b2d",
         "grid": "#212122",
         "success": "#8fae96",
         "success_soft": "#252f27",
@@ -101,43 +106,43 @@ _BASE: dict[str, dict[str, str]] = {
 _ACCENTS: dict[str, dict[str, dict[str, str]]] = {
     "light": {
         "mono": {
-            "accent": "#3b3936",
-            "accent_hover": "#504d49",
-            "accent_pressed": "#2c2a28",
-            "accent_soft": "#efeeed",
-            "accent_border": "#c8c6c2",
+            "accent": "#4f4c48",
+            "accent_hover": "#615d58",
+            "accent_pressed": "#3e3b38",
+            "accent_soft": "#efeeec",
+            "accent_border": "#cdc9c3",
             "on_accent": "#fbfbfa",
         },
         "copper": {
             "accent": "#945f42",
             "accent_hover": "#805138",
             "accent_pressed": "#6c432d",
-            "accent_soft": "#f2ece7",
-            "accent_border": "#d7c4b8",
+            "accent_soft": "#f3ede8",
+            "accent_border": "#d9c8bd",
             "on_accent": "#ffffff",
         },
         "brass": {
-            "accent": "#826a3a",
-            "accent_hover": "#6f5a30",
-            "accent_pressed": "#5c4a27",
-            "accent_soft": "#f0ede5",
-            "accent_border": "#d3c8b4",
+            "accent": "#806c42",
+            "accent_hover": "#6d5b36",
+            "accent_pressed": "#5a4a2b",
+            "accent_soft": "#f2efe7",
+            "accent_border": "#d6ccb9",
             "on_accent": "#ffffff",
         },
         "plum": {
-            "accent": "#775a6c",
-            "accent_hover": "#654b5b",
-            "accent_pressed": "#533d4b",
-            "accent_soft": "#efeaec",
-            "accent_border": "#cfc1ca",
+            "accent": "#775d70",
+            "accent_hover": "#654e5f",
+            "accent_pressed": "#533f4e",
+            "accent_soft": "#f1ecef",
+            "accent_border": "#d5c7d1",
             "on_accent": "#ffffff",
         },
         "sage": {
-            "accent": "#526b5b",
-            "accent_hover": "#44594c",
-            "accent_pressed": "#36483d",
-            "accent_soft": "#eaeeea",
-            "accent_border": "#c0cbc3",
+            "accent": "#566d5e",
+            "accent_hover": "#485c4f",
+            "accent_pressed": "#3a4a40",
+            "accent_soft": "#edf0ed",
+            "accent_border": "#c8d2cb",
             "on_accent": "#ffffff",
         },
     },
@@ -238,6 +243,7 @@ RUNNING_TEXT = ""
 ICON_DANGER = ""
 ICON_RENAME = ""
 ICON_HOVER_BG = ""
+MENU_HOVER = ""
 PROFILE_ACCENT = ""
 PROFILE_ERROR = ""
 TOKENS: dict[str, str] = {}
@@ -255,6 +261,7 @@ def _apply_tokens(mode: str, accent: str) -> None:
     global DANGER, WARNING, FAVORITE, ICON_TEXT, ICON_MUTED, ICON_DISABLED
     global ICON_FAVORITE, ICON_HIDDEN, ICON_LOCK, ICON_ADMIN, ICON_RUNNING
     global RUNNING_TEXT, ICON_DANGER, ICON_RENAME, ICON_HOVER_BG
+    global MENU_HOVER
     global PROFILE_ACCENT, PROFILE_ERROR, TOKENS
 
     base = _BASE[mode]
@@ -310,7 +317,8 @@ def _apply_tokens(mode: str, accent: str) -> None:
     RUNNING_TEXT = SUCCESS
     ICON_DANGER = DANGER
     ICON_RENAME = ACCENT
-    ICON_HOVER_BG = SURFACE_HOVER
+    ICON_HOVER_BG = base.get("icon_hover_bg", SURFACE_HOVER)
+    MENU_HOVER = base.get("menu_hover", SURFACE_HOVER)
 
     PROFILE_ACCENT = ACCENT
     PROFILE_ERROR = DANGER
@@ -336,6 +344,8 @@ def _apply_tokens(mode: str, accent: str) -> None:
         "on_accent": ON_ACCENT,
         "selection_bg": SELECTION_BG,
         "hover_row": HOVER_ROW_BG,
+        "icon_hover_bg": ICON_HOVER_BG,
+        "menu_hover": MENU_HOVER,
         "grid": GRID_LINE,
         "success": SUCCESS,
         "danger": DANGER,
@@ -356,6 +366,7 @@ def _apply_tokens(mode: str, accent: str) -> None:
         "radius_md": f"{RADIUS_MD}px",
         "radius_lg": f"{RADIUS_LG}px",
         "radius_xl": f"{RADIUS_XL}px",
+        "radius_popup": f"{RADIUS_POPUP}px",
         "radius_control": f"{RADIUS_CONTROL}px",
         "radius_pill": f"{RADIUS_PILL}px",
     }
@@ -533,7 +544,7 @@ QSS = """
         padding-left: 10px;
     }
     QMenu::item:selected {
-        background: %(surface_hover)s;
+        background: %(menu_hover)s;
         color: %(text)s;
     }
     QMenu::item:disabled {
@@ -610,14 +621,14 @@ QSS = """
     QToolButton#searchClearButton {
         background: transparent;
         border: none;
-        border-radius: 12px;
+        border-radius: 11px;
         padding: 0;
     }
     QToolButton#searchClearButton:hover {
-        background: %(surface_hover)s;
+        background: transparent;
     }
     QToolButton#searchClearButton:pressed {
-        background: %(surface_pressed)s;
+        background: transparent;
     }
     QToolButton#searchClearButton:disabled {
         background: transparent;
@@ -629,10 +640,10 @@ QSS = """
         padding: 0;
     }
     QToolButton#searchAddButton:hover {
-        background: %(surface_hover)s;
+        background: transparent;
     }
     QToolButton#searchAddButton:pressed {
-        background: %(surface_pressed)s;
+        background: transparent;
     }
     QToolButton#searchAddButton:disabled {
         background: transparent;
@@ -663,6 +674,9 @@ QSS = """
         background: %(surface)s;
         border: 1px solid %(border_strong)s;
         border-radius: 12px;
+    }
+    QFrame#dialogCard[soft="true"] {
+        border: 1px solid %(border)s;
     }
     QFrame#infoBar {
         background: %(surface_solid)s;
@@ -705,17 +719,23 @@ QSS = """
         border: none;
         border-radius: %(radius_control)s;
     }
+    QFrame#iconPlaque[compact="true"] {
+        border-radius: 16px;
+    }
     QToolButton#roundIconButton {
         background: transparent;
         border: none;
         border-radius: 15px;
         padding: 0;
     }
+    QToolButton#roundIconButton[compact="true"] {
+        border-radius: 13px;
+    }
     QToolButton#roundIconButton:hover {
-        background: %(surface_hover)s;
+        background: transparent;
     }
     QToolButton#roundIconButton:pressed {
-        background: %(surface_pressed)s;
+        background: transparent;
     }
     QToolButton#roundIconButton:disabled {
         background: transparent;
@@ -729,11 +749,11 @@ QSS = """
     }
     QToolButton#settingsButton:hover, QToolButton#helpButton:hover,
     QToolButton#bugButton:hover {
-        background: %(surface_hover)s;
+        background: transparent;
     }
     QToolButton#settingsButton:pressed, QToolButton#helpButton:pressed,
     QToolButton#bugButton:pressed {
-        background: %(surface_pressed)s;
+        background: transparent;
     }
     QToolButton#settingsButton:disabled, QToolButton#helpButton:disabled,
     QToolButton#bugButton:disabled {
@@ -748,23 +768,12 @@ QSS = """
         background: transparent;
         top: 0px;
     }
-    QTabWidget#settingsTabs QTabBar {
+    QTabBar#settingsTabBar {
         background: transparent;
     }
-    QTabBar::tab {
+    QTabWidget#settingsTabs QTabBar::tab {
         background: transparent;
         border: none;
-        padding: 7px 8px 11px 8px;
-        margin-right: 2px;
-        color: %(text_muted)s;
-        font-weight: 600;
-        font-size: 9.5pt;
-    }
-    QTabBar::tab:hover {
-        color: %(text)s;
-    }
-    QTabBar::tab:selected {
-        color: %(text)s;
     }
     QLabel#settingsHeading {
         font-weight: 600;
@@ -856,6 +865,7 @@ QSS = """
         color: %(text)s;
         font-size: 11pt;
         font-weight: 600;
+        spacing: 8px;
     }
     QLabel#firstRunSourceHint {
         color: %(text_muted)s;
@@ -1122,56 +1132,83 @@ QSS = """
         font-size: 10.5pt;
         padding: 12px;
     }
-    QPlainTextEdit#logView {
+    QListWidget#logView, QPlainTextEdit#logView {
         background: %(surface_alt)s;
-        border: 1px solid %(border_strong)s;
-        border-radius: 12px;
-        padding: 8px;
-        color: %(text)s;
-        selection-background-color: %(accent_soft)s;
-        selection-color: %(text)s;
-    }
-    QPlainTextEdit#logView:focus {
-        border-color: %(accent)s;
-    }
-    QTextBrowser#helpBrowser {
-        background: %(surface_alt)s;
-        border: 1px solid %(border_strong)s;
-        border-radius: 12px;
-        padding: 12px;
-        color: %(text)s;
-        selection-background-color: %(accent_soft)s;
-        selection-color: %(text)s;
-    }
-    QTextBrowser#helpBrowser:focus {
-        border-color: %(accent)s;
-    }
-    QListWidget#helpTopics {
-        background: %(surface_alt)s;
-        border: 1px solid %(border_strong)s;
+        border: none;
         border-radius: 12px;
         padding: 4px;
+        color: %(text)s;
+        outline: none;
+        selection-background-color: %(accent_soft)s;
+        selection-color: %(text)s;
+    }
+    QListWidget#logView::item {
+        border: none;
+        padding: 0;
+    }
+    QScrollArea#helpBrowser {
+        background: transparent;
+        border: none;
+    }
+    QScrollArea#helpBrowser > QWidget > QWidget,
+    QWidget#helpContentBody {
+        background: transparent;
+    }
+    QFrame#helpCard {
+        background: %(surface)s;
+        border: 1px solid %(border)s;
+        border-radius: 12px;
+    }
+    QLabel#helpPageTitle {
+        color: %(text)s;
+        font-size: 14pt;
+        font-weight: 600;
+    }
+    QLabel#helpCardTitle {
+        color: %(text)s;
+        font-size: 10.5pt;
+        font-weight: 600;
+    }
+    QLabel#helpCardBody {
+        color: %(text)s;
+        font-size: 10pt;
+    }
+    QListWidget#helpTopics {
+        background: transparent;
+        border: none;
+        padding: 0;
         outline: none;
         color: %(text)s;
     }
     QListWidget#helpTopics::item {
-        min-height: 30px;
-        padding: 0 8px;
-        border-radius: 6px;
+        min-height: 32px;
+        padding: 0 10px;
+        border-radius: 8px;
     }
     QListWidget#helpTopics::item:hover {
         background: %(surface_hover)s;
     }
     QListWidget#helpTopics::item:selected {
-        background: %(accent_soft)s;
-        color: %(accent)s;
+        background: %(selection_bg)s;
+        color: %(text)s;
         font-weight: 600;
     }
-    QLabel#hotkeyKeys {
+    QWidget#hotkeyKeys {
+        background: transparent;
+    }
+    QLabel#hotkeyKey {
+        background: %(surface_alt)s;
+        border: 1px solid %(border_strong)s;
+        border-radius: 5px;
+        padding: 1px 6px;
         font-family: %(mono)s;
-        font-size: 9pt;
+        font-size: 8.5pt;
         font-weight: 600;
-        color: %(accent)s;
+        color: %(text)s;
+    }
+    QLabel#hotkeyPlus {
+        color: %(text_disabled)s;
+        font-size: 8.5pt;
     }
     QLabel#hotkeyDescription {
         color: %(text)s;
@@ -1415,7 +1452,7 @@ QSS = """
     QFrame#tableCard {
         background: transparent;
         border: none;
-        border-radius: %(radius_control)s;
+        border-radius: %(radius_lg)s;
     }
     QTableView {
         background: %(surface)s;
@@ -1505,23 +1542,23 @@ QSS = """
         background: %(surface_solid)s;
         color: %(text)s;
         border: 1px solid %(border_strong)s;
-        border-radius: 10px;
-        padding: 4px;
+        border-radius: %(radius_popup)s;
+        padding: 5px;
         outline: none;
-        selection-background-color: %(surface_hover)s;
+        selection-background-color: %(menu_hover)s;
         selection-color: %(text)s;
     }
     QComboBox QAbstractItemView::item {
         min-height: 28px;
-        padding: 0 8px;
-        border-radius: 6px;
+        padding: 0 10px;
+        border-radius: 9px;
         color: %(text)s;
     }
     QComboBox QAbstractItemView::item:hover,
     QComboBox QAbstractItemView::item:selected {
         background: transparent;
         color: %(text)s;
-        border-radius: 6px;
+        border-radius: 9px;
     }
     QComboBoxPrivateContainer {
         background: transparent;

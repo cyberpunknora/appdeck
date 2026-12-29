@@ -20,7 +20,7 @@ common.table.header.path	Path
 common.table.header.window	Window
 common.sort_hint	Sort
 common.file.read_failed	Failed to read {path}: {error}
-common.file.read_not_object	{path}: expected a JSON object
+common.file.read_not_object	Could not read {path}: the file is damaged
 common.file.save_failed	Failed to save {path}: {error}
 app.window_title	App Opener
 app.table.header.status	Status
@@ -38,7 +38,7 @@ app.empty.list_empty	The application list is empty.\nClick “Refresh list”.
 app.top.undo	Undo (Ctrl+Z)
 app.top.redo	Redo (Ctrl+Y)
 app.search.placeholder	Search: name, path, process…
-app.search.tooltip	Search (Ctrl+F): name, original name, path, process.\nOperators: is:running, is:favorite, is:hidden, is:system.\nClear (Esc).
+app.search.tooltip	Search (Ctrl+F): name, path, process.\nNarrow results: is:running, is:favorite, is:hidden, is:system.\nClear (Esc).
 app.add.tooltip	Add application
 app.add.menu.manual	Manually…
 app.add.menu.running	From running…
@@ -57,7 +57,7 @@ app.filters.chip.protected	Protected
 app.filters.chip.admin	Administrator
 app.filters.chip.hidden	Hidden
 app.profiles.create	Create profile
-app.profiles.chip.tooltip	Profile “{name}”: launch; right-click to edit, duplicate, delete
+app.profiles.chip.tooltip	Profile “{name}”: launch; right-click to edit, duplicate, create a shortcut or delete
 app.profiles.chip.accessible	Profile “{name}”
 app.selection.caption	Selected:
 app.selection.count_tooltip	Selected: {count}
@@ -77,23 +77,23 @@ app.stop.tooltip.none	Check running applications
 app.stop.tooltip.one	Close: {count} application
 app.stop.tooltip.few	Close: {count} applications
 app.stop.tooltip.many	Close: {count} applications
-app.log.error.details_state	Failed to save the bottom panel state
-app.log.error.filters_state	Failed to save the filter bar state
-app.log.error.active_filter	Failed to save the active filter
-app.log.error.sort	Failed to save sorting
-app.log.error.select_all	Failed to change the application selection
-app.log.error.clear_selection	Failed to clear the application selection
-app.log.error.status_mass	Failed to change application statuses
+app.log.error.details_state	Could not save the bottom panel settings
+app.log.error.filters_state	Could not save the filter settings
+app.log.error.active_filter	Could not save the selected filter
+app.log.error.sort	Could not save sorting
+app.log.error.select_all	Could not select applications
+app.log.error.clear_selection	Could not clear the selection
+app.log.error.status_mass	Could not change application statuses
 app.log.statuses_no_change	Statuses are already in the required state
 app.log.error.system_protected	Selected applications are protected by the system
-app.log.error.undo	Failed to undo the change
+app.log.error.undo	Could not undo the action
 app.log.undo_done	Change undone
-app.log.error.redo	Failed to redo the change
+app.log.error.redo	Could not redo the action
 app.log.redo_done	Change redone
-app.log.error.toggle_choice	Failed to change the application selection
-app.log.error.selection_save	Failed to save the application selection
-app.log.error.app_status	Failed to change the application status
-app.log.error.reset_name	{name}: failed to reset the name
+app.log.error.toggle_choice	Could not change application selection
+app.log.error.selection_save	Could not save the selection
+app.log.error.app_status	Could not change the application status
+app.log.error.reset_name	{name}: could not restore the original name
 app.log.name_reset	Name reset: {name}
 app.log.renamed	Renamed: {old} → {new}
 app.log.error.protected_unlock	{name}: protected by the system, cannot be removed
@@ -123,22 +123,22 @@ app.menu.selected_header	Selected applications: {count}
 app.mass.log.one	{label}: {count} application
 app.mass.log.few	{label}: {count} applications
 app.mass.log.many	{label}: {count} applications
-app.log.error.prefill	Failed to prefill the list from cache
-app.log.error.preview	Failed to preview the profile
-app.log.error.icons_warm	Failed to load icons
-app.log.error.live_plan	Failed to calculate the plan
-app.log.error.running_read	Failed to read running applications and windows
-app.log.error.unhandled	Unhandled error
-app.log.error.geometry	Failed to save the window size and position
-app.log.error.column_widths	Failed to save column widths
-app.log.error.dialog_size	Failed to save the dialog size
-app.log.error.small_columns	Failed to save table column widths
-app.log.error.reset_ui	Failed to reset the appearance
+app.log.error.prefill	Could not prepare the application list
+app.log.error.preview	Could not update the profile summary
+app.log.error.icons_warm	Could not load icons
+app.log.error.live_plan	Could not update the summary
+app.log.error.running_read	Could not get the list of running applications and windows
+app.log.error.unhandled	Unexpected error
+app.log.error.geometry	Could not remember the window size and position
+app.log.error.column_widths	Could not remember column widths
+app.log.error.dialog_size	Could not remember the dialog size
+app.log.error.small_columns	Could not remember table column widths
+app.log.error.reset_ui	Could not reset the appearance
 app.log.ui_reset	Appearance reset
-app.log.error.save_security	Failed to save security setting “{key}”
-app.log.error.save_setting	Failed to save setting “{key}”
+app.log.error.save_security	Could not save the protection setting
+app.log.error.save_setting	Could not save the setting
 app.dialog.remove_title	Remove from list
-app.dialog.remove_question	Remove “{name}” from the list?\n\nThe entry will be deleted from apps.json and the running application will be closed. Auto-discovery will not restore it: it can only be added back manually.
+app.dialog.remove_question	Remove “{name}” from the list?\n\nThe application will disappear from the list and will be closed if running. Automatic search will not bring it back: you can only add it manually again.
 app.dialog.add_title	Add application
 app.dialog.add_file_filter	Programs (*.exe)
 app.dialog.add_exists	“{name}” is already in the list.
@@ -159,8 +159,8 @@ app.result.already_running	Already running: {names}
 app.result.protected_skipped	Protected from closing: {names}
 app.result.no_changes	No changes
 app.result.errors_title	Errors
-app.result.awaiting_title	Awaiting confirmation
-app.result.awaiting_text	Not closed: they show a save dialog or closing tray applications is disabled in settings (close_tray_apps).\n\n{names}
+app.result.awaiting_title	Did not close automatically
+app.result.awaiting_text	These applications did not close: they may be showing a save dialog or not responding to the close request.\n\n{names}
 app.status_text.running	running
 app.status_text.hidden	hidden
 app.status_text.admin	as administrator
@@ -229,7 +229,7 @@ app.refresh_short.days.many	{days} days ago
 app.refresh.tooltip.unknown	Last update time is unknown
 app.refresh.tooltip.updated	Updated: {date}
 dialog.running.title	Add from running and windows
-dialog.running.hint	Processes and applications with open windows. Check rows or drag with the mouse. Already added items are dimmed and cannot be selected.
+dialog.running.hint	Applications that are running or have an open window. Tick the ones you need or drag across rows. Already added items are disabled.
 dialog.running.search_placeholder	Search running applications…
 dialog.running.count	Selected: {count}
 dialog.running.error_title	From running and windows
@@ -238,15 +238,15 @@ dialog.settings.title	Settings
 dialog.settings.heading	Interface
 dialog.settings.show_path	Show “Path” column
 dialog.settings.show_checkboxes	Show “Select” column
-dialog.settings.allow_protected	Allow closing system utilities and never_close_processes
-dialog.settings.allow_protected.tooltip	Removes protection from system utilities, consoles and processes from never_close_processes (including OpenCode). The App Opener process and PROTECTED_PROCESSES remain protected.
-dialog.settings.hint	Log and summary are in the bottom panel. Actions are in the context menu. Double-click a column border to fit its width.
+dialog.settings.allow_protected	Allow closing system tools and consoles
+dialog.settings.allow_protected.tooltip	System tools, command lines and some service programs are protected from closing by default. This option removes that protection; App Opener itself stays protected.
+dialog.settings.hint	Log and summary are in the bottom panel. Actions are in the right-click menu. Double-click a column border to fit its width.
 dialog.settings.reset_ui	Reset appearance
 dialog.settings.reset_ui.tooltip	Restore default column widths, window size, filter bar and dialog sizes
 dialog.settings.reset_ui.title	Reset appearance
-dialog.settings.reset_ui.question	Reset the appearance?\n\nColumn widths, window size, filter bar and dialog sizes will return to defaults. The application list, profiles and hidden applications will not change.
+dialog.settings.reset_ui.question	Reset the appearance?\n\nColumn widths, window size, the filter bar and dialog sizes will return to defaults. Applications, profiles and hidden items will stay as they are.
 dialog.settings.security.title	Security
-dialog.settings.security.question	Allow closing system utilities, consoles (cmd.exe, powershell.exe and others) and processes from never_close_processes, including OpenCode?\n\nThis weakens protection: they can be closed with STOP, a profile or from the list. The App Opener process and PROTECTED_PROCESSES remain protected.
+dialog.settings.security.question	Allow closing system tools and consoles (Command Prompt, PowerShell and others)?\n\nThey can be closed with STOP, a profile or the row menu. App Opener itself stays protected.
 dialog.profile.edit.title	Edit profile
 dialog.profile.edit.title_new	New profile
 dialog.profile.edit.color_tooltip	Choose profile color
@@ -295,13 +295,13 @@ summary.close.title	Will close
 summary.close.subtitle	By STOP button
 summary.close.empty	None of the selected applications are running
 summary.empty_selection	Nothing selected: nothing to launch.
-summary.security_notice	Protection weakened: closing system utilities, consoles and never_close_processes is allowed.
-controller.log.security_enabled	Protection disabled by setting: system utilities, consoles and never_close_processes can be closed
-controller.log.security_disabled	System protection enabled again: protected applications and never_close_processes cannot be closed
+summary.security_notice	Protection of system tools and consoles is off — they can be closed.
+controller.log.security_enabled	Protection of system tools and consoles is off — they can be closed
+controller.log.security_disabled	System protection is back on: system tools and consoles are not closed
 controller.profile.copy_suffix	 (copy)
 controller.profile.copy_suffix_number	 (copy {counter})
 controller.log.close_not_running	{name}: no longer running
-controller.log.close_awaiting	{name}: not closed — confirmation required (save dialog or tray)
+controller.log.close_awaiting	{name}: not closed — the application did not respond to the close request
 controller.log.close_forced	Force-closed: {name}
 controller.log.close_done	Closed: {name}
 controller.log.settings_write_failed	Failed to save settings in the background
@@ -333,23 +333,23 @@ controller.log.run_error	Launch error
 controller.log.stop_error	Close error
 controller.log.profile_error	Profile launch error
 app_control.launch.already_running	already running
-app_control.shell_error.file_not_found	file not found
-app_control.shell_error.path_not_found	path not found
-app_control.shell_error.cancelled_uac	cancelled in the UAC dialog or insufficient rights
-app_control.shell_error.file_busy	file is busy by another application
-app_control.shell_error.incomplete	operation not completed
-app_control.shell_error.dde_timeout	DDE timeout
-app_control.shell_error.dde_failed	DDE failure
-app_control.shell_error.dde_busy	DDE busy
-app_control.shell_error.no_default_app	no default application for the file
-app_control.shell_error.dll_missing	DLL not found
-app_control.shell_error.cancelled	launch cancelled in the UAC dialog
-app_control.shell_error.code	ShellExecute returned code {code}
+app_control.shell_error.file_not_found	application file not found
+app_control.shell_error.path_not_found	application folder not found
+app_control.shell_error.cancelled_uac	launch cancelled: administrator rights required
+app_control.shell_error.file_busy	the file is in use by another application
+app_control.shell_error.incomplete	Windows did not finish launching
+app_control.shell_error.dde_timeout	the application did not respond to the launch request
+app_control.shell_error.dde_failed	could not send the request to the application
+app_control.shell_error.dde_busy	the application is busy with another request
+app_control.shell_error.no_default_app	no default application for this file
+app_control.shell_error.dll_missing	a required system component is missing
+app_control.shell_error.cancelled	launch cancelled (no administrator rights)
+app_control.shell_error.code	Windows could not launch the application (code {code})
 app_control.launch.protected	protected process
 app_control.launch.file_not_found	file not found: {target}
 app_control.launch.admin_requested	administrator rights requested
-app_control.force.no_rights	{name}: no rights to close process {pid} (running as administrator?)
-app_control.force.failed	{name}: failed to terminate process {pid} (running as administrator?)
+app_control.force.no_rights	{name}: could not close — run App Opener as administrator
+app_control.force.failed	{name}: could not terminate the application
 app_control.close.protected_list	{name}: protected process
 app_control.close.protected	{name}: protected from closing
 app_control.close.remaining	{name}: processes not closed: {pids}
@@ -360,7 +360,7 @@ app_control.profile.missing	Not in list: {names}
 storage.read_settings_failed	Failed to read settings: {error}
 storage.save_settings_failed	Failed to save settings: {error}
 storage.profile_default_name	Profile
-discovery.error.pywin32	pywin32 is required. Install: .\.venv\Scripts\python.exe -m pip install pywin32
+discovery.error.pywin32	Could not start app search: a system component is missing. Please reinstall the application.
 discovery.log.shortcut_failed	Failed to read shortcut {path}: {error}
 discovery.log.apps_folder_failed	Failed to read shell:AppsFolder: {error}
 discovery.log.packages_failed	Failed to get the package list: {error}
@@ -465,25 +465,25 @@ tk.app.result.no_changes	No changes.
 tk.app.result.error_prefix	Error: {message}
 first_run.title	Welcome to App Opener
 first_run.subtitle	Choose where to look for installed applications. You can change this later in settings.
-first_run.source.shortcuts	Shortcuts
-first_run.source.shortcuts.hint	Start menu, desktop and taskbar
-first_run.source.registry	Registry
-first_run.source.registry.hint	App Paths and Uninstall entries
-first_run.source.uwp	Store apps (UWP)
-first_run.source.uwp.hint	installed from Microsoft Store
-first_run.source.portable	Portable applications
-first_run.source.portable.hint	folders with an uninstaller on disks — slowest
-first_run.note	Manual entries from apps.json are always loaded.
+first_run.source.shortcuts	Shortcuts and Start menu
+first_run.source.shortcuts.hint	programs in the Start menu, on the desktop and taskbar
+first_run.source.registry	Installed programs
+first_run.source.registry.hint	programs installed on this PC
+first_run.source.uwp	Microsoft Store apps
+first_run.source.uwp.hint	applications installed from Microsoft Store
+first_run.source.portable	Portable apps
+first_run.source.portable.hint	programs in separate folders on drives — takes longer to search
+first_run.note	Manually added applications always stay in the list.
 first_run.start	Start
-dialog.settings.scan.heading	Scanning
+dialog.settings.scan.heading	Finding applications
 dialog.settings.scan_source.shortcuts	Shortcuts: Start menu, desktop and taskbar
-dialog.settings.scan_source.registry	Registry: App Paths and Uninstall entries
-dialog.settings.scan_source.uwp	Store apps (UWP): installed from Microsoft Store
-dialog.settings.scan_source.portable	Portable applications: folders with an uninstaller on disks — slowest
-dialog.settings.scan.hint	Manual entries from apps.json are always loaded. Changes apply on the next list refresh.
+dialog.settings.scan_source.registry	Installed programs
+dialog.settings.scan_source.uwp	Microsoft Store apps
+dialog.settings.scan_source.portable	Portable apps: separate folders on drives — takes longer to search
+dialog.settings.scan.hint	Manually added applications always stay in the list. Changes apply on the next list refresh.
 app.log.error.save_scan_sources	Failed to save scan sources
 app.busy.loading	Loading applications…
-app.busy.scan	Scanning sources…
+app.busy.scan	Finding applications…
 app.busy.refresh	Refreshing list…
 app.busy.run	Launching selected applications…
 app.busy.stop	Closing selected applications…
@@ -491,25 +491,25 @@ app.busy.profile	Launching profile…
 first_run.back	Back
 first_run.next	Next
 first_run.welcome.subtitle	All installed applications in one list: check the ones you need and launch them with one button.
-first_run.welcome.point1	Check the applications you need in the list.
-first_run.welcome.point2	Click “START” — only selected applications will launch.
-first_run.welcome.point3	“STOP” closes only checked running applications.
-first_run.welcome.point4	Profiles launch a prepared set of applications with one click.
+first_run.welcome.point1	Tick the applications you need in the list.
+first_run.welcome.point2	Press START — only selected applications will launch.
+first_run.welcome.point3	STOP closes only selected running applications.
+first_run.welcome.point4	Profiles launch a ready set of applications in one click.
 first_run.appearance.title	Language and theme
 first_run.appearance.subtitle	Choose how the application looks. You can change this later in settings.
 first_run.appearance.language	Language
 first_run.appearance.theme	Theme
-first_run.appearance.note	The light theme will be added in a future update — your choice will be saved.
+first_run.appearance.note	You can change the language and theme at any time in settings.
 first_run.language.ru	Русский
 first_run.language.ru.hint	Russian interface language
 first_run.language.en	English
 first_run.language.en.hint	English interface language
 first_run.theme.dark	Dark
-first_run.theme.dark.hint	as now
+first_run.theme.dark.hint	dark appearance
 first_run.theme.light	Light
-first_run.theme.light.hint	available later
-first_run.sources.title	Application sources
-first_run.sources.subtitle	Choose where to look for installed applications. You can change this later in settings.
+first_run.theme.light.hint	light appearance
+first_run.sources.title	Where to find applications
+first_run.sources.subtitle	Choose where to get the list of installed applications. You can change this later in settings.
 app.busy.icons	Loading icons… {done} of {total}
 app.busy.icons.none	Loading icons…
 app.log.error.save_language	Failed to save the interface language
@@ -526,7 +526,7 @@ dialog.help.title	Help
 dialog.help.hotkeys_heading	Keyboard shortcuts
 dialog.help.hotkeys_hint	Shortcuts work in the main window; in dialogs, Enter confirms, Esc closes the window, and F5 refreshes the list.
 dialog.settings.hotkeys.heading	Keyboard shortcuts
-dialog.settings.hotkeys.hint	A fixed set: reassigning shortcuts is not supported yet.
+dialog.settings.hotkeys.hint	Keyboard shortcuts for quick work with the main window.
 hotkeys.undo	Undo the last change
 hotkeys.redo	Redo the undone change
 hotkeys.search	Focus the search field
@@ -541,7 +541,7 @@ hotkeys.settings	Open settings
 hotkeys.locked	Toggle the current row's lock
 hotkeys.hidden	Hide or show the current row
 hotkeys.admin	Toggle running as administrator
-hotkeys.remove	Remove the current manual entry
+hotkeys.remove	Remove the manually added application
 dialog.settings.appearance.heading	Appearance
 dialog.settings.theme.label	Theme
 dialog.settings.theme.system	System
@@ -556,35 +556,35 @@ dialog.settings.accent.sage	Sage
 dialog.settings.appearance.hint	Theme and accent apply immediately.
 dialog.settings.tab.general	General
 dialog.settings.tab.appearance	Appearance
-dialog.settings.tab.scan	Scanning
+dialog.settings.tab.scan	Finding apps
 dialog.settings.tab.security	Security
 dialog.settings.tab.hotkeys	Keyboard shortcuts
 dialog.settings.tab.tray	Tray and notifications
 dialog.settings.tab.about	About
 dialog.settings.tray.heading	Tray and notifications
-dialog.settings.tray.hint	Minimize to tray, the global hotkey and notifications will arrive in one of the upcoming updates.
+dialog.settings.tray.hint	Minimizing to the tray and notifications are coming soon.
 dialog.settings.about.heading	App Opener
-dialog.settings.about.version	Version 1.0 · preview
-dialog.settings.about.description	Windows learning app: lists installed applications, launches and closes only the selected ones, supports profiles and process protection.
-dialog.settings.about.stack	Python · PySide6 (Qt) · psutil · pywin32
-dialog.settings.security.heading	Process protection
+dialog.settings.about.version	Version 1.0
+dialog.settings.about.description	Shows installed applications, launches and closes only selected ones, and supports profiles and app protection.
+dialog.settings.about.stack	Works on Windows 10 and 11
+dialog.settings.security.heading	App protection
 dialog.help.topic.getting_started.title	Getting started
-dialog.help.topic.getting_started.body	App Opener lists installed applications. Check the ones you need and press START — only the checked applications are launched. STOP closes only the checked running applications.\n\nFirst run\nThe wizard offers to choose language, theme and scan sources. You can change them later in settings.\n\nSelecting applications\n• Click a row or the square on the left to toggle a check.\n• Drag the mouse to check or uncheck a group of rows.\n• The selected counter and START/STOP buttons update immediately.\n\nLaunching and closing\nSTART is disabled until something is checked. STOP touches only checked running applications; protected applications and system utilities are not closed without explicit permission.
+dialog.help.topic.getting_started.body	App Opener shows installed applications as a list. Tick the ones you need and press START — only selected applications will launch. STOP closes only selected running applications.\n\nFirst run\nOn first launch you can choose the language, theme and where to look for applications. You can change all of this later in settings.\n\nSelecting applications\n• Click a row or the box on the left to toggle the mark.\n• Drag across rows to select or clear a group.\n• The “Selected” counter and START/STOP buttons update instantly.\n\nStarting and closing\nSTART is inactive while nothing is selected. STOP only affects selected running applications; system tools and consoles are not closed by default.
 dialog.help.topic.main.title	Main window
-dialog.help.topic.main.body	The main window has a top search and actions bar, the applications table, and the bottom log and summary panel.\n\nSearch and filters\n• Search matches name, original name, path and processes.\n• Operators is:running, is:favorite, is:hidden, is:system narrow the list.\n• Filter chips switch quick categories; “Filters” shows or hides the chip bar.\n\nSorting and columns\n• Click a header to sort by the column; click again to reverse.\n• Double-click a header border to fit the column to its contents.\n• “Path” and “Select” columns can be hidden in settings.\n\nRow and menu\nThe “•••” button on the hovered row opens actions for that row only; right-click on a checked row applies actions to all checked rows. The menu has launch and close, favorite, hide, lock, run as administrator, rename, open folder, remove manual entry and clear selection.\n\nLog and summary\nThe bottom panel opens “Log” and “Summary” tabs: the log stores session events, the summary shows what will open and close before an action.
+dialog.help.topic.main.body	The main window consists of a top search and action bar, the application table and a bottom log and summary panel.\n\nSearch and filters\n• Search covers name, original name, path and processes.\n• Queries is:running, is:favorite, is:hidden, is:system narrow the list.\n• Filter chips switch quick categories; the Filters button shows or hides the chip bar.\n\nSorting and columns\n• Click a header to sort by that column; click again to reverse.\n• Double-click a header border to fit the column width to its contents.\n• The Path and Selection columns can be hidden in settings.\n\nRow and menu\nThe “•••” button on the hovered row opens actions for that row only; right-clicking a selected row applies actions to all selected rows. The menu contains launch and close, favorites, hiding, close protection, run as administrator, rename, open folder, removal of manually added applications and clearing the selection.\n\nLog and summary\nThe bottom panel opens the Log and Summary tabs: the log keeps events of the current session, and the summary shows what will open and close before an action.
 dialog.help.topic.profiles.title	Profiles
-dialog.help.topic.profiles.body	A profile is a set of applications to launch plus a closing rule. Profiles sit in the second row and run on click.\n\nCreating and editing\n“Create profile” opens the editor: name, color, launch list and close list. An application cannot be in both launch and close lists.\n\nClosing modes\n• “Close nothing” — launch only.\n• “Close selected” — close listed applications.\n• “All others” — close everything running except profile applications.\n• “All except selected” — close everything except the exception list.\n\nSystem protection always applies; profiles ignore the user lock. Right-click a profile capsule to edit, duplicate or delete; deletion asks for confirmation.
+dialog.help.topic.profiles.body	A profile is a set of applications to launch plus a closing rule. Profiles live in the second row of the window and launch with a click on the capsule.\n\nCreating and editing\nThe Create profile button opens the editor: name, color, launch list and close list. An application cannot be in both lists at once.\n\nClosing modes\n• Do not close anything — launch only.\n• Close selected — close the listed applications.\n• All others — close everything running except profile applications.\n• All except selected — close everything except the exceptions list.\n\nSystem protection always applies and is not disabled by profiles. Right-click a capsule to edit, duplicate, create a desktop shortcut or delete; deletion requires confirmation.
 dialog.help.topic.security.title	Process protection
-dialog.help.topic.security.body	App Opener closes only managed applications from the list. Its own process and critical PROTECTED_PROCESSES are always protected.\n\nRow lock\n“Lock” protects an application from closing in the main table; toggle it in the menu or with Ctrl+L. Profiles ignore the user lock.\n\nSystem protection\nConsoles (cmd.exe, powershell.exe, pwsh.exe, Windows Terminal), administrative utilities and processes from never_close_processes in apps.json are not closed by default, but are visible and can be launched.\n\nRemoving protection\nThe “Security” setting asks for confirmation when enabled and applies to STOP, rows and profiles. The App Opener process and PROTECTED_PROCESSES are never closed.\n\nHidden applications\nHidden applications do not participate in bulk START, STOP or the live plan unless selected explicitly, for example by a profile.
+dialog.help.topic.security.body	App Opener closes only applications from its own list. The app itself and critical system processes are always protected.\n\nRow protection\nThe Protect from closing item prevents closing an application in the main table; toggle it in the menu or with Ctrl+L. Profiles ignore this protection.\n\nSystem protection\nCommand Prompt, PowerShell, Windows Terminal, system tools and some service programs are not closed by default, but they remain visible in the list and can be launched.\n\nRemoving protection\nIn settings, on the Protection tab, you can allow closing system tools and consoles — confirmation is required. App Opener itself always stays protected.\n\nHidden applications\nHidden applications do not take part in bulk START and STOP until selected explicitly, for example by a profile.
 dialog.help.topic.settings.title	Settings and appearance
-dialog.help.topic.settings.body	Settings open with the gear button or Ctrl+, and are split into tabs.\n\nTabs\n• “General” — language, “Path” and “Select” columns, hints.\n• “Appearance” — theme (system, dark, light) and accent.\n• “Scanning” — application discovery sources.\n• “Security” — removing system protection.\n• “Keyboard shortcuts” — shortcuts list.\n• “Tray and notifications” — upcoming features.\n• “About” — application details.\n\nAppearance\nTheme and accent apply immediately. Five accents: Mono, Copper, Brass, Plum, Sage; the light theme is warm, the dark theme is near-black.\n\nScanning\nApplications are found via Start menu, desktop and taskbar shortcuts, registry (App Paths and Uninstall), Microsoft Store apps and portable folders. Manual entries from apps.json are always loaded; source changes apply on the next list refresh.\n\nReset appearance\nThe “Reset appearance” button restores column widths, window size, filter bar state and dialog sizes; the application list, profiles and statuses do not change.
+dialog.help.topic.settings.body	Settings open with the gear button or Ctrl+, and are split into tabs.\n\nTabs\n• General — language, Path and Selection columns.\n• Appearance — theme and accent.\n• Finding apps — where to look for applications.\n• Protection — system tools and console protection.\n• Tray and notifications — coming soon.\n• About — application info.\n\nAppearance\nTheme and accent apply immediately. Five accents: Mono, Copper, Brass, Plum, Sage; the light theme is warm, the dark theme is almost black.\n\nFinding apps\nApplications are searched in the Start menu, desktop and taskbar, among installed programs, in Microsoft Store and in portable folders. Manually added applications always stay in the list; source changes apply on the next list refresh.\n\nReset appearance\nThe Reset appearance button returns column widths, window size, filter panel state and dialog sizes to defaults; applications, profiles and statuses stay unchanged.
 dialog.help.topic.hotkeys.title	Keyboard shortcuts
 app.details.log.clear	Clear
 app.bug.tooltip	Report a bug
 dialog.report.title	Report a bug
 dialog.report.type.label	Type
 dialog.report.type.bug	Bug
-dialog.report.type.feature	Feature request
+dialog.report.type.feature	Idea
 dialog.report.type.other	Other
 dialog.report.description.label	Description
 dialog.report.description.placeholder	What went wrong?
@@ -594,11 +594,11 @@ dialog.report.include_log	Include recent log lines
 dialog.report.include_system	Include app version and OS
 dialog.report.includes_none	The report will include only type, description and steps.
 dialog.report.includes_log	The last {count} log lines will be included.
-dialog.report.includes_system	App version, OS, Python and PySide6 will be included.
-dialog.report.includes_both	The last {count} log lines plus app version, OS, Python and PySide6 will be included.
+dialog.report.includes_system	The app version and system info will be added.
+dialog.report.includes_both	The last {count} log lines, app version and system info will be added.
 dialog.report.copy	Copy report
-dialog.report.github	Open GitHub issue
-dialog.report.github.unavailable	Repository URL is not configured yet
+dialog.report.github	Open on GitHub
+dialog.report.github.unavailable	The project page link is not set yet
 dialog.report.copied	Report copied to clipboard
 dialog.report.error.description	Please describe the problem.
 report.text.type	Type: {value}
@@ -607,3 +607,12 @@ report.text.steps	Steps to reproduce:\n{value}
 report.text.system	Application: {app}\nOS: {os}\nPython: {python} · PySide6: {pyside}
 report.text.log	Log (last {count} lines):\n{value}
 report.text.log_empty	Log is empty
+app.details.log.empty	The log is empty
+app.details.log.cleared	Log cleared
+app.profile.action.shortcut	Create desktop shortcut
+app.profile.shortcut.stub	A desktop shortcut for profile “{name}” is coming soon.
+dialog.running.loading	Loading the application list…
+dialog.report.freeform.label	Your message
+dialog.report.freeform.placeholder.feature	Describe your idea…
+dialog.report.freeform.placeholder.other	Describe what you want to share…
+dialog.report.error.message	Enter a message.

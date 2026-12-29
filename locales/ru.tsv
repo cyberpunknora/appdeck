@@ -20,7 +20,7 @@ common.table.header.path	Путь
 common.table.header.window	Окно
 common.sort_hint	Сортировать
 common.file.read_failed	Не удалось прочитать {path}: {error}
-common.file.read_not_object	{path}: ожидался JSON-объект
+common.file.read_not_object	Не удалось прочитать {path}: файл повреждён
 common.file.save_failed	Не удалось сохранить {path}: {error}
 app.window_title	App Opener
 app.table.header.status	Состояние
@@ -38,7 +38,7 @@ app.empty.list_empty	Список приложений пуст.\nНажмите
 app.top.undo	Отменить (Ctrl+Z)
 app.top.redo	Повторить (Ctrl+Y)
 app.search.placeholder	Поиск: имя, путь, процесс…
-app.search.tooltip	Поиск (Ctrl+F): имя, исходное имя, путь, процесс.\nОператоры: is:running, is:favorite, is:hidden, is:system.\nОчистить (Esc).
+app.search.tooltip	Поиск (Ctrl+F): название, путь, процесс.\nМожно уточнить: is:running, is:favorite, is:hidden, is:system.\nОчистить (Esc).
 app.add.tooltip	Добавить приложение
 app.add.menu.manual	Вручную…
 app.add.menu.running	Из запущенных…
@@ -57,7 +57,7 @@ app.filters.chip.protected	Защищённые
 app.filters.chip.admin	От администратора
 app.filters.chip.hidden	Скрытые
 app.profiles.create	Создать профиль
-app.profiles.chip.tooltip	Профиль «{name}»: запустить; ПКМ — редактировать, дублировать, удалить
+app.profiles.chip.tooltip	Профиль «{name}»: запустить; ПКМ — редактировать, дублировать, создать ярлык, удалить
 app.profiles.chip.accessible	Профиль «{name}»
 app.selection.caption	Выбрано:
 app.selection.count_tooltip	Выбрано: {count}
@@ -77,23 +77,23 @@ app.stop.tooltip.none	Отметьте запущенные приложения
 app.stop.tooltip.one	Закрыть: {count} приложение
 app.stop.tooltip.few	Закрыть: {count} приложения
 app.stop.tooltip.many	Закрыть: {count} приложений
-app.log.error.details_state	Не удалось сохранить состояние нижней панели
-app.log.error.filters_state	Не удалось сохранить состояние полосы фильтров
-app.log.error.active_filter	Не удалось сохранить активный фильтр
+app.log.error.details_state	Не удалось сохранить настройки нижней панели
+app.log.error.filters_state	Не удалось сохранить настройки фильтров
+app.log.error.active_filter	Не удалось сохранить выбранный фильтр
 app.log.error.sort	Не удалось сохранить сортировку
-app.log.error.select_all	Не удалось изменить выбор приложений
-app.log.error.clear_selection	Не удалось снять выбор приложений
+app.log.error.select_all	Не удалось выбрать приложения
+app.log.error.clear_selection	Не удалось снять выбор
 app.log.error.status_mass	Не удалось изменить статусы приложений
 app.log.statuses_no_change	Статусы уже в нужном состоянии
 app.log.error.system_protected	Выбранные приложения защищены системой
-app.log.error.undo	Не удалось отменить изменение
+app.log.error.undo	Не удалось отменить действие
 app.log.undo_done	Изменение отменено
-app.log.error.redo	Не удалось повторить изменение
+app.log.error.redo	Не удалось повторить действие
 app.log.redo_done	Изменение повторено
 app.log.error.toggle_choice	Не удалось изменить выбор приложения
-app.log.error.selection_save	Не удалось сохранить выбор приложений
+app.log.error.selection_save	Не удалось сохранить выбор
 app.log.error.app_status	Не удалось изменить статус приложения
-app.log.error.reset_name	{name}: не удалось сбросить название
+app.log.error.reset_name	{name}: не удалось вернуть исходное название
 app.log.name_reset	Название сброшено: {name}
 app.log.renamed	Переименовано: {old} → {new}
 app.log.error.protected_unlock	{name}: защищено системой, снять нельзя
@@ -123,22 +123,22 @@ app.menu.selected_header	Выбранные приложения: {count}
 app.mass.log.one	{label}: {count} приложение
 app.mass.log.few	{label}: {count} приложения
 app.mass.log.many	{label}: {count} приложений
-app.log.error.prefill	Ошибка предзаполнения списка из кэша
-app.log.error.preview	Ошибка предпросмотра профиля
-app.log.error.icons_warm	Ошибка загрузки иконок
-app.log.error.live_plan	Ошибка расчёта плана
-app.log.error.running_read	Ошибка чтения запущенных приложений и окон
-app.log.error.unhandled	Необработанная ошибка
-app.log.error.geometry	Не удалось сохранить размер и положение окна
-app.log.error.column_widths	Не удалось сохранить ширины колонок
-app.log.error.dialog_size	Не удалось сохранить размер диалога
-app.log.error.small_columns	Не удалось сохранить ширины колонок таблицы
+app.log.error.prefill	Не удалось подготовить список приложений
+app.log.error.preview	Не удалось обновить сводку профиля
+app.log.error.icons_warm	Не удалось загрузить значки
+app.log.error.live_plan	Не удалось обновить сводку
+app.log.error.running_read	Не удалось получить список запущенных приложений и окон
+app.log.error.unhandled	Непредвиденная ошибка
+app.log.error.geometry	Не удалось запомнить размер и положение окна
+app.log.error.column_widths	Не удалось запомнить ширины колонок
+app.log.error.dialog_size	Не удалось запомнить размер окна
+app.log.error.small_columns	Не удалось запомнить ширины колонок
 app.log.error.reset_ui	Не удалось сбросить оформление
 app.log.ui_reset	Оформление сброшено
-app.log.error.save_security	Не удалось сохранить настройку безопасности «{key}»
-app.log.error.save_setting	Не удалось сохранить настройку «{key}»
+app.log.error.save_security	Не удалось сохранить настройку защиты
+app.log.error.save_setting	Не удалось сохранить настройку
 app.dialog.remove_title	Удалить из списка
-app.dialog.remove_question	Удалить «{name}» из списка?\n\nЗапись будет удалена из apps.json, запущенное приложение — закрыто. Автопоиск её не вернёт: вернуть можно только вручную.
+app.dialog.remove_question	Удалить «{name}» из списка?\n\nПриложение исчезнет из списка, а запущенное — закроется. Автоматический поиск не вернёт его: добавить снова можно только вручную.
 app.dialog.add_title	Добавить приложение
 app.dialog.add_file_filter	Программы (*.exe)
 app.dialog.add_exists	«{name}» уже есть в списке.
@@ -159,8 +159,8 @@ app.result.already_running	Уже запущено: {names}
 app.result.protected_skipped	Защищено от закрытия: {names}
 app.result.no_changes	Изменений нет
 app.result.errors_title	Ошибки
-app.result.awaiting_title	Ожидают подтверждения
-app.result.awaiting_text	Не закрыты: показывают диалог сохранения или в настройках отключено закрытие приложений в трее (close_tray_apps).\n\n{names}
+app.result.awaiting_title	Не закрылись автоматически
+app.result.awaiting_text	Эти приложения не закрылись: возможно, они показывают диалог сохранения или не отвечают на запрос закрытия.\n\n{names}
 app.status_text.running	запущено
 app.status_text.hidden	скрыто
 app.status_text.admin	от администратора
@@ -229,7 +229,7 @@ app.refresh_short.days.many	{days} дней назад
 app.refresh.tooltip.unknown	Время обновления неизвестно
 app.refresh.tooltip.updated	Обновлено: {date}
 dialog.running.title	Добавить из запущенных и окон
-dialog.running.hint	Процессы и приложения с открытыми окнами. Отметьте нужные строки галочками или протяжкой мышью. Уже добавленные приглушены и не выбираются.
+dialog.running.hint	Приложения, которые сейчас запущены или открыли окно. Отметьте нужные галочками или протяжкой мышью. Уже добавленные недоступны для выбора.
 dialog.running.search_placeholder	Поиск запущенных приложений…
 dialog.running.count	Выбрано: {count}
 dialog.running.error_title	Из запущенных и окон
@@ -238,15 +238,15 @@ dialog.settings.title	Настройки
 dialog.settings.heading	Интерфейс
 dialog.settings.show_path	Показывать колонку «Путь»
 dialog.settings.show_checkboxes	Показывать колонку «Выбор»
-dialog.settings.allow_protected	Разрешить закрывать системные утилиты и процессы из never_close_processes
-dialog.settings.allow_protected.tooltip	Снимает защиту с системных утилит, консолей и процессов из never_close_processes (включая OpenCode). Процесс App Opener и PROTECTED_PROCESSES остаются под защитой.
-dialog.settings.hint	Журнал и сводка — в нижней панели. Действия — по ПКМ. Ширина колонки — двойной щелчок по границе.
+dialog.settings.allow_protected	Разрешить закрывать системные утилиты и консоли
+dialog.settings.allow_protected.tooltip	По умолчанию системные утилиты, командные строки и некоторые служебные программы защищены от закрытия. Настройка снимает эту защиту; само приложение App Opener остаётся защищённым.
+dialog.settings.hint	Журнал и сводка — в нижней панели. Действия — по правому клику. Ширина колонки меняется двойным щелчком по её границе.
 dialog.settings.reset_ui	Сбросить оформление
 dialog.settings.reset_ui.tooltip	Вернуть стандартные ширины колонок, размер окна, панель фильтров и размеры диалогов
 dialog.settings.reset_ui.title	Сбросить оформление
-dialog.settings.reset_ui.question	Сбросить оформление?\n\nШирины колонок, размер окна, панель фильтров и размеры диалогов вернутся к умолчаниям. Список приложений, профили и скрытые приложения не изменятся.
+dialog.settings.reset_ui.question	Сбросить оформление?\n\nШирины колонок, размер окна, панель фильтров и размеры диалогов вернутся к стандартным. Список приложений, профили и скрытые приложения не изменятся.
 dialog.settings.security.title	Безопасность
-dialog.settings.security.question	Разрешить закрывать системные утилиты, консоли (cmd.exe, powershell.exe и другие) и процессы из never_close_processes, включая OpenCode?\n\nЭто ослабит защиту: их можно будет закрыть кнопкой СТОП, профилем или из строки. Процесс App Opener и PROTECTED_PROCESSES остаются под защитой.
+dialog.settings.security.question	Разрешить закрывать системные утилиты и консоли (командную строку, PowerShell и другие)?\n\nИх можно будет закрыть кнопкой СТОП, профилем или через меню строки. Само приложение App Opener остаётся защищённым.
 dialog.profile.edit.title	Редактирование профиля
 dialog.profile.edit.title_new	Новый профиль
 dialog.profile.edit.color_tooltip	Выбрать цвет профиля
@@ -295,13 +295,13 @@ summary.close.title	Закроется
 summary.close.subtitle	По кнопке СТОП
 summary.close.empty	Среди выбранных нет запущенных
 summary.empty_selection	Ничего не выбрано: запускать нечего.
-summary.security_notice	Защита ослаблена: разрешено закрывать системные утилиты, консоли и процессы из never_close_processes.
-controller.log.security_enabled	Защита снята настройкой: можно закрывать системные утилиты, консоли и процессы из never_close_processes
-controller.log.security_disabled	Системная защита снова включена: защищённые приложения и процессы из never_close_processes не закрываются
+summary.security_notice	Защита системных утилит и консолей отключена — их можно закрывать.
+controller.log.security_enabled	Защита системных утилит и консолей отключена — их можно закрывать
+controller.log.security_disabled	Системная защита снова включена: системные утилиты и консоли не закрываются
 controller.profile.copy_suffix	 (копия)
 controller.profile.copy_suffix_number	 (копия {counter})
 controller.log.close_not_running	{name}: уже не запущено
-controller.log.close_awaiting	{name}: не закрыто — нужно подтверждение (диалог сохранения или трей)
+controller.log.close_awaiting	{name}: не закрыто — приложение не ответило на запрос закрытия
 controller.log.close_forced	Закрыто принудительно: {name}
 controller.log.close_done	Закрыто: {name}
 controller.log.settings_write_failed	Не удалось сохранить настройки в фоне
@@ -333,23 +333,23 @@ controller.log.run_error	Ошибка запуска
 controller.log.stop_error	Ошибка закрытия
 controller.log.profile_error	Ошибка запуска профиля
 app_control.launch.already_running	уже запущено
-app_control.shell_error.file_not_found	файл не найден
-app_control.shell_error.path_not_found	путь не найден
-app_control.shell_error.cancelled_uac	запуск отменён в окне UAC или нет прав
+app_control.shell_error.file_not_found	файл программы не найден
+app_control.shell_error.path_not_found	папка программы не найдена
+app_control.shell_error.cancelled_uac	запуск отменён: нужны права администратора
 app_control.shell_error.file_busy	файл занят другим приложением
-app_control.shell_error.incomplete	операция не завершена
-app_control.shell_error.dde_timeout	истекло время ожидания DDE
-app_control.shell_error.dde_failed	сбой DDE
-app_control.shell_error.dde_busy	DDE занят
-app_control.shell_error.no_default_app	для файла нет приложения по умолчанию
-app_control.shell_error.dll_missing	не найдена библиотека DLL
-app_control.shell_error.cancelled	запуск отменён в окне UAC
-app_control.shell_error.code	ShellExecute вернул код {code}
+app_control.shell_error.incomplete	Windows не завершила запуск
+app_control.shell_error.dde_timeout	приложение не ответило на запрос запуска
+app_control.shell_error.dde_failed	не удалось передать запрос приложению
+app_control.shell_error.dde_busy	приложение занято другим запросом
+app_control.shell_error.no_default_app	для файла не выбрано приложение по умолчанию
+app_control.shell_error.dll_missing	не найден системный компонент приложения
+app_control.shell_error.cancelled	запуск отменён (нет прав администратора)
+app_control.shell_error.code	Windows не смогла запустить приложение (код {code})
 app_control.launch.protected	защищённый процесс
 app_control.launch.file_not_found	файл не найден: {target}
 app_control.launch.admin_requested	запрошены права администратора
-app_control.force.no_rights	{name}: нет прав закрыть процесс {pid} (запущен от администратора?)
-app_control.force.failed	{name}: не удалось завершить процесс {pid} (запущен от администратора?)
+app_control.force.no_rights	{name}: не удалось закрыть — запустите App Opener от имени администратора
+app_control.force.failed	{name}: не удалось завершить работу приложения
 app_control.close.protected_list	{name}: защищённый процесс
 app_control.close.protected	{name}: защищено от закрытия
 app_control.close.remaining	{name}: процессы не закрыты: {pids}
@@ -360,7 +360,7 @@ app_control.profile.missing	Нет в списке: {names}
 storage.read_settings_failed	Не удалось прочитать настройки: {error}
 storage.save_settings_failed	Не удалось сохранить настройки: {error}
 storage.profile_default_name	Профиль
-discovery.error.pywin32	Нужен pywin32. Установка: .\.venv\Scripts\python.exe -m pip install pywin32
+discovery.error.pywin32	Не удалось запустить поиск приложений: не хватает системного компонента. Переустановите приложение.
 discovery.log.shortcut_failed	Не удалось прочитать ярлык {path}: {error}
 discovery.log.apps_folder_failed	Не удалось прочитать shell:AppsFolder: {error}
 discovery.log.packages_failed	Не удалось получить список пакетов: {error}
@@ -464,26 +464,26 @@ tk.app.result.awaiting_text	Эти приложения не закрыты: о�
 tk.app.result.no_changes	Изменений нет.
 tk.app.result.error_prefix	Ошибка: {message}
 first_run.title	Добро пожаловать в App Opener
-first_run.subtitle	Выберите, откуда искать установленные приложения. Это можно изменить позже в настройках.
-first_run.source.shortcuts	Ярлыки
-first_run.source.shortcuts.hint	меню «Пуск», рабочий стол и панель задач
-first_run.source.registry	Реестр
-first_run.source.registry.hint	записи App Paths и Uninstall
-first_run.source.uwp	Приложения Store (UWP)
-first_run.source.uwp.hint	установленные из Microsoft Store
-first_run.source.portable	Портативные приложения
-first_run.source.portable.hint	папки с деинсталлятором на дисках — дольше всего
-first_run.note	Ручные записи из apps.json загружаются всегда.
+first_run.subtitle	Выберите, где искать установленные приложения. Это можно изменить позже в настройках.
+first_run.source.shortcuts	Ярлыки и меню «Пуск»
+first_run.source.shortcuts.hint	программы в меню «Пуск», на рабочем столе и панели задач
+first_run.source.registry	Установленные программы
+first_run.source.registry.hint	программы, установленные в системе
+first_run.source.uwp	Приложения Microsoft Store
+first_run.source.uwp.hint	приложения, установленные из Microsoft Store
+first_run.source.portable	Портативные программы
+first_run.source.portable.hint	программы в отдельных папках на дисках — поиск занимает больше времени
+first_run.note	Приложения, добавленные вручную, всегда остаются в списке.
 first_run.start	Начать
-dialog.settings.scan.heading	Сканирование
+dialog.settings.scan.heading	Поиск приложений
 dialog.settings.scan_source.shortcuts	Ярлыки: меню «Пуск», рабочий стол и панель задач
-dialog.settings.scan_source.registry	Реестр: записи App Paths и Uninstall
-dialog.settings.scan_source.uwp	Приложения Store (UWP): установленные из Microsoft Store
-dialog.settings.scan_source.portable	Портативные приложения: папки с деинсталлятором на дисках — дольше всего
-dialog.settings.scan.hint	Ручные записи из apps.json загружаются всегда. Изменения применятся при следующем обновлении списка.
+dialog.settings.scan_source.registry	Установленные программы
+dialog.settings.scan_source.uwp	Приложения Microsoft Store
+dialog.settings.scan_source.portable	Портативные программы: отдельные папки на дисках — поиск занимает больше времени
+dialog.settings.scan.hint	Приложения, добавленные вручную, всегда остаются в списке. Изменения применятся при следующем обновлении списка.
 app.log.error.save_scan_sources	Не удалось сохранить источники сканирования
 app.busy.loading	Загрузка приложений…
-app.busy.scan	Сканирование источников…
+app.busy.scan	Поиск приложений…
 app.busy.refresh	Обновление списка…
 app.busy.run	Запуск выбранных приложений…
 app.busy.stop	Закрытие выбранных приложений…
@@ -491,25 +491,25 @@ app.busy.profile	Запуск профиля…
 first_run.back	Назад
 first_run.next	Далее
 first_run.welcome.subtitle	Все установленные приложения — в одном списке: отмечайте нужные и запускайте одной кнопкой.
-first_run.welcome.point1	Отметьте галочками нужные приложения в списке.
-first_run.welcome.point2	Нажмите «СТАРТ» — запустятся только выбранные.
+first_run.welcome.point1	Отмечайте нужные приложения галочками в списке.
+first_run.welcome.point2	Нажмите «СТАРТ» — запустятся только выбранные приложения.
 first_run.welcome.point3	«СТОП» закроет только отмеченные запущенные приложения.
 first_run.welcome.point4	Профили запускают готовый набор приложений одним кликом.
 first_run.appearance.title	Язык и тема
 first_run.appearance.subtitle	Выберите, как будет выглядеть приложение. Это можно изменить позже в настройках.
 first_run.appearance.language	Язык
 first_run.appearance.theme	Тема
-first_run.appearance.note	Светлая тема подключится позже — выбор уже сохранится.
+first_run.appearance.note	Язык и тему можно в любой момент изменить в настройках.
 first_run.language.ru	Русский
 first_run.language.ru.hint	русский язык интерфейса
 first_run.language.en	English
 first_run.language.en.hint	английский язык интерфейса
 first_run.theme.dark	Тёмная
-first_run.theme.dark.hint	как сейчас
+first_run.theme.dark.hint	тёмное оформление
 first_run.theme.light	Светлая
-first_run.theme.light.hint	подключится позже
-first_run.sources.title	Источники приложений
-first_run.sources.subtitle	Выберите, откуда искать установленные приложения. Это можно изменить позже в настройках.
+first_run.theme.light.hint	светлое оформление
+first_run.sources.title	Где искать приложения
+first_run.sources.subtitle	Выберите, откуда брать список установленных приложений. Это можно изменить позже в настройках.
 app.busy.icons	Загрузка значков… {done} из {total}
 app.busy.icons.none	Загрузка значков…
 app.log.error.save_language	Не удалось сохранить язык интерфейса
@@ -526,7 +526,7 @@ dialog.help.title	Справка
 dialog.help.hotkeys_heading	Горячие клавиши
 dialog.help.hotkeys_hint	Клавиши действуют в главном окне; в диалогах Enter подтверждает действие, Esc закрывает окно, а F5 обновляет список.
 dialog.settings.hotkeys.heading	Горячие клавиши
-dialog.settings.hotkeys.hint	Фиксированный набор: переназначение клавиш пока не поддерживается.
+dialog.settings.hotkeys.hint	Сочетания клавиш для быстрой работы с главным окном.
 hotkeys.undo	Отменить последнее изменение
 hotkeys.redo	Повторить отменённое изменение
 hotkeys.search	Перейти к полю поиска
@@ -541,7 +541,7 @@ hotkeys.settings	Открыть настройки
 hotkeys.locked	Переключить замок текущей строки
 hotkeys.hidden	Скрыть или показать текущую строку
 hotkeys.admin	Переключить запуск от администратора
-hotkeys.remove	Удалить ручную запись текущей строки
+hotkeys.remove	Удалить добавленное вручную приложение
 dialog.settings.appearance.heading	Внешний вид
 dialog.settings.theme.label	Тема
 dialog.settings.theme.system	Системная
@@ -556,35 +556,35 @@ dialog.settings.accent.sage	Шалфей
 dialog.settings.appearance.hint	Тема и акцент применяются сразу.
 dialog.settings.tab.general	Общие
 dialog.settings.tab.appearance	Внешний вид
-dialog.settings.tab.scan	Сканирование
+dialog.settings.tab.scan	Поиск приложений
 dialog.settings.tab.security	Защита
 dialog.settings.tab.hotkeys	Горячие клавиши
 dialog.settings.tab.tray	Трей и уведомления
 dialog.settings.tab.about	О программе
 dialog.settings.tray.heading	Трей и уведомления
-dialog.settings.tray.hint	Сворачивание в трей, глобальная горячая клавиша и уведомления появятся в одном из следующих обновлений.
+dialog.settings.tray.hint	Сворачивание в трей и уведомления скоро появятся.
 dialog.settings.about.heading	App Opener
-dialog.settings.about.version	Версия 1.0 · предварительная
-dialog.settings.about.description	Учебное Windows-приложение: показывает установленные приложения, запускает и закрывает только отмеченные, поддерживает профили и защиту процессов.
-dialog.settings.about.stack	Python · PySide6 (Qt) · psutil · pywin32
-dialog.settings.security.heading	Защита процессов
+dialog.settings.about.version	Версия 1.0
+dialog.settings.about.description	Показывает установленные приложения, запускает и закрывает только отмеченные, поддерживает профили и защиту приложений.
+dialog.settings.about.stack	Работает в Windows 10 и 11
+dialog.settings.security.heading	Защита приложений
 dialog.help.topic.getting_started.title	Начало работы
-dialog.help.topic.getting_started.body	App Opener показывает установленные приложения списком. Отметьте нужные и нажмите СТАРТ — запустятся только отмеченные приложения. Кнопка СТОП закрывает только отмеченные запущенные приложения.\n\nПервый запуск\nМастер предложит выбрать язык, тему и источники сканирования. Выбор можно изменить позже в настройках.\n\nВыбор приложений\n• Клик по строке или квадрату слева переключает отметку.\n• Протяжка мышью отмечает или снимает группу строк.\n• Счётчик «Выбрано» и кнопки СТАРТ/СТОП обновляются сразу.\n\nЗапуск и закрытие\nСТАРТ неактивен, пока ничего не отмечено. СТОП трогает только отмеченные запущенные приложения; защищённые приложения и системные утилиты не закрываются без отдельного разрешения.
+dialog.help.topic.getting_started.body	App Opener показывает установленные приложения списком. Отметьте нужные и нажмите СТАРТ — запустятся только отмеченные приложения. Кнопка СТОП закрывает только отмеченные запущенные приложения.\n\nПервый запуск\nПри первом запуске можно выбрать язык, тему и где искать приложения. Всё это можно изменить позже в настройках.\n\nВыбор приложений\n• Клик по строке или квадрату слева переключает отметку.\n• Протяжка мышью отмечает или снимает группу строк.\n• Счётчик «Выбрано» и кнопки СТАРТ/СТОП обновляются сразу.\n\nЗапуск и закрытие\nСТАРТ неактивен, пока ничего не отмечено. СТОП трогает только отмеченные запущенные приложения; системные утилиты и консоли по умолчанию не закрываются.
 dialog.help.topic.main.title	Главное окно
-dialog.help.topic.main.body	Главное окно состоит из верхней панели поиска и действий, таблицы приложений и нижней панели журнала и сводки.\n\nПоиск и фильтры\n• Поиск идёт по названию, исходному имени, пути и процессам.\n• Операторы is:running, is:favorite, is:hidden, is:system сужают список.\n• Чипы фильтров переключают быстрые категории; «Фильтры» показывают или скрывают полосу чипов.\n\nСортировка и колонки\n• Клик по заголовку сортирует по колонке, повторный клик меняет направление.\n• Двойной клик по границе заголовка подгоняет ширину колонки под содержимое.\n• Колонки «Путь» и «Выбор» скрываются в настройках.\n\nСтрока и меню\nКнопка «•••» у строки под курсором открывает действия только для неё; правый клик по отмеченной строке применяет действия ко всем отмеченным. В меню — запуск и закрытие, избранное, скрытие, замок, запуск от администратора, переименование, открытие папки, удаление ручной записи и снятие выбора.\n\nЖурнал и сводка\nНижняя панель раскрывает вкладки «Журнал» и «Сводка»: журнал хранит события сеанса, сводка показывает, что откроется и закроется перед действием.
+dialog.help.topic.main.body	Главное окно состоит из верхней панели поиска и действий, таблицы приложений и нижней панели журнала и сводки.\n\nПоиск и фильтры\n• Поиск идёт по названию, исходному имени, пути и процессам.\n• Запросы is:running, is:favorite, is:hidden, is:system сужают список.\n• Чипы фильтров переключают быстрые категории; кнопка «Фильтры» показывает или скрывает полосу чипов.\n\nСортировка и колонки\n• Клик по заголовку сортирует по колонке, повторный клик меняет направление.\n• Двойной клик по границе заголовка подгоняет ширину колонки под содержимое.\n• Колонки «Путь» и «Выбор» можно скрыть в настройках.\n\nСтрока и меню\nКнопка «•••» у строки под курсором открывает действия только для неё; правый клик по отмеченной строке применяет действия ко всем отмеченным. В меню — запуск и закрытие, избранное, скрытие, защита от закрытия, запуск от администратора, переименование, открытие папки, удаление добавленного вручную приложения и снятие выбора.\n\nЖурнал и сводка\nНижняя панель открывает вкладки «Журнал» и «Сводка»: журнал хранит события текущего сеанса, сводка показывает, что откроется и закроется перед действием.
 dialog.help.topic.profiles.title	Профили
-dialog.help.topic.profiles.body	Профиль — набор приложений для запуска и правило закрытия. Профили находятся во второй строке окна и запускаются кликом по капсуле.\n\nСоздание и изменение\nКнопка «Создать профиль» открывает редактор: название, цвет, список запуска и список закрытия. Приложение не может одновременно быть в запуске и закрытии.\n\nРежимы закрытия\n• «Ничего не закрывать» — только запуск.\n• «Закрыть выбранные» — закрыть указанные приложения.\n• «Все остальные» — закрыть всё запущенное, кроме приложений профиля.\n• «Все, кроме выбранных» — закрыть всё, кроме списка исключений.\n\nСистемная защита действует всегда, пользовательский замок профиль игнорирует. Правый клик по капсуле — редактировать, дублировать, удалить; удаление требует подтверждения.
+dialog.help.topic.profiles.body	Профиль — набор приложений для запуска и правило закрытия. Профили находятся во второй строке окна и запускаются кликом по капсуле.\n\nСоздание и изменение\nКнопка «Создать профиль» открывает редактор: название, цвет, список запуска и список закрытия. Приложение не может одновременно быть в запуске и закрытии.\n\nРежимы закрытия\n• «Ничего не закрывать» — только запуск.\n• «Закрыть выбранные» — закрыть указанные приложения.\n• «Все остальные» — закрыть всё запущенное, кроме приложений профиля.\n• «Всё, кроме выбранных» — закрыть всё, кроме списка исключений.\n\nСистемная защита действует всегда и профилем не отключается. Правый клик по капсуле — редактировать, дублировать, создать ярлык на рабочем столе или удалить; удаление требует подтверждения.
 dialog.help.topic.security.title	Защита процессов
-dialog.help.topic.security.body	App Opener закрывает только управляемые приложения из списка. Собственный процесс и критические системные процессы PROTECTED_PROCESSES защищены всегда.\n\nЗамок строки\nПункт «Заблокировать» защищает приложение от закрытия в главной таблице; замок переключается в меню или клавишей Ctrl+L. Профили игнорируют пользовательский замок.\n\nСистемная защита\nКонсоли (cmd.exe, powershell.exe, pwsh.exe, Windows Terminal), административные утилиты и процессы из never_close_processes в apps.json не закрываются по умолчанию, но видны в списке и запускаются.\n\nСнятие защиты\nНастройка «Защита» требует подтверждения при включении и действует для СТОП, строки и профилей. Процесс App Opener и PROTECTED_PROCESSES не закрываются никогда.\n\nСкрытые приложения\nСкрытые приложения не участвуют в массовых СТАРТ, СТОП и живом плане, пока не выбраны явно, например профилем.
+dialog.help.topic.security.body	App Opener закрывает только приложения из своего списка. Само приложение и критически важные системные процессы защищены всегда.\n\nЗащита строки\nПункт «Защитить от закрытия» запрещает закрывать приложение в главной таблице; переключается в меню или сочетанием Ctrl+L. Профили эту защиту не учитывают.\n\nСистемная защита\nКомандная строка, PowerShell, Windows Terminal, системные утилиты и некоторые служебные программы по умолчанию не закрываются, но их можно видеть в списке и запускать.\n\nСнятие защиты\nВ настройках на вкладке «Защита» можно разрешить закрывать системные утилиты и консоли — понадобится подтверждение. Само приложение App Opener остаётся защищённым всегда.\n\nСкрытые приложения\nСкрытые приложения не участвуют в общих действиях СТАРТ и СТОП, пока не выбраны явно, например профилем.
 dialog.help.topic.settings.title	Настройки и оформление
-dialog.help.topic.settings.body	Настройки открываются шестерёнкой или Ctrl+, и разделены на вкладки.\n\nВкладки\n• «Общие» — язык, колонки «Путь» и «Выбор», подсказки.\n• «Внешний вид» — тема (системная, тёмная, светлая) и акцент.\n• «Сканирование» — источники поиска приложений.\n• «Защита» — снятие системной защиты.\n• «Горячие клавиши» — список сочетаний.\n• «Трей и уведомления» — будущие возможности.\n• «О программе» — сведения о приложении.\n\nВнешний вид\nТема и акцент применяются сразу. Пять акцентов: Моно, Медь, Латунь, Слива, Шалфей; светлая тема тёплая, тёмная — почти чёрная.\n\nСканирование\nПриложения ищутся по ярлыкам меню «Пуск», рабочему столу и панели задач, в реестре (App Paths и Uninstall), среди приложений Microsoft Store и в портативных папках. Ручные записи из apps.json загружаются всегда; изменения источников применяются при следующем обновлении списка.\n\nСброс оформления\nКнопка «Сбросить оформление» возвращает ширины колонок, размер окна, раскрытие фильтров и размеры диалогов к умолчаниям; список приложений, профили и статусы не меняются.
+dialog.help.topic.settings.body	Настройки открываются шестерёнкой или сочетанием Ctrl+, и разделены на вкладки.\n\nВкладки\n• «Общие» — язык, колонки «Путь» и «Выбор».\n• «Внешний вид» — тема и акцент.\n• «Поиск приложений» — где искать приложения.\n• «Защита» — защита системных утилит и консолей.\n• «Трей и уведомления» — скоро.\n• «О программе» — сведения о приложении.\n\nВнешний вид\nТема и акцент применяются сразу. Пять акцентов: Моно, Медь, Латунь, Слива, Шалфей; светлая тема тёплая, тёмная — почти чёрная.\n\nПоиск приложений\nПриложения ищутся в меню «Пуск», на рабочем столе и панели задач, среди установленных программ, в Microsoft Store и в портативных папках. Приложения, добавленные вручную, остаются в списке всегда; изменения применятся при следующем обновлении списка.\n\nСброс оформления\nКнопка «Сбросить оформление» возвращает ширины колонок, размер окна, раскрытие фильтров и размеры диалогов к стандартным; список приложений, профили и статусы не меняются.
 dialog.help.topic.hotkeys.title	Горячие клавиши
 app.details.log.clear	Очистить
 app.bug.tooltip	Сообщить об ошибке
 dialog.report.title	Сообщить об ошибке
 dialog.report.type.label	Тип обращения
 dialog.report.type.bug	Ошибка
-dialog.report.type.feature	Пожелание
+dialog.report.type.feature	Идея
 dialog.report.type.other	Другое
 dialog.report.description.label	Описание
 dialog.report.description.placeholder	Что пошло не так?
@@ -594,11 +594,11 @@ dialog.report.include_log	Добавить последние строки жу�
 dialog.report.include_system	Добавить версию приложения и ОС
 dialog.report.includes_none	В отчёт войдут только тип, описание и шаги.
 dialog.report.includes_log	Добавятся последние {count} строк журнала.
-dialog.report.includes_system	Добавятся версия приложения, ОС, Python и PySide6.
-dialog.report.includes_both	Добавятся последние {count} строк журнала, версия приложения, ОС, Python и PySide6.
+dialog.report.includes_system	Добавятся версия приложения и сведения о системе.
+dialog.report.includes_both	Добавятся последние {count} строк журнала, версия приложения и сведения о системе.
 dialog.report.copy	Скопировать отчёт
-dialog.report.github	Открыть GitHub issue
-dialog.report.github.unavailable	URL репозитория пока не задан
+dialog.report.github	Открыть на GitHub
+dialog.report.github.unavailable	Ссылка на страницу проекта пока не указана
 dialog.report.copied	Отчёт скопирован в буфер обмена
 dialog.report.error.description	Опишите проблему.
 report.text.type	Тип: {value}
@@ -607,3 +607,12 @@ report.text.steps	Шаги воспроизведения:\n{value}
 report.text.system	Приложение: {app}\nОС: {os}\nPython: {python} · PySide6: {pyside}
 report.text.log	Журнал (последние {count} строк):\n{value}
 report.text.log_empty	Журнал пуст
+app.details.log.empty	Журнал пуст
+app.details.log.cleared	Журнал очищен
+app.profile.action.shortcut	Создать ярлык на рабочем столе
+app.profile.shortcut.stub	Ярлык профиля «{name}» на рабочем столе скоро появится.
+dialog.running.loading	Загрузка списка приложений…
+dialog.report.freeform.label	Ваше сообщение
+dialog.report.freeform.placeholder.feature	Опишите вашу идею…
+dialog.report.freeform.placeholder.other	Опишите, что хотите сообщить…
+dialog.report.error.message	Напишите сообщение.

@@ -15,6 +15,7 @@ import os
 import platform
 import queue
 import sys
+import threading
 from urllib.parse import urlencode
 import time
 from dataclasses import dataclass, replace
@@ -141,8 +142,13 @@ from ui.widgets import (
     FilterChipScroll,
     FilterClearChip,
     FocusCursorLineEdit,
+    HISTORY_BUTTON_SIZE,
+    HISTORY_ICON_SIZE,
+    HotkeyKeys,
+    HoverIconButton,
     IconPlaque,
     InfoBar,
+    LogView,
     PLAQUE_HEIGHT,
     PivotTabBar,
     PROFILE_CHIP_HEIGHT,
@@ -152,6 +158,8 @@ from ui.widgets import (
     SummaryPanel,
     TableCard,
     ToggleSwitch,
+    fade_in_window,
+    install_popup_fade,
     round_icon_button,
 )
 
@@ -183,8 +191,8 @@ FIRST_RUN_MIN_SIZE = (600, 640)
 FIRST_RUN_MARGINS = (64, 40, 64, 32)
 FIRST_RUN_FEATURE_OPTIONS = (
     (
-        "star-filled",
-        theme.ICON_FAVORITE,
+        "checkbox-checked",
+        theme.ACCENT,
         tr("first_run.welcome.feature1.title"),
         tr("first_run.welcome.point1"),
     ),
@@ -221,6 +229,7 @@ FIRST_RUN_LANGUAGE_OPTIONS = (
     ("ru", tr("first_run.language.ru"), tr("first_run.language.ru.hint")),
     ("en", tr("first_run.language.en"), tr("first_run.language.en.hint")),
 )
+FIRST_RUN_LANGUAGE_FLAGS = {"ru": "flag-ru", "en": "flag-us"}
 FIRST_RUN_THEME_OPTIONS = (
     ("dark", tr("first_run.theme.dark"), tr("first_run.theme.dark.hint")),
     ("light", tr("first_run.theme.light"), tr("first_run.theme.light.hint")),
@@ -351,6 +360,7 @@ def paint_check_box(
     *,
     checked: bool,
     hovered: bool = False,
+    hover_progress: float | None = None,
     enabled: bool = True,
 ) -> None:
     """Кастомный чекбокс B2 Graphite: 16 px, радиус 4, заливка акцентом."""
@@ -359,6 +369,11 @@ def paint_check_box(
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     if not enabled:
         painter.setOpacity(0.4)
+    progress = (
+        (1.0 if hovered else 0.0)
+        if hover_progress is None
+        else max(0.0, min(1.0, float(hover_progress)))
+    )
     rect = QRectF(box).adjusted(
         CHECK_BOX_BORDER / 2,
         CHECK_BOX_BORDER / 2,
@@ -369,7 +384,22 @@ def paint_check_box(
         border = QColor(theme.ACCENT)
         painter.setBrush(border)
     else:
-        border = QColor(theme.ACCENT if hovered else theme.BORDER_STRONG)
+        base_border = QColor(theme.BORDER_STRONG)
+        accent = QColor(theme.ACCENT)
+        border = QColor(
+            int(
+                base_border.red()
+                + (accent.red() - base_border.red()) * progress
+            ),
+            int(
+                base_border.green()
+                + (accent.green() - base_border.green()) * progress
+            ),
+            int(
+                base_border.blue()
+                + (accent.blue() - base_border.blue()) * progress
+            ),
+        )
         painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.setPen(QPen(border, CHECK_BOX_BORDER))
     painter.drawRoundedRect(rect, CHECK_BOX_RADIUS, CHECK_BOX_RADIUS)
@@ -1183,7 +1213,16 @@ def set_dialog_tab_order(*widgets: QWidget) -> None:
 def style_popup_menu(menu: QMenu) -> QMenu:
     """Скруглённое popup-меню B2: прозрачный фон под QSS border-radius."""
 
+    # На Windows без FramelessWindowHint/NoDropShadowWindowHint углы окна
+    # меню остаются непрозрачными и из-под скругления торчат чёрные углы.
+    menu.setWindowFlags(
+        menu.windowFlags()
+        | Qt.WindowType.FramelessWindowHint
+        | Qt.WindowType.NoDropShadowWindowHint
+    )
     menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+    menu.setAutoFillBackground(False)
+    install_popup_fade(menu)
     return menu
 
 
@@ -1342,8 +1381,12 @@ def align_table_scrollbars(view: QTableView) -> None:
     try:
         if header is not None and not header.isHidden():
             height = header.height()
-            if header.width() != view.width():
-                header.setGeometry(0, 0, view.width(), height)
+            # Ширина секций — по viewport, без полосы вертикального
+            # скроллбара: иначе Stretch-заглушка получает лишние 12 px
+            # и появляется горизонтальная прокрутка при помещающихся
+            # колонках.
+            if header.width() != viewport.width():
+                header.setGeometry(0, 0, viewport.width(), height)
         if vbar is not None:
             vp = viewport.geometry()
             height = max(0, vp.height())
@@ -1437,29 +1480,89 @@ class CenteredCheckHeader(QHeaderView):
             pixmap,
         )
 
+    def _has_visible_after(self, logical_index: int) -> bool:
+        for index in range(logical_index + 1, self.count()):
+            if not self.isSectionHidden(index):
+                return True
+        return False
+
     def paintSection(
         self, painter: QPainter, rect: QRect, logicalIndex: int
     ) -> None:
-        option = QStyleOptionHeader()
-        self.initStyleOption(option)
-        option.rect = rect
-        option.section = logicalIndex
-        option.text = self._header_text(logicalIndex)
-        option.textAlignment = (
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        )
-        option.icon = QIcon()
-        option.sortIndicator = QStyleOptionHeader.SortIndicator.None_
-        option.state &= ~QStyle.StateFlag.State_Sunken
-        if self._hover_section == logicalIndex:
-            option.state |= QStyle.StateFlag.State_MouseOver
-        else:
-            option.state &= ~QStyle.StateFlag.State_MouseOver
-        self.style().drawControl(
-            QStyle.ControlElement.CE_Header, option, painter, self
-        )
         painter.save()
-        self._paint_sort_chevron(painter, rect, logicalIndex)
+        hovered = self._hover_section == logicalIndex
+        painter.fillRect(
+            rect,
+            QColor(theme.SURFACE_HOVER if hovered else theme.SURFACE_ALT),
+        )
+        painter.setPen(QPen(QColor(theme.BORDER), 1))
+        painter.drawLine(
+            rect.left(), rect.bottom(), rect.right(), rect.bottom()
+        )
+        # Разделитель после «Выбор» не рисуем: вместе с «Состоянием» это
+        # одна визуальная группа.
+        if (
+            logicalIndex != self.check_column
+            and self._has_visible_after(logicalIndex)
+        ):
+            painter.setPen(QPen(QColor(theme.GRID_LINE), 1))
+            painter.drawLine(
+                rect.right(), rect.top(), rect.right(), rect.bottom()
+            )
+
+        text = self._header_text(logicalIndex)
+        font = QFont(self.font())
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        metrics = QFontMetrics(font)
+        text_width = metrics.horizontalAdvance(text) if text else 0
+        show_chevron = (
+            self.isSortIndicatorShown()
+            and self.sortIndicatorSection() == logicalIndex
+            and not self.isSectionHidden(logicalIndex)
+        )
+        chevron_pixmap = None
+        chevron_width = 0.0
+        chevron_height = 0.0
+        if show_chevron:
+            name = (
+                "chevron-down"
+                if self.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
+                else "chevron-up"
+            )
+            chevron_pixmap = icons.pixmap(
+                name, ICON_MUTED, self.SORT_ICON_SIZE
+            )
+            ratio = chevron_pixmap.devicePixelRatio() or 1.0
+            chevron_width = chevron_pixmap.width() / ratio
+            chevron_height = chevron_pixmap.height() / ratio
+        gap = 4.0 if text and show_chevron else 0.0
+        total = text_width + gap + chevron_width
+        x = rect.center().x() - total / 2.0
+        if text:
+            painter.setPen(
+                QColor(theme.TEXT if hovered else theme.TEXT_MUTED)
+            )
+            text_rect = QRectF(
+                x, float(rect.top()), float(text_width), float(rect.height())
+            )
+            painter.drawText(
+                text_rect,
+                int(
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignVCenter
+                ),
+                text,
+            )
+            x += text_width + gap
+        if chevron_pixmap is not None:
+            painter.drawPixmap(
+                QPoint(
+                    round(x),
+                    round(rect.center().y() - chevron_height / 2.0),
+                ),
+                chevron_pixmap,
+            )
         painter.restore()
 
     def mouseMoveEvent(self, event: Any) -> None:
@@ -1486,6 +1589,7 @@ class CenteredDialog(QDialog):
             self._centered_once = True
             center_dialog_on_screen(self)
         super().showEvent(event)
+        fade_in_window(self)
         if (
             not getattr(self, "_initial_focus_done", False)
             and self.initial_focus_widget is not None
@@ -1510,6 +1614,7 @@ class ChoiceCard(QFrame):
         *,
         checked: bool = False,
         radio: bool = False,
+        flag_icon: str = "",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -1519,12 +1624,11 @@ class ChoiceCard(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._radio = radio
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(*FIRST_RUN_CARD_MARGINS)
-        layout.setSpacing(2)
-
         self.checkbox = QCheckBox(caption)
         self.checkbox.setObjectName("firstRunSource")
+        if flag_icon:
+            self.checkbox.setIcon(icons.icon(flag_icon, theme.TEXT, 24))
+            self.checkbox.setIconSize(QSize(24, 24))
         self.checkbox.setChecked(bool(checked))
         # Клик по галочке не должен обрабатываться дважды: карточка ловит
         # нажатие целиком, а галочка только показывает состояние.
@@ -1533,14 +1637,24 @@ class ChoiceCard(QFrame):
         )
         self.checkbox.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.checkbox.toggled.connect(self._sync_selected)
-        layout.addWidget(self.checkbox)
 
         if hint_text:
+            layout = QVBoxLayout(self)
+            layout.setContentsMargins(*FIRST_RUN_CARD_MARGINS)
+            layout.setSpacing(2)
+            layout.addWidget(self.checkbox)
             hint = QLabel(hint_text)
             hint.setObjectName("firstRunSourceHint")
             hint.setContentsMargins(FIRST_RUN_HINT_INDENT, 0, 0, 0)
             hint.setWordWrap(True)
             layout.addWidget(hint)
+        else:
+            layout = QHBoxLayout(self)
+            layout.setContentsMargins(*FIRST_RUN_CARD_MARGINS)
+            layout.setSpacing(0)
+            layout.addWidget(
+                self.checkbox, 0, Qt.AlignmentFlag.AlignVCenter
+            )
 
     def isChecked(self) -> bool:
         return self.checkbox.isChecked()
@@ -1778,7 +1892,14 @@ class FirstRunWindow(CenteredDialog):
             badge.setObjectName("featureIcon")
             badge.setFixedSize(36, 36)
             badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            badge.setPixmap(icons.pixmap(icon_name, color, 18))
+            if icon_name == "checkbox-checked":
+                badge.setPixmap(
+                    icons.checked_box_pixmap(
+                        theme.ACCENT, theme.ON_ACCENT, 20
+                    )
+                )
+            else:
+                badge.setPixmap(icons.pixmap(icon_name, color, 18))
             card_layout.addWidget(
                 badge, 0, Qt.AlignmentFlag.AlignTop
             )
@@ -1825,12 +1946,13 @@ class FirstRunWindow(CenteredDialog):
         self.language_cards: dict[str, ChoiceCard] = {}
         language_row = QHBoxLayout()
         language_row.setSpacing(10)
-        for key, caption, hint_text in FIRST_RUN_LANGUAGE_OPTIONS:
+        for key, caption, _hint_text in FIRST_RUN_LANGUAGE_OPTIONS:
             card = ChoiceCard(
                 caption,
-                hint_text,
+                "",
                 checked=key == self._language,
                 radio=True,
+                flag_icon=FIRST_RUN_LANGUAGE_FLAGS.get(key, ""),
             )
             card.checkbox.toggled.connect(
                 lambda checked, group="language", choice=key: (
@@ -1849,10 +1971,10 @@ class FirstRunWindow(CenteredDialog):
         self.theme_cards: dict[str, ChoiceCard] = {}
         theme_row = QHBoxLayout()
         theme_row.setSpacing(10)
-        for key, caption, hint_text in FIRST_RUN_THEME_OPTIONS:
+        for key, caption, _hint_text in FIRST_RUN_THEME_OPTIONS:
             card = ChoiceCard(
                 caption,
-                hint_text,
+                "",
                 checked=key == self._theme_choice,
                 radio=True,
             )
@@ -2029,13 +2151,17 @@ class RunningAppsDialog(CenteredDialog):
         icon_cache: AppIconCache | None = None,
         column_widths: dict[str, int] | None = None,
         on_column_widths: Callable[[dict[str, int]], None] | None = None,
-        show_path: bool = False,
+        show_path: bool = True,
         show_checkboxes: bool = True,
+        load_in_background: bool = False,
     ) -> None:
         super().__init__(parent)
         self.load = load
         self.is_listed = is_listed
         self.on_add = on_add
+        self._load_in_background = bool(load_in_background)
+        self._loading = False
+        self._load_queue: queue.Queue[tuple[bool, Any]] = queue.Queue()
 
         self.setWindowTitle(tr("dialog.running.title"))
         self.setModal(True)
@@ -2087,6 +2213,12 @@ class RunningAppsDialog(CenteredDialog):
         self.finished.connect(lambda _result: self.table.flush_column_widths())
         self.table_card = TableCard(self.table)
         main.addWidget(self.table_card, 1)
+        self.busy_overlay = BusyOverlay(self.table.viewport())
+        self.busy_overlay.setGeometry(self.table.viewport().rect())
+        self.table.viewport().installEventFilter(self)
+        self._load_timer = QTimer(self)
+        self._load_timer.setInterval(25)
+        self._load_timer.timeout.connect(self._poll_load)
 
         footer = build_dialog_footer(main)
         self.refresh_button = dialog_button(
@@ -2094,7 +2226,7 @@ class RunningAppsDialog(CenteredDialog):
             icon=icons.icon("refresh", ICON_TEXT, 16),
         )
         self.refresh_button.setIconSize(QSize(16, 16))
-        self.refresh_button.clicked.connect(self.reload)
+        self.refresh_button.clicked.connect(self._refresh_requested)
         footer.addWidget(self.refresh_button)
         self.cancel_button = dialog_button(tr("common.cancel"))
         self.cancel_button.clicked.connect(self.reject)
@@ -2105,7 +2237,7 @@ class RunningAppsDialog(CenteredDialog):
         footer.addWidget(self.add_button)
 
         self.reload_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
-        self.reload_shortcut.activated.connect(self.reload)
+        self.reload_shortcut.activated.connect(self._refresh_requested)
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         self.search_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
         self.search_shortcut.activated.connect(self.search_field.focus_edit)
@@ -2129,7 +2261,63 @@ class RunningAppsDialog(CenteredDialog):
             self.table,
             edit=self.search_edit,
         )
-        self.reload()
+        if self._load_in_background:
+            self.reload_async()
+        else:
+            self.reload()
+
+    def showEvent(self, event: Any) -> None:
+        super().showEvent(event)
+        self._place_busy_overlay()
+        QTimer.singleShot(0, self.table, self.table._fit_path_to_viewport)
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self._place_busy_overlay()
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:
+        if watched is self.table.viewport() and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.Show,
+        ):
+            self._place_busy_overlay()
+        return super().eventFilter(watched, event)
+
+    def _place_busy_overlay(self) -> None:
+        overlay = getattr(self, "busy_overlay", None)
+        if overlay is not None:
+            overlay.setGeometry(self.table.viewport().rect())
+            if overlay.active:
+                overlay.raise_()
+
+    def _refresh_requested(self) -> None:
+        if self._load_in_background:
+            self.reload_async()
+        else:
+            self.reload()
+
+    def _apply_running(self, running: list[RunningApplication]) -> None:
+        kept = set(self.model.checked_keys())
+        listed_keys = {
+            running_app_key(application)
+            for application in running
+            if self.is_listed(application.exe, application.args)
+        }
+        self.model.set_items(
+            running, listed_keys=listed_keys, keep_checked=kept
+        )
+        self.info_bar.dismiss()
+        if not running:
+            self.info_bar.show_message(
+                tr("app.dialog.running_not_found"), "info"
+            )
+        self._update_count()
+        if not getattr(self, "_fit_done", False):
+            self._fit_done = True
+            self.table.fit_columns_to_contents()
+            QTimer.singleShot(
+                0, self.table, self.table._fit_path_to_viewport
+            )
 
     def reload(self) -> bool:
         """Перечитать список процессов и окон, не закрывая диалог.
@@ -2144,22 +2332,46 @@ class RunningAppsDialog(CenteredDialog):
             LOG.exception(tr("app.log.error.running_read"))
             self.info_bar.show_message(str(error), "error")
             return False
-
-        kept = set(self.model.checked_keys())
-        listed_keys = {
-            running_app_key(application)
-            for application in running
-            if self.is_listed(application.exe, application.args)
-        }
-        self.model.set_items(
-            running, listed_keys=listed_keys, keep_checked=kept
-        )
-        self.info_bar.dismiss()
-        self._update_count()
-        if not getattr(self, "_fit_done", False):
-            self._fit_done = True
-            self.table.fit_columns_to_contents()
+        self._apply_running(running)
         return True
+
+    def reload_async(self) -> bool:
+        """Открыть окно сразу и загрузить список в фоне под оверлеем."""
+
+        if self._loading:
+            return False
+        self._loading = True
+        self.refresh_button.setEnabled(False)
+        self._place_busy_overlay()
+        self.busy_overlay.start(tr("dialog.running.loading"))
+        self.busy_overlay.raise_()
+
+        def worker() -> None:
+            try:
+                self._load_queue.put((True, self.load()))
+            except Exception as error:
+                self._load_queue.put((False, error))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self._load_timer.start()
+        return True
+
+    def _poll_load(self) -> None:
+        try:
+            success, payload = self._load_queue.get_nowait()
+        except queue.Empty:
+            return
+        self._load_timer.stop()
+        self._loading = False
+        self.refresh_button.setEnabled(True)
+        self.busy_overlay.stop()
+        if success:
+            self._apply_running(payload)
+        else:
+            LOG.error(
+                "%s: %s", tr("app.log.error.running_read"), payload
+            )
+            self.info_bar.show_message(str(payload), "error")
 
     def selected_items(self) -> list[RunningApplication]:
         return list(self.model.checked_items())
@@ -2234,9 +2446,11 @@ class ReportDialog(CenteredDialog):
         type_row.addStretch(1)
         card_layout.addLayout(type_row)
 
-        description_label = QLabel(tr("dialog.report.description.label"))
-        description_label.setObjectName("settingsHeading")
-        card_layout.addWidget(description_label)
+        self.description_label = QLabel(
+            tr("dialog.report.description.label")
+        )
+        self.description_label.setObjectName("settingsHeading")
+        card_layout.addWidget(self.description_label)
         self.description_edit = QPlainTextEdit()
         self.description_edit.setObjectName("reportEdit")
         self.description_edit.setPlaceholderText(
@@ -2252,9 +2466,9 @@ class ReportDialog(CenteredDialog):
         self.error_label.setVisible(False)
         card_layout.addWidget(self.error_label)
 
-        steps_label = QLabel(tr("dialog.report.steps.label"))
-        steps_label.setObjectName("settingsHeading")
-        card_layout.addWidget(steps_label)
+        self.steps_label = QLabel(tr("dialog.report.steps.label"))
+        self.steps_label.setObjectName("settingsHeading")
+        card_layout.addWidget(self.steps_label)
         self.steps_edit = QPlainTextEdit()
         self.steps_edit.setObjectName("reportEdit")
         self.steps_edit.setPlaceholderText(
@@ -2263,6 +2477,7 @@ class ReportDialog(CenteredDialog):
         self.steps_edit.setMinimumHeight(70)
         self.steps_edit.setMaximumHeight(110)
         card_layout.addWidget(self.steps_edit)
+        self.type_combo.currentIndexChanged.connect(self._on_type_changed)
 
         self.include_log_switch = ToggleSwitch(checked=True)
         self.include_log_switch.setAccessibleName(
@@ -2325,7 +2540,53 @@ class ReportDialog(CenteredDialog):
             self.close_button,
         )
         apply_pointing_cursors(self)
-        self.initial_focus_widget = self.description_edit
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.initial_focus_widget = None
+        self._description_dismisser = FieldFocusDismisser(
+            self, self.description_edit, self
+        )
+        self._steps_dismisser = FieldFocusDismisser(
+            self, self.steps_edit, self
+        )
+        self._on_type_changed(self.type_combo.currentIndex())
+        self.description_edit.clearFocus()
+
+    def showEvent(self, event: Any) -> None:
+        super().showEvent(event)
+        QTimer.singleShot(0, self, self._clear_initial_focus)
+
+    def _clear_initial_focus(self) -> None:
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _on_type_changed(self, _index: int) -> None:
+        kind = self.type_combo.currentData()
+        is_bug = kind == "bug"
+        self.steps_label.setVisible(is_bug)
+        self.steps_edit.setVisible(is_bug)
+        self._clear_error()
+        if is_bug:
+            self.description_label.setText(
+                tr("dialog.report.description.label")
+            )
+            self.description_edit.setPlaceholderText(
+                tr("dialog.report.description.placeholder")
+            )
+            self.description_edit.setMinimumHeight(90)
+            self.description_edit.setMaximumHeight(130)
+        else:
+            self.description_label.setText(
+                tr("dialog.report.freeform.label")
+            )
+            key = (
+                "dialog.report.freeform.placeholder.feature"
+                if kind == "feature"
+                else "dialog.report.freeform.placeholder.other"
+            )
+            self.description_edit.setPlaceholderText(tr(key))
+            self.description_edit.setMinimumHeight(180)
+            self.description_edit.setMaximumHeight(260)
+            if self.steps_edit.hasFocus():
+                self.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _log_tail(self) -> list[str]:
         return self._log_lines[-BUG_REPORT_LOG_LINES:]
@@ -2364,6 +2625,8 @@ class ReportDialog(CenteredDialog):
             return True
         self.error_label.setText(
             tr("dialog.report.error.description")
+            if self.type_combo.currentData() == "bug"
+            else tr("dialog.report.error.message")
         )
         self.error_label.setVisible(True)
         self._set_description_invalid(True)
@@ -2381,7 +2644,11 @@ class ReportDialog(CenteredDialog):
             parts.append(
                 tr("report.text.description", value=description)
             )
-        steps = self.steps_edit.toPlainText().strip()
+        steps = (
+            self.steps_edit.toPlainText().strip()
+            if self.type_combo.currentData() == "bug"
+            else ""
+        )
         if steps:
             parts.append(tr("report.text.steps", value=steps))
         if self.include_system_switch.isChecked():
@@ -2506,8 +2773,167 @@ def help_html(topic: str = "hotkeys") -> str:
     )
 
 
+def _help_blocks(body: str) -> list[tuple[str | None, list[str]]]:
+    """Разбить текст справки на карточки: заголовок секции и строки."""
+
+    blocks: list[tuple[str | None, list[str]]] = []
+    for raw_block in body.split("\n\n"):
+        lines = [line.strip() for line in raw_block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        heading: str | None = None
+        if (
+            not all(line.startswith("• ") for line in lines)
+            and len(lines) > 1
+            and len(lines[0]) <= 48
+            and not lines[0].startswith("• ")
+        ):
+            heading = lines[0]
+            lines = lines[1:]
+        blocks.append((heading, lines))
+    return blocks
+
+
+def _help_card_html(lines: list[str]) -> str:
+    parts: list[str] = []
+    bullets: list[str] = []
+    for line in lines:
+        if line.startswith("• "):
+            bullets.append(html_escape(line[2:]))
+            continue
+        if bullets:
+            parts.append(_help_bullets_html(bullets))
+            bullets = []
+        parts.append(
+            f"<p style='margin: 0 0 6px 0; line-height: 145%;'>"
+            f"{html_escape(line)}</p>"
+        )
+    if bullets:
+        parts.append(_help_bullets_html(bullets))
+    return "".join(parts)
+
+
+def _help_bullets_html(bullets: list[str]) -> str:
+    """Список без большого отступа: маркеры на одном уровне с текстом."""
+
+    return "".join(
+        "<p style='margin: 0 0 4px 0; line-height: 145%;'>"
+        f"• {item}</p>"
+        for item in bullets
+    )
+
+
+class HelpContent(QScrollArea):
+    """Содержимое справки: карточки секций (или список клавиш-капсул)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("helpBrowser")
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self._plain_lines: list[str] = []
+        self._cards_layout: QVBoxLayout | None = None
+
+    def toPlainText(self) -> str:
+        return "\n".join(self._plain_lines)
+
+    def _reset_body(self) -> QVBoxLayout:
+        old = self.takeWidget()
+        if old is not None:
+            old.deleteLater()
+        body = QWidget()
+        body.setObjectName("helpContentBody")
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 8, 0)
+        layout.setSpacing(10)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.setWidget(body)
+        self._cards_layout = layout
+        return layout
+
+    def _add_card(
+        self,
+        layout: QVBoxLayout,
+        heading: str | None,
+        html: str,
+    ) -> QFrame:
+        card = QFrame()
+        card.setObjectName("helpCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(14, 12, 14, 12)
+        card_layout.setSpacing(6)
+        if heading:
+            title = QLabel(heading)
+            title.setObjectName("helpCardTitle")
+            title.setWordWrap(True)
+            title.setTextFormat(Qt.TextFormat.PlainText)
+            card_layout.addWidget(title)
+        body = QLabel(html)
+        body.setObjectName("helpCardBody")
+        body.setWordWrap(True)
+        body.setTextFormat(Qt.TextFormat.RichText)
+        body.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        card_layout.addWidget(body)
+        layout.addWidget(card)
+        return card
+
+    def show_topic(self, topic: str) -> None:
+        layout = self._reset_body()
+        page_title = tr(f"dialog.help.topic.{topic}.title")
+        self._plain_lines = [page_title]
+        heading = QLabel(page_title)
+        heading.setObjectName("helpPageTitle")
+        heading.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(heading)
+        if topic == "hotkeys":
+            card = QFrame()
+            card.setObjectName("helpCard")
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(14, 12, 14, 12)
+            card_layout.setSpacing(8)
+            hint_text = tr("dialog.help.hotkeys_hint")
+            hint = QLabel(hint_text)
+            hint.setObjectName("helpCardBody")
+            hint.setWordWrap(True)
+            card_layout.addWidget(hint)
+            self._plain_lines.append(hint_text)
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(6)
+            grid.setColumnStretch(1, 1)
+            for row, (sequence, description) in enumerate(HOTKEY_ENTRIES):
+                keys = HotkeyKeys(sequence)
+                desc = QLabel(description)
+                desc.setObjectName("hotkeyDescription")
+                desc.setWordWrap(True)
+                grid.addWidget(keys, row, 0, Qt.AlignmentFlag.AlignTop)
+                grid.addWidget(desc, row, 1)
+                self._plain_lines.append(sequence)
+                self._plain_lines.append(description)
+            card_layout.addLayout(grid)
+            layout.addWidget(card)
+            return
+        body_text = tr(f"dialog.help.topic.{topic}.body")
+        for section, lines in _help_blocks(body_text):
+            if section:
+                self._plain_lines.append(section)
+            self._plain_lines.extend(lines)
+            card = self._add_card(
+                layout, section, _help_card_html(lines)
+            )
+            card.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
+            )
+
+
 class HelpDialog(CenteredDialog):
-    """Окно справки: список тем слева и текст темы справа."""
+    """Окно справки: список тем слева и карточки темы справа."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -2532,10 +2958,7 @@ class HelpDialog(CenteredDialog):
                 tr(f"dialog.help.topic.{topic}.title")
             )
         body.addWidget(self.topics_list)
-        self.browser = QTextBrowser()
-        self.browser.setObjectName("helpBrowser")
-        self.browser.setOpenExternalLinks(True)
-        self.browser.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.browser = HelpContent()
         body.addWidget(self.browser, 1)
         main.addLayout(body, 1)
 
@@ -2555,7 +2978,7 @@ class HelpDialog(CenteredDialog):
 
     def _show_topic(self, row: int) -> None:
         if 0 <= row < len(HELP_TOPICS):
-            self.browser.setHtml(help_html(HELP_TOPICS[row]))
+            self.browser.show_topic(HELP_TOPICS[row])
 
 
 class SettingsDialog(CenteredDialog):
@@ -2593,6 +3016,7 @@ class SettingsDialog(CenteredDialog):
         self.tabs = QTabWidget()
         self.tabs.setObjectName("settingsTabs")
         self.tabs.setTabBar(PivotTabBar(self.tabs))
+        self.tabs.tabBar().setObjectName("settingsTabBar")
         outer.addWidget(self.tabs, 1)
 
         def add_page(key: str, title_key: str) -> QVBoxLayout:
@@ -2648,7 +3072,7 @@ class SettingsDialog(CenteredDialog):
         interface_layout.addWidget(self.language_hint)
 
         self.show_path_checkbox = ToggleSwitch(
-            checked=bool(settings.get("show_path", False))
+            checked=bool(settings.get("show_path", True))
         )
         self.show_path_checkbox.setAccessibleName(
             tr("dialog.settings.show_path")
@@ -2742,6 +3166,14 @@ class SettingsDialog(CenteredDialog):
         appearance_hint.setObjectName("settingsHint")
         appearance_hint.setWordWrap(True)
         appearance_card_layout.addWidget(appearance_hint)
+        self.reset_ui_button = dialog_button(
+            tr("dialog.settings.reset_ui"),
+            tooltip=tr("dialog.settings.reset_ui.tooltip"),
+        )
+        self.reset_ui_button.clicked.connect(self._on_reset_ui_clicked)
+        appearance_layout.addWidget(
+            self.reset_ui_button, 0, Qt.AlignmentFlag.AlignLeft
+        )
         appearance_layout.addStretch(1)
 
         # ---------------------------------------------------- Сканирование
@@ -2809,42 +3241,6 @@ class SettingsDialog(CenteredDialog):
         )
         security_layout.addStretch(1)
 
-        # ------------------------------------------------ Горячие клавиши
-        hotkeys_layout = add_page(
-            "hotkeys", "dialog.settings.tab.hotkeys"
-        )
-        hotkeys_card, hotkeys_card_layout = make_dialog_card()
-        hotkeys_layout.addWidget(hotkeys_card)
-        hotkeys_heading = QLabel(tr("dialog.settings.hotkeys.heading"))
-        hotkeys_heading.setObjectName("settingsHeading")
-        hotkeys_card_layout.addWidget(hotkeys_heading)
-
-        hotkeys_hint = QLabel(tr("dialog.settings.hotkeys.hint"))
-        hotkeys_hint.setObjectName("settingsHint")
-        hotkeys_hint.setWordWrap(True)
-        hotkeys_card_layout.addWidget(hotkeys_hint)
-
-        self.hotkey_labels: list[tuple[QLabel, QLabel]] = []
-        hotkeys_grid = QGridLayout()
-        hotkeys_grid.setHorizontalSpacing(12)
-        hotkeys_grid.setVerticalSpacing(4)
-        hotkeys_grid.setColumnStretch(1, 1)
-        for row, (sequence, description) in enumerate(HOTKEY_ENTRIES):
-            keys_label = QLabel(sequence)
-            keys_label.setObjectName("hotkeyKeys")
-            keys_label.setTextFormat(Qt.TextFormat.PlainText)
-            desc_label = QLabel(description)
-            desc_label.setObjectName("hotkeyDescription")
-            desc_label.setTextFormat(Qt.TextFormat.PlainText)
-            desc_label.setWordWrap(True)
-            hotkeys_grid.addWidget(
-                keys_label, row, 0, Qt.AlignmentFlag.AlignTop
-            )
-            hotkeys_grid.addWidget(desc_label, row, 1)
-            self.hotkey_labels.append((keys_label, desc_label))
-        hotkeys_card_layout.addLayout(hotkeys_grid)
-        hotkeys_layout.addStretch(1)
-
         # --------------------------------------------- Трей и уведомления
         tray_layout = add_page("tray", "dialog.settings.tab.tray")
         tray_card, tray_card_layout = make_dialog_card()
@@ -2880,14 +3276,7 @@ class SettingsDialog(CenteredDialog):
         about_card_layout.addWidget(about_stack)
         about_layout.addStretch(1)
 
-        self.reset_ui_button = dialog_button(
-            tr("dialog.settings.reset_ui"),
-            tooltip=(
-                tr("dialog.settings.reset_ui.tooltip")
-            ),
-        )
-        self.reset_ui_button.clicked.connect(self._on_reset_ui_clicked)
-        footer = build_dialog_footer(outer, leading=(self.reset_ui_button,))
+        footer = build_dialog_footer(outer)
         self.close_button = dialog_button(tr("common.close"))
         self.close_button.clicked.connect(self.accept)
         footer.addWidget(self.close_button)
@@ -2913,9 +3302,7 @@ class SettingsDialog(CenteredDialog):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(accent))
-        painter.drawEllipse(1, 1, size - 2, size - 2)
-        painter.setBrush(QColor(on_accent))
-        painter.drawEllipse(6, 6, size - 12, size - 12)
+        painter.drawRoundedRect(2, 2, size - 4, size - 4, 4, 4)
         painter.end()
         return QIcon(pixmap)
 
@@ -2965,7 +3352,7 @@ class SettingsDialog(CenteredDialog):
             finally:
                 self.accent_combo.blockSignals(False)
         for checkbox, key, default in (
-            (self.show_path_checkbox, "show_path", False),
+            (self.show_path_checkbox, "show_path", True),
             (self.show_checkboxes_checkbox, "show_checkboxes", True),
         ):
             checkbox.blockSignals(True)
@@ -3489,7 +3876,10 @@ class ProfileAppsDelegate(QStyledItemDelegate):
     def _paint_separator(
         self, painter: QPainter, option: Any, index: QModelIndex
     ) -> None:
-        if index.column() >= self.column_count - 1:
+        if (
+            index.column() >= self.column_count - 1
+            or index.column() == self.check_column
+        ):
             return
         painter.save()
         painter.setPen(QColor(GRID_LINE))
@@ -3586,6 +3976,7 @@ class CheckableTable(QTableView):
     sort_column_keys: dict[int, str] = {}
     default_sort: dict[str, Any] = {"key": "name", "descending": True}
     delegate_factory: type[ProfileAppsDelegate] = ProfileAppsDelegate
+    path_fills_viewport = True
     check_column_width = CHECK_COLUMN_WIDTH
     check_column = PROFILE_TABLE_CHECK
     path_column: int | None = PROFILE_TABLE_PATH
@@ -3597,7 +3988,7 @@ class CheckableTable(QTableView):
         icon_cache: AppIconCache | None = None,
         column_widths: dict[str, int] | None = None,
         on_column_widths: Callable[[dict[str, int]], None] | None = None,
-        show_path: bool = False,
+        show_path: bool = True,
         show_checkboxes: bool = True,
     ) -> None:
         super().__init__(parent)
@@ -3611,7 +4002,7 @@ class CheckableTable(QTableView):
         self._column_save_timer.timeout.connect(self._save_column_widths)
         self.setObjectName(self.object_name)
         self.setMouseTracking(True)
-        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
+        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setAlternatingRowColors(False)
@@ -3784,6 +4175,59 @@ class CheckableTable(QTableView):
             self._fitting_columns = False
         self._columns_user_resized = bool(self._saved_column_widths)
 
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self._fit_path_to_viewport()
+        QTimer.singleShot(0, self, self._fit_path_to_viewport)
+
+    def showEvent(self, event: Any) -> None:
+        super().showEvent(event)
+        self._fit_path_to_viewport()
+        QTimer.singleShot(0, self, self._fit_path_to_viewport)
+
+    def _fit_path_to_viewport(self) -> None:
+        """Колонка «Путь» занимает остаток ширины, чтобы были видны все колонки."""
+
+        if self.path_column is None or self._fitting_columns:
+            return
+        header = self.horizontalHeader()
+        model = self.model()
+        if model is None or header.count() == 0:
+            return
+        if header.isSectionHidden(self.path_column):
+            return
+        viewport_width = self.viewport().width()
+        if viewport_width <= 0:
+            return
+        filler = self._filler_column()
+        fixed = 0
+        for column in range(header.count()):
+            if (
+                column == self.path_column
+                or column == filler
+                or header.isSectionHidden(column)
+            ):
+                continue
+            fixed += self.columnWidth(column)
+        available = viewport_width - fixed - 2
+        current = self.columnWidth(self.path_column)
+        user_sized = bool(self._saved_column_widths) or self._columns_user_resized
+        if user_sized or not self.path_fills_viewport:
+            # Ручные и штатные ширины уважаем, но не даём «Пути» вытолкнуть
+            # колонки за пределы таблицы.
+            target = current if current <= available else max(
+                MIN_COLUMN_WIDTH, available
+            )
+        else:
+            target = max(MIN_COLUMN_WIDTH, available)
+        if current == target:
+            return
+        self._fitting_columns = True
+        try:
+            self.setColumnWidth(self.path_column, target)
+        finally:
+            self._fitting_columns = False
+
     def flush_column_widths(self) -> None:
         """Записать отложенные ширины колонок таблицы выбора."""
 
@@ -3933,6 +4377,11 @@ class CheckableTable(QTableView):
         position = event.position().toPoint()
         index = self.indexAt(position)
         self.app_delegate.set_hover(index.row() if index.isValid() else -1)
+        self.viewport().setCursor(
+            Qt.CursorShape.PointingHandCursor
+            if index.isValid()
+            else Qt.CursorShape.ArrowCursor
+        )
         if (
             self._drag_active
             and event.buttons() & Qt.MouseButton.LeftButton
@@ -4016,6 +4465,7 @@ class CheckableTable(QTableView):
 
     def leaveEvent(self, event: Any) -> None:
         self.app_delegate.set_hover(-1)
+        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
         super().leaveEvent(event)
 
     def mousePressEvent(self, event: Any) -> None:
@@ -4482,6 +4932,7 @@ class RunningAppsTable(CheckableTable):
     delegate_factory = RunningAppsDelegate
     check_column = RUNNING_TABLE_CHECK
     path_column = RUNNING_TABLE_PATH
+    path_fills_viewport = False
 
 
 class ProfileAppPickerDialog(CenteredDialog):
@@ -4505,7 +4956,7 @@ class ProfileAppPickerDialog(CenteredDialog):
         icon_cache: AppIconCache | None = None,
         column_widths: dict[str, int] | None = None,
         on_column_widths: Callable[[dict[str, int]], None] | None = None,
-        show_path: bool = False,
+        show_path: bool = True,
         show_checkboxes: bool = True,
     ) -> None:
         super().__init__(parent)
@@ -4590,6 +5041,10 @@ class ProfileAppPickerDialog(CenteredDialog):
     def selected_ids(self) -> list[str]:
         return list(self.model.checked_ids())
 
+    def showEvent(self, event: Any) -> None:
+        super().showEvent(event)
+        QTimer.singleShot(0, self.table, self.table._fit_path_to_viewport)
+
     def _on_check_changed(self, *_args: Any) -> None:
         self._update_count()
 
@@ -4650,7 +5105,7 @@ class ProfileEditorDialog(CenteredDialog):
         on_dialog_size: Callable[[str, int, int], None] | None = None,
         column_widths: dict[str, int] | None = None,
         on_column_widths: Callable[[dict[str, int]], None] | None = None,
-        show_path: bool = False,
+        show_path: bool = True,
         show_checkboxes: bool = True,
     ) -> None:
         super().__init__(parent)
@@ -4718,8 +5173,8 @@ class ProfileEditorDialog(CenteredDialog):
 
         main = build_dialog_layout(self, spacing=10)
 
-        identity_card, identity_layout = make_dialog_card()
         identity = QHBoxLayout()
+        identity.setContentsMargins(0, 0, 0, 0)
         identity.setSpacing(10)
         self.color_button = QToolButton()
         self.color_button.setObjectName("profileColorButton")
@@ -4740,31 +5195,42 @@ class ProfileEditorDialog(CenteredDialog):
         self.name_edit.textChanged.connect(self._clear_error)
         self.name_edit.returnPressed.connect(self._on_save_clicked)
         identity.addWidget(self.name_edit, 1)
-        identity_layout.addLayout(identity)
+        main.addLayout(identity)
 
         self.error_label = QLabel("")
         self.error_label.setObjectName("profileError")
         self.error_label.setWordWrap(True)
         self.error_label.setVisible(False)
-        identity_layout.addWidget(self.error_label)
-        main.addWidget(identity_card)
+        main.addWidget(self.error_label)
 
         launch_card, launch_layout = make_dialog_card()
+        launch_card.setProperty("soft", True)
         launch_header = QHBoxLayout()
         launch_header.setSpacing(8)
         launch_title = QLabel(tr("dialog.profile.edit.launch_title"))
         launch_title.setObjectName("profileSectionTitle")
-        launch_header.addWidget(launch_title)
+        launch_header.addWidget(
+            launch_title, 0, Qt.AlignmentFlag.AlignVCenter
+        )
         self.launch_count_label = QLabel("0")
         self.launch_count_label.setObjectName("profileSectionBadge")
-        launch_header.addWidget(self.launch_count_label)
+        self.launch_count_label.setFixedHeight(22)
+        self.launch_count_label.setMinimumWidth(24)
+        self.launch_count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        launch_header.addWidget(
+            self.launch_count_label, 0, Qt.AlignmentFlag.AlignVCenter
+        )
         launch_header.addStretch(1)
+        launch_layout.addLayout(launch_header)
         self.launch_pick_button = dialog_button(
             tr("dialog.profile.edit.pick_launch"), object_name="profilePickButton"
         )
         self.launch_pick_button.clicked.connect(self._open_launch_picker)
-        launch_header.addWidget(self.launch_pick_button)
-        launch_layout.addLayout(launch_header)
+        launch_actions = QHBoxLayout()
+        launch_actions.setContentsMargins(0, 0, 0, 0)
+        launch_actions.addWidget(self.launch_pick_button)
+        launch_actions.addStretch(1)
+        launch_layout.addLayout(launch_actions)
 
         self.launch_list_label = QLabel("")
         self.launch_list_label.setObjectName("profileAppList")
@@ -4774,24 +5240,36 @@ class ProfileEditorDialog(CenteredDialog):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
         )
         launch_layout.addWidget(self.launch_list_label)
-        main.addWidget(launch_card)
+        launch_layout.addStretch(1)
 
         close_card, close_layout = make_dialog_card()
+        close_card.setProperty("soft", True)
         close_header = QHBoxLayout()
         close_header.setSpacing(8)
         close_title = QLabel(tr("dialog.profile.edit.close_title"))
         close_title.setObjectName("profileSectionTitle")
-        close_header.addWidget(close_title)
+        close_header.addWidget(
+            close_title, 0, Qt.AlignmentFlag.AlignVCenter
+        )
         self.close_count_label = QLabel(tr("dialog.profile.edit.close_all_badge"))
         self.close_count_label.setObjectName("profileSectionBadge")
-        close_header.addWidget(self.close_count_label)
+        self.close_count_label.setFixedHeight(22)
+        self.close_count_label.setMinimumWidth(24)
+        self.close_count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        close_header.addWidget(
+            self.close_count_label, 0, Qt.AlignmentFlag.AlignVCenter
+        )
         close_header.addStretch(1)
+        close_layout.addLayout(close_header)
         self.close_pick_button = dialog_button(
             tr("dialog.profile.edit.pick_launch"), object_name="profilePickButton"
         )
         self.close_pick_button.clicked.connect(self._open_close_picker)
-        close_header.addWidget(self.close_pick_button)
-        close_layout.addLayout(close_header)
+        close_actions = QHBoxLayout()
+        close_actions.setContentsMargins(0, 0, 0, 0)
+        close_actions.addWidget(self.close_pick_button)
+        close_actions.addStretch(1)
+        close_layout.addLayout(close_actions)
 
         mode_row = QHBoxLayout()
         mode_row.setSpacing(8)
@@ -4824,7 +5302,13 @@ class ProfileEditorDialog(CenteredDialog):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
         )
         close_layout.addWidget(self.close_list_label)
-        main.addWidget(close_card)
+        close_layout.addStretch(1)
+        sections_row = QHBoxLayout()
+        sections_row.setContentsMargins(0, 0, 0, 0)
+        sections_row.setSpacing(10)
+        sections_row.addWidget(launch_card, 1)
+        sections_row.addWidget(close_card, 1)
+        main.addLayout(sections_row)
 
         self.preview_label = QLabel("")
         self.preview_label.setObjectName("profilePreview")
@@ -5513,6 +5997,8 @@ class AppTableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.ForegroundRole:
             if app.id in self.running_ids:
                 return QColor(RUNNING_TEXT)
+            if column == COLUMN_PATH:
+                return QColor(theme.TEXT_MUTED)
         return None
 
     def flags(self, index: QModelIndex) -> Qt.ItemFlag:
@@ -5835,7 +6321,6 @@ class AppItemDelegate(QStyledItemDelegate):
             CHECK_BOX_SIZE,
             CHECK_BOX_SIZE,
         )
-
         paint_check_box(
             painter,
             box,
@@ -5857,7 +6342,7 @@ class AppItemDelegate(QStyledItemDelegate):
         в заголовке. У самой заглушки линии нет.
         """
 
-        if index.column() >= COLUMN_FILLER:
+        if index.column() >= COLUMN_FILLER or index.column() == COLUMN_CHECK:
             return
         painter.save()
         painter.setPen(QColor(GRID_LINE))
@@ -6000,17 +6485,23 @@ class AppItemDelegate(QStyledItemDelegate):
                 )
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(ICON_HOVER_BG))
-                painter.drawRoundedRect(hit.adjusted(0, 4, 0, -4), 4, 4)
-            icon_rect = QRect(
-                hit.center().x() - ACTION_ICON_SIZE // 2,
-                hit.center().y() - ACTION_ICON_SIZE // 2,
-                ACTION_ICON_SIZE,
-                ACTION_ICON_SIZE,
+                painter.drawRoundedRect(hit.adjusted(-2, 3, 2, -3), 6, 6)
+            painter.setRenderHint(
+                QPainter.RenderHint.SmoothPixmapTransform, True
             )
-            painter.drawPixmap(
-                icon_rect.topLeft(),
-                icons.pixmap(action.icon, color, ACTION_ICON_SIZE),
+            icon_size = (
+                ACTION_ICON_SIZE * 1.12 if active_hover and enabled else float(ACTION_ICON_SIZE)
             )
+            icon_rect = QRectF(
+                hit.center().x() + 0.5 - icon_size / 2.0,
+                hit.center().y() + 0.5 - icon_size / 2.0,
+                icon_size,
+                icon_size,
+            )
+            pixmap = icons.pixmap(
+                action.icon, color, ACTION_ICON_SIZE + 3
+            )
+            painter.drawPixmap(icon_rect, pixmap, QRectF(pixmap.rect()))
             painter.restore()
         painter.restore()
         self._paint_separator(painter, option, index)
@@ -6022,6 +6513,8 @@ class AppItemDelegate(QStyledItemDelegate):
         option: Any,
         index: QModelIndex,
     ) -> bool:
+        if getattr(view, "_hover_blocked", False):
+            return True
         if (
             event.type() == QEvent.Type.ToolTip
             and index.column() in (COLUMN_STATUS, COLUMN_NAME)
@@ -6052,7 +6545,8 @@ class AppTableView(QTableView):
     ) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
-        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
+        self._hover_blocked = False
+        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
         header = CenteredCheckHeader(Qt.Orientation.Horizontal, self)
         header.check_column = COLUMN_CHECK
         self.setHorizontalHeader(header)
@@ -6168,9 +6662,25 @@ class AppTableView(QTableView):
         self.scrolled.emit()
         self.schedule_icon_prewarm()
 
+    def set_hover_blocked(self, blocked: bool) -> None:
+        """Пока таблица закрыта оверлеем загрузки — без hover и тултипов."""
+
+        blocked = bool(blocked)
+        if blocked == self._hover_blocked:
+            return
+        self._hover_blocked = blocked
+        if blocked:
+            self.app_delegate.set_hover(-1, None)
+            self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+            QToolTip.hideText()
+
     def update_hover_at(self, position: QPoint) -> None:
         """Подсветить строку и действие под точкой в координатах viewport."""
 
+        if self._hover_blocked:
+            self.app_delegate.set_hover(-1, None)
+            self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+            return
         index, action = self._index_action(position)
         self.app_delegate.set_hover(
             index.row() if index.isValid() else -1,
@@ -6178,8 +6688,16 @@ class AppTableView(QTableView):
         )
 
     def mouseMoveEvent(self, event: Any) -> None:
+        if self._hover_blocked:
+            self.update_hover_at(event.position().toPoint())
+            return
         position = event.position().toPoint()
         self.update_hover_at(position)
+        self.viewport().setCursor(
+            Qt.CursorShape.PointingHandCursor
+            if self.indexAt(position).isValid()
+            else Qt.CursorShape.ArrowCursor
+        )
         if (
             self._drag_active
             and event.buttons() & Qt.MouseButton.LeftButton
@@ -6281,6 +6799,7 @@ class AppTableView(QTableView):
 
     def leaveEvent(self, event: Any) -> None:
         self.app_delegate.set_hover(-1, None)
+        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
         super().leaveEvent(event)
 
     def _on_context_menu(self, position: QPoint) -> None:
@@ -6571,20 +7090,32 @@ class App(QMainWindow):
         top.setSpacing(10)
 
         self.history_back = round_icon_button(
-            icons.icon(
-                "undo", ICON_TEXT, disabled_color=ICON_DISABLED
-            ),
+            QIcon(),
             tr("app.top.undo"),
+            size=HISTORY_BUTTON_SIZE,
+            icon_size=HISTORY_ICON_SIZE,
+            icon_name="arrow-left",
+            icon_color=ICON_TEXT,
+            disabled_color=ICON_DISABLED,
         )
         self.history_back.clicked.connect(self._on_history_back)
         self.history_forward = round_icon_button(
-            icons.icon(
-                "redo", ICON_TEXT, disabled_color=ICON_DISABLED
-            ),
+            QIcon(),
             tr("app.top.redo"),
+            size=HISTORY_BUTTON_SIZE,
+            icon_size=HISTORY_ICON_SIZE,
+            icon_name="arrow-right",
+            icon_color=ICON_TEXT,
+            disabled_color=ICON_DISABLED,
         )
         self.history_forward.clicked.connect(self._on_history_forward)
-        top.addWidget(IconPlaque([self.history_back, self.history_forward]))
+        top.addWidget(
+            IconPlaque(
+                [self.history_back, self.history_forward],
+                button_size=HISTORY_BUTTON_SIZE,
+                icon_size=HISTORY_ICON_SIZE,
+            )
+        )
         top.addStretch(1)
 
         # Поле поиска — общая капсула SearchField: лупа слева, поле ввода,
@@ -6604,10 +7135,11 @@ class App(QMainWindow):
         top.addWidget(self.search_field)
 
         self.add_button = round_icon_button(
-            icons.icon(
-                "plus", ICON_TEXT, disabled_color=ICON_DISABLED
-            ),
+            QIcon(),
             tr("app.add.tooltip"),
+            icon_name="plus",
+            icon_color=ICON_TEXT,
+            disabled_color=ICON_DISABLED,
         )
         self.add_button.setObjectName("searchAddButton")
         self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -6620,30 +7152,36 @@ class App(QMainWindow):
         top.insertWidget(top.indexOf(self.search_field), self.add_button)
         top.addStretch(1)
 
-        self.bug_button = QToolButton()
+        self.bug_button = HoverIconButton(
+            tr("app.bug.tooltip"), hover_radius=theme.RADIUS_CONTROL
+        )
         self.bug_button.setObjectName("bugButton")
-        self.bug_button.setIcon(icons.icon("bug", ICON_TEXT))
-        self.bug_button.setIconSize(QSize(17, 17))
+        self.bug_button.set_tinted_icon(
+            "bug", ICON_TEXT, 17, disabled_color=ICON_DISABLED
+        )
         self.bug_button.setFixedSize(PLAQUE_HEIGHT, PLAQUE_HEIGHT)
-        self.bug_button.setToolTip(tr("app.bug.tooltip"))
         self.bug_button.clicked.connect(self._on_bug_report)
         top.addWidget(self.bug_button)
 
-        self.help_button = QToolButton()
+        self.help_button = HoverIconButton(
+            tr("app.help.tooltip"), hover_radius=theme.RADIUS_CONTROL
+        )
         self.help_button.setObjectName("helpButton")
-        self.help_button.setIcon(icons.icon("help", ICON_TEXT))
-        self.help_button.setIconSize(QSize(17, 17))
+        self.help_button.set_tinted_icon(
+            "help", ICON_TEXT, 17, disabled_color=ICON_DISABLED
+        )
         self.help_button.setFixedSize(PLAQUE_HEIGHT, PLAQUE_HEIGHT)
-        self.help_button.setToolTip(tr("app.help.tooltip"))
         self.help_button.clicked.connect(self._on_help)
         top.addWidget(self.help_button)
 
-        self.settings_button = QToolButton()
+        self.settings_button = HoverIconButton(
+            tr("app.settings.tooltip"), hover_radius=theme.RADIUS_CONTROL
+        )
         self.settings_button.setObjectName("settingsButton")
-        self.settings_button.setIcon(icons.icon("settings", ICON_TEXT))
-        self.settings_button.setIconSize(QSize(17, 17))
+        self.settings_button.set_tinted_icon(
+            "settings", ICON_TEXT, 17, disabled_color=ICON_DISABLED
+        )
         self.settings_button.setFixedSize(PLAQUE_HEIGHT, PLAQUE_HEIGHT)
-        self.settings_button.setToolTip(tr("app.settings.tooltip"))
         self.settings_button.clicked.connect(self._on_settings)
         top.addWidget(self.settings_button)
 
@@ -6890,11 +7428,11 @@ class App(QMainWindow):
         self.refresh_button = QPushButton(tr("common.refresh"))
         self.refresh_button.setObjectName("bottomRefreshButton")
         self.refresh_button.setIcon(
-            icons.icon(
-                "refresh", ICON_TEXT, 16, disabled_color=ICON_DISABLED
+            icons.icon_with_gap(
+                "refresh", ICON_TEXT, 16, 5, disabled_color=ICON_DISABLED
             )
         )
-        self.refresh_button.setIconSize(QSize(16, 16))
+        self.refresh_button.setIconSize(QSize(21, 16))
         self.refresh_button.setFixedHeight(SECONDARY_BUTTON_HEIGHT)
         self.refresh_button.clicked.connect(self._on_refresh)
         row.addWidget(self.refresh_button)
@@ -7066,11 +7604,10 @@ class App(QMainWindow):
         log_layout = QVBoxLayout(self.log_box)
         log_layout.setContentsMargins(0, 0, 0, 0)
         log_layout.setSpacing(0)
-        self.log_text = QPlainTextEdit()
-        self.log_text.setObjectName("logView")
-        self.log_text.setReadOnly(True)
-        self.log_text.setMaximumBlockCount(2000)
+        self.log_text = LogView()
         self._log_entries: list[tuple[str, str, str]] = []
+        self._log_placeholder_key = "app.details.log.empty"
+        self.log_text.set_placeholder(tr(self._log_placeholder_key))
         log_layout.addWidget(self.log_text)
         self._details_stack.addWidget(self.log_box)
         self._details_stack.setCurrentWidget(self.log_box)
@@ -7734,8 +8271,8 @@ class App(QMainWindow):
         if start_button is not None:
             start_button.setIcon(icons.icon("play", theme.ON_ACCENT, 14))
         icon_refresh = (
-            (getattr(self, "history_back", None), "undo", 16),
-            (getattr(self, "history_forward", None), "redo", 16),
+            (getattr(self, "history_back", None), "arrow-left", 14),
+            (getattr(self, "history_forward", None), "arrow-right", 14),
             (getattr(self, "add_button", None), "plus", 16),
             (getattr(self, "bug_button", None), "bug", 17),
             (getattr(self, "help_button", None), "help", 17),
@@ -7749,6 +8286,25 @@ class App(QMainWindow):
         )
         for button, icon_name, size in icon_refresh:
             if button is None:
+                continue
+            if isinstance(button, HoverIconButton):
+                button.set_tinted_icon(
+                    icon_name,
+                    ICON_TEXT,
+                    size,
+                    disabled_color=ICON_DISABLED,
+                )
+                continue
+            if button is getattr(self, "refresh_button", None):
+                button.setIcon(
+                    icons.icon_with_gap(
+                        icon_name,
+                        ICON_TEXT,
+                        size,
+                        5,
+                        disabled_color=ICON_DISABLED,
+                    )
+                )
                 continue
             button.setIcon(
                 icons.icon(
@@ -8038,7 +8594,7 @@ class App(QMainWindow):
             on_dialog_size=self._save_dialog_size,
             column_widths=self._small_column_widths(),
             on_column_widths=self._save_small_column_widths,
-            show_path=bool(settings.get("show_path", False)),
+            show_path=bool(settings.get("show_path", True)),
             show_checkboxes=bool(settings.get("show_checkboxes", True)),
         )
         apply_dialog_size(
@@ -8111,6 +8667,11 @@ class App(QMainWindow):
             icons.icon("copy", ICON_TEXT), tr("common.duplicate")
         )
         duplicate.setData("duplicate")
+        shortcut = menu.addAction(
+            icons.icon("shortcut", ICON_TEXT),
+            tr("app.profile.action.shortcut"),
+        )
+        shortcut.setData("shortcut")
         menu.addSeparator()
         delete = menu.addAction(icons.icon("trash", ICON_DANGER), tr("common.delete"))
         delete.setData("delete")
@@ -8122,10 +8683,25 @@ class App(QMainWindow):
                 self._on_profile_duplicate(pid)
             )
         )
+        shortcut.triggered.connect(
+            lambda _checked=False, pid=profile.id: (
+                self._on_profile_create_shortcut(pid)
+            )
+        )
         delete.triggered.connect(
             lambda _checked=False, pid=profile.id: self._on_profile_delete(pid)
         )
         return menu
+
+    def _on_profile_create_shortcut(self, profile_id: str) -> None:
+        """Заглушка: создание ярлыка профиля на рабочем столе."""
+
+        profile = self._find_profile(profile_id)
+        if profile is None:
+            return
+        self.info_bar.show_message(
+            tr("app.profile.shortcut.stub", name=profile.name), "info"
+        )
 
     def _on_profile_duplicate(self, profile_id: str) -> Profile | None:
         profile = self.controller.duplicate_profile(profile_id)
@@ -9346,17 +9922,6 @@ class App(QMainWindow):
         if self.controller.busy:
             return
 
-        try:
-            running = self.controller.running_applications()
-        except Exception as error:
-            LOG.exception(tr("app.log.error.running_read"))
-            self._show_info(str(error), "error")
-            return
-
-        if not running:
-            self._show_info(tr("app.dialog.running_not_found"), "info")
-            return
-
         def add(applications: list[RunningApplication]) -> list[str]:
             added, errors = self.controller.add_running_apps(applications)
             if added:
@@ -9374,8 +9939,9 @@ class App(QMainWindow):
             icon_cache=self._icon_cache,
             column_widths=self._small_column_widths(),
             on_column_widths=self._save_small_column_widths,
-            show_path=bool(settings.get("show_path", False)),
+            show_path=bool(settings.get("show_path", True)),
             show_checkboxes=bool(settings.get("show_checkboxes", True)),
+            load_in_background=True,
         )
         apply_dialog_size(
             dialog, self._ui_dialog_sizes(), DIALOG_RUNNING_APPS
@@ -9676,7 +10242,7 @@ class App(QMainWindow):
                 self._applied_sort = dict(sort)
         self._update_sort_indicator()
 
-        show_path = bool(settings.get("show_path", False))
+        show_path = bool(settings.get("show_path", True))
         self.table.setColumnHidden(COLUMN_PATH, not show_path)
         self.table.setColumnHidden(
             COLUMN_CHECK,
@@ -9736,11 +10302,14 @@ class App(QMainWindow):
             if self._icon_preload_active and self._icon_preload_overlay:
                 message = self._icon_preload_message()
             overlay.start(message)
+            self.table.set_hover_blocked(True)
             self._icon_preload_overlay = True
             return
         if self._icon_preload_active and self._icon_preload_overlay:
             overlay.start(self._icon_preload_message())
+            self.table.set_hover_blocked(True)
             return
+        self.table.set_hover_blocked(False)
         overlay.stop()
 
     def _icon_preload_message(self) -> str:
@@ -9865,44 +10434,25 @@ class App(QMainWindow):
         return theme.TEXT
 
     def _render_log(self) -> None:
-        self.log_text.clear()
-        cursor = self.log_text.textCursor()
-        for index, (timestamp, message, level) in enumerate(self._log_entries):
-            cursor.movePosition(QTextCursor.MoveOperation.End)
-            if index:
-                cursor.insertBlock()
-            fmt = QTextCharFormat()
-            fmt.setForeground(QColor(self._log_color(level)))
-            cursor.insertText(f"[{timestamp}] {message}", fmt)
-        self.log_text.verticalScrollBar().setValue(
-            self.log_text.verticalScrollBar().maximum()
+        self.log_text.set_entries(
+            self._log_entries, placeholder=tr(self._log_placeholder_key)
         )
 
     def _clear_log(self) -> None:
         self._log_entries.clear()
-        self.log_text.clear()
+        self._log_placeholder_key = "app.details.log.cleared"
+        self.log_text.clear_entries(tr(self._log_placeholder_key))
 
     def _log(self, message: str) -> None:
         timestamp = datetime.now().strftime("%H:%M:%S")
-        self._log_entries.append(
-            (timestamp, message, self._log_level(message))
-        )
+        level = self._log_level(message)
+        self._log_entries.append((timestamp, message, level))
+        self._log_placeholder_key = "app.details.log.empty"
         if len(self._log_entries) > 2000:
             self._log_entries = self._log_entries[-2000:]
             self._render_log()
         else:
-            cursor = self.log_text.textCursor()
-            cursor.movePosition(QTextCursor.MoveOperation.End)
-            if not self.log_text.document().isEmpty():
-                cursor.insertBlock()
-            fmt = QTextCharFormat()
-            fmt.setForeground(
-                QColor(self._log_color(self._log_entries[-1][2]))
-            )
-            cursor.insertText(f"[{timestamp}] {message}", fmt)
-            self.log_text.verticalScrollBar().setValue(
-                self.log_text.verticalScrollBar().maximum()
-            )
+            self.log_text.append_entry(timestamp, message, level)
         LOG.info(message)
 
     def _restore_geometry(self) -> None:
@@ -10007,8 +10557,8 @@ def refresh_theme() -> None:
     )
     FIRST_RUN_FEATURE_OPTIONS = (
         (
-            "star-filled",
-            theme.ICON_FAVORITE,
+            "checkbox-checked",
+            theme.ACCENT,
             tr("first_run.welcome.feature1.title"),
             tr("first_run.welcome.point1"),
         ),
@@ -10143,8 +10693,8 @@ def refresh_texts() -> None:
     )
     FIRST_RUN_FEATURE_OPTIONS = (
         (
-            "star-filled",
-            theme.ICON_FAVORITE,
+            "checkbox-checked",
+            theme.ACCENT,
             tr("first_run.welcome.feature1.title"),
             tr("first_run.welcome.point1"),
         ),

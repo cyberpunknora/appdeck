@@ -11,8 +11,16 @@ from i18n import tr, trn
 
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QByteArray, QRectF, Qt  # noqa: F401
+from PySide6.QtGui import (
+    QColor,
+    QGuiApplication,
+    QIcon,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtSvg import QSvgRenderer
 
 ICONS_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
@@ -57,6 +65,80 @@ def pixmap(name: str, color: str, size: int = ICON_SIZE) -> QPixmap:
         painter.end()
     result.setDevicePixelRatio(ratio)
     _pixmap_cache[key] = result
+    return result
+
+
+def checked_box_pixmap(
+    fill: str, mark: str, size: int = 18
+) -> QPixmap:
+    """Отмеченный чекбокс для карточек: залитый квадрат с галочкой."""
+
+    ratio = device_pixel_ratio()
+    pixels = max(1, round(size * ratio))
+    result = QPixmap(pixels, pixels)
+    result.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(result)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        border = max(1.0, size * 0.09) * ratio
+        rect = QRectF(
+            border / 2.0,
+            border / 2.0,
+            pixels - border,
+            pixels - border,
+        )
+        radius = size * 0.24 * ratio
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(fill))
+        painter.drawRoundedRect(rect, radius, radius)
+        pen = QPen(QColor(mark))
+        pen.setWidthF(max(1.4, size * 0.11) * ratio)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        path = QPainterPath()
+        path.moveTo(pixels * 0.25, pixels * 0.52)
+        path.lineTo(pixels * 0.43, pixels * 0.70)
+        path.lineTo(pixels * 0.76, pixels * 0.32)
+        painter.drawPath(path)
+    finally:
+        painter.end()
+    result.setDevicePixelRatio(ratio)
+    return result
+
+
+def icon_with_gap(
+    name: str,
+    color: str,
+    size: int = ICON_SIZE,
+    gap: int = 4,
+    disabled_color: str | None = None,
+) -> QIcon:
+    """Иконка кнопки с прозрачным отступом справа: расстояние до текста.
+
+    QPushButton не умеет настраивать зазор между иконкой и подписью,
+    поэтому пустые пиксели добавляются в саму картинку (iconSize шире).
+    """
+
+    def padded(source_color: str) -> QPixmap:
+        base = pixmap(name, source_color, size)
+        ratio = base.devicePixelRatio() or 1.0
+        result = QPixmap(
+            max(1, round((size + gap) * ratio)),
+            max(1, round(size * ratio)),
+        )
+        result.setDevicePixelRatio(ratio)
+        result.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(result)
+        try:
+            painter.drawPixmap(0, 0, base)
+        finally:
+            painter.end()
+        return result
+
+    result = QIcon(padded(color))
+    if disabled_color:
+        result.addPixmap(padded(disabled_color), QIcon.Mode.Disabled)
     return result
 
 

@@ -41,6 +41,9 @@ EXPECTED = {
     "search",
     "help",
     "bug",
+    "arrow-left",
+    "arrow-right",
+    "shortcut",
     "app",
 }
 

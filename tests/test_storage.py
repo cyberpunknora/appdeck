@@ -109,7 +109,7 @@ class NormalizeSettingsTest(StorageTestBase):
     def test_bad_value_type_falls_back_to_default(self) -> None:
         normalized = normalize_settings({"ui": {"show_path": "нет"}})
 
-        self.assertIs(normalized["ui"]["show_path"], False)
+        self.assertIs(normalized["ui"]["show_path"], True)
 
     def test_security_section_defaults_and_ignores_wrong_type(self) -> None:
         self.assertEqual(
@@ -305,11 +305,11 @@ class NormalizeSettingsTest(StorageTestBase):
             normalized["ui"]["column_widths"], dict(COLUMN_WIDTH_DEFAULTS)
         )
 
-    def test_show_path_defaults_to_false(self) -> None:
-        self.assertIs(normalize_settings({})["ui"]["show_path"], False)
+    def test_show_path_defaults_to_true(self) -> None:
+        self.assertIs(normalize_settings({})["ui"]["show_path"], True)
         self.assertIs(
             normalize_settings({"ui": {"show_path": "да"}})["ui"]["show_path"],
-            False,
+            True,
         )
         self.assertIs(
             normalize_settings({"ui": {"show_path": True}})["ui"]["show_path"],
@@ -439,7 +439,7 @@ class NormalizeSettingsTest(StorageTestBase):
                 self.assertEqual(ui["geometry"], "")
                 self.assertIs(ui["filters_open"], False)
                 self.assertEqual(ui["dialog_sizes"], dict(DIALOG_SIZE_DEFAULTS))
-                self.assertIs(ui["show_path"], False)
+                self.assertIs(ui["show_path"], True)
                 self.assertIs(ui["details_open"], True)
                 self.assertEqual(
                     normalized["schema_version"], SETTINGS_SCHEMA_VERSION
@@ -453,7 +453,7 @@ class NormalizeSettingsTest(StorageTestBase):
             {"check": 50, "status": 120, "name": 320, "path": 600},
         )
         self.assertIs(ui["column_widths_custom"], True)
-        self.assertIs(ui["show_path"], False)
+        self.assertIs(ui["show_path"], True)
         self.assertIs(ui["details_open"], False)
         self.assertIs(ui["filters_open"], False)
         self.assertEqual(ui["dialog_sizes"], dict(DIALOG_SIZE_DEFAULTS))

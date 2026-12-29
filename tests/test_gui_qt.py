@@ -161,7 +161,9 @@ from ui import theme  # noqa: E402
 from ui.widgets import PROFILE_CHIP_HEIGHT, ProfileChip as ProfileChipWidget  # noqa: E402
 from ui.app_icons import AppIconCache  # noqa: E402
 from ui.widgets import (  # noqa: E402
+    HISTORY_BUTTON_SIZE,
     PLAQUE_HEIGHT,
+    PLAQUE_PADDING,
     ROUND_BUTTON_SIZE,
     InfoBar,
     SearchField,
@@ -517,7 +519,7 @@ class FakeController:
         widths = ui.get("column_widths")
         widths = dict(widths) if isinstance(widths, dict) else {}
         return {
-            "show_path": ui.get("show_path", False),
+            "show_path": ui.get("show_path", True),
             "show_checkboxes": ui.get("show_checkboxes", True),
             "column_widths": {
                 "check": widths.get("check", 50),
@@ -818,7 +820,22 @@ MANUAL_APP = AppInfo(
 )
 
 
-class GuiQtTest(unittest.TestCase):
+class QtTestCase(unittest.TestCase):
+    """Гарантированно удаляет виджеты после каждого теста без event loop."""
+
+    def run(self, result=None):
+        try:
+            return super().run(result)
+        finally:
+            application = QApplication.instance()
+            if application is not None:
+                application.sendPostedEvents(
+                    None, QEvent.Type.DeferredDelete
+                )
+                application.processEvents()
+
+
+class GuiQtTest(QtTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.application = QApplication.instance() or QApplication([])
@@ -831,9 +848,9 @@ class GuiQtTest(unittest.TestCase):
         self.window.close()
         self.window.deleteLater()
 
-    def test_window_builds_with_hidden_path_column(self) -> None:
+    def test_window_builds_with_visible_path_column(self) -> None:
         self.assertEqual(self.window.windowTitle(), "App Opener")
-        self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
+        self.assertFalse(self.window.table.isColumnHidden(COLUMN_PATH))
         self.assertEqual(self.window.model.rowCount(), 0)
 
     def test_close_only_result_logs_not_running(self) -> None:
@@ -1554,10 +1571,12 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual(self.window.info_bar.severity, "error")
         self.assertIn("Файл не найден", self.window.info_bar.label.text())
 
-    def test_add_running_with_empty_list_shows_info(self) -> None:
-        self.window._on_add_running()
-        self.assertFalse(self.window.info_bar.isHidden())
-        self.assertIn("не найдены", self.window.info_bar.label.text())
+    def test_add_running_opens_dialog_without_blocking(self) -> None:
+        with patch(
+            "gui_qt.RunningAppsDialog.exec", return_value=0
+        ) as execute:
+            self.window._on_add_running()
+        execute.assert_called_once()
 
     def test_refresh_button_has_icon_and_text(self) -> None:
         button = self.window.refresh_button
@@ -1565,7 +1584,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual(button.text(), "Обновить список")
         self.assertEqual(button.objectName(), "bottomRefreshButton")
         self.assertFalse(button.icon().isNull())
-        self.assertEqual(button.iconSize(), QSize(16, 16))
+        self.assertEqual(button.iconSize(), QSize(21, 16))
         self.assertEqual(button.height(), SECONDARY_BUTTON_HEIGHT)
         self.assertIn("Обновить список", button.toolTip())
         self.assertIs(button.parent(), self.window.bottom_bar)
@@ -1600,10 +1619,17 @@ class GuiQtTest(unittest.TestCase):
     def test_command_bar_controls_share_one_height(self) -> None:
         self.assertEqual(self.window.search_field.height(), PLAQUE_HEIGHT)
         self.assertEqual(self.window.settings_button.height(), PLAQUE_HEIGHT)
-        self.assertEqual(self.window.history_back.height(), ROUND_BUTTON_SIZE)
+        self.assertEqual(
+            self.window.history_back.height(), HISTORY_BUTTON_SIZE
+        )
+        self.assertEqual(
+            self.window.history_forward.height(), HISTORY_BUTTON_SIZE
+        )
         plaque = self.window.findChild(QFrame, "iconPlaque")
         self.assertIsNotNone(plaque)
-        self.assertEqual(plaque.height(), PLAQUE_HEIGHT)
+        self.assertEqual(
+            plaque.height(), HISTORY_BUTTON_SIZE + PLAQUE_PADDING * 2
+        )
         self.assertEqual(
             self.window.filters_button.height(), SECONDARY_BUTTON_HEIGHT
         )
@@ -1715,7 +1741,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertIn("background: transparent", block)
         self.assertIn("border: none", block)
         card_block = qss.split("QFrame#tableCard {", 1)[1].split("}", 1)[0]
-        self.assertIn("border-radius: 18px", card_block)
+        self.assertIn("border-radius: 12px", card_block)
 
     def test_second_row_controls_follow_size_hierarchy(self) -> None:
         self.window.show()
@@ -2023,23 +2049,23 @@ class GuiQtTest(unittest.TestCase):
         with patch.object(
             self.controller, "set_ui_setting", return_value=False
         ):
-            self.window._on_setting_changed("show_path", True)
+            self.window._on_setting_changed("show_path", False)
 
-        self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
+        self.assertFalse(self.window.table.isColumnHidden(COLUMN_PATH))
         self.assertIn("Не удалось сохранить", self.window.log_text.toPlainText())
 
     def test_show_path_setting_reveals_and_hides_column(self) -> None:
-        self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
-
-        self.window._on_setting_changed("show_path", True)
-
         self.assertFalse(self.window.table.isColumnHidden(COLUMN_PATH))
-        self.assertTrue(self.controller.ui_settings()["show_path"])
 
         self.window._on_setting_changed("show_path", False)
 
         self.assertTrue(self.window.table.isColumnHidden(COLUMN_PATH))
         self.assertFalse(self.controller.ui_settings()["show_path"])
+
+        self.window._on_setting_changed("show_path", True)
+
+        self.assertFalse(self.window.table.isColumnHidden(COLUMN_PATH))
+        self.assertTrue(self.controller.ui_settings()["show_path"])
 
     def test_show_checkboxes_setting_hides_column(self) -> None:
         self.assertFalse(self.window.table.isColumnHidden(COLUMN_CHECK))
@@ -2180,14 +2206,14 @@ class GuiQtTest(unittest.TestCase):
         ):
             with self.subTest(column=column):
                 self.assertEqual(window.table.columnWidth(column), expected)
-        self.assertTrue(window.table.isColumnHidden(COLUMN_PATH))
+        self.assertFalse(window.table.isColumnHidden(COLUMN_PATH))
         self.assertEqual(
             self.controller.ui_settings()["column_widths"]["path"], 600
         )
 
     def test_reset_ui_settings_restores_defaults_after_confirmation(self) -> None:
         window = self.window
-        window._on_setting_changed("show_path", True)
+        window._on_setting_changed("show_path", False)
         window._on_setting_changed("show_checkboxes", False)
         window.filters_button.click()
         window.resize(900, 600)
@@ -2212,9 +2238,9 @@ class GuiQtTest(unittest.TestCase):
         ) as ask:
             dialog.reset_ui_button.click()
         ask.assert_called_once()
-        self.assertTrue(dialog.show_path_checkbox.isChecked())
+        self.assertFalse(dialog.show_path_checkbox.isChecked())
         self.assertFalse(dialog.show_checkboxes_checkbox.isChecked())
-        self.assertTrue(self.controller.ui_settings()["show_path"])
+        self.assertFalse(self.controller.ui_settings()["show_path"])
 
         with patch(
             "gui_qt.QMessageBox.question",
@@ -2223,7 +2249,7 @@ class GuiQtTest(unittest.TestCase):
             dialog.reset_ui_button.click()
 
         settings = self.controller.ui_settings()
-        self.assertFalse(settings["show_path"])
+        self.assertTrue(settings["show_path"])
         self.assertTrue(settings["show_checkboxes"])
         self.assertTrue(settings["column_widths_custom"])
         self.assertEqual(
@@ -2239,10 +2265,10 @@ class GuiQtTest(unittest.TestCase):
         )
         self.assertFalse(window._filters_open)
         self.assertTrue(window.filter_host.isHidden())
-        self.assertTrue(window.table.isColumnHidden(COLUMN_PATH))
+        self.assertFalse(window.table.isColumnHidden(COLUMN_PATH))
         self.assertFalse(window.table.isColumnHidden(COLUMN_CHECK))
         self.assertEqual((window.width(), window.height()), (1280, 720))
-        self.assertFalse(dialog.show_path_checkbox.isChecked())
+        self.assertTrue(dialog.show_path_checkbox.isChecked())
         self.assertTrue(dialog.show_checkboxes_checkbox.isChecked())
         self.assertEqual((dialog.width(), dialog.height()), (940, 480))
         self.assertIn("Оформление сброшено", window.log_text.toPlainText())
@@ -2742,7 +2768,7 @@ class GuiQtTest(unittest.TestCase):
         )
 
 
-class FilterChipsTest(unittest.TestCase):
+class FilterChipsTest(QtTestCase):
     """Полоса чипов: фильтрация, счётчики, скрытые и выбор вне фильтра."""
 
     @classmethod
@@ -3209,7 +3235,7 @@ class FilterChipsTest(unittest.TestCase):
         self.assertTrue(chip.isChecked())
 
 
-class SortTest(unittest.TestCase):
+class SortTest(QtTestCase):
     """Сортировка по заголовкам, индикатор, память и приоритет."""
 
     @classmethod
@@ -3562,7 +3588,7 @@ class SortTest(unittest.TestCase):
         )
 
 
-class SelectionAndHistoryTest(unittest.TestCase):
+class SelectionAndHistoryTest(QtTestCase):
     """ПКМ по отмеченным строкам, отмена и клавиатурный выбор."""
 
     @classmethod
@@ -4009,7 +4035,7 @@ class SelectionAndHistoryTest(unittest.TestCase):
         )
 
 
-class PlanPanelTest(unittest.TestCase):
+class PlanPanelTest(QtTestCase):
     """Pop-up «Сводка / Журнал»: вкладка «Сводка» с двумя колонками."""
 
     @classmethod
@@ -4302,7 +4328,7 @@ class PlanPanelTest(unittest.TestCase):
 
 
 
-class BottomOverlayTest(unittest.TestCase):
+class BottomOverlayTest(QtTestCase):
     """Плавающие элементы над таблицей: чипы и pop-up не сжимают таблицу."""
 
     @classmethod
@@ -4723,7 +4749,7 @@ class BottomOverlayTest(unittest.TestCase):
         self.assertFalse(self.window.popup_host.isVisible())
 
 
-class RowActionsTest(unittest.TestCase):
+class RowActionsTest(QtTestCase):
     """Чистая сборка рядов иконок без виджетов."""
 
     def test_statuses_have_fixed_order_and_colors(self) -> None:
@@ -5131,7 +5157,7 @@ class RowActionsTest(unittest.TestCase):
         )
 
 
-class RowActionInteractionTest(unittest.TestCase):
+class RowActionInteractionTest(QtTestCase):
     """Нажатия по иконкам, наведение, горячие клавиши и события."""
 
     @classmethod
@@ -5510,7 +5536,7 @@ class RowActionInteractionTest(unittest.TestCase):
             self._menu_action("remove", "manual")
 
         self.assertEqual(question.call_count, 1)
-        self.assertIn("apps.json", question.call_args.args[2])
+        self.assertIn("вручную", question.call_args.args[2])
         self.assertEqual(self.controller.removed, ["manual"])
 
     def test_manual_trash_can_be_cancelled(self) -> None:
@@ -5698,7 +5724,7 @@ class RowActionInteractionTest(unittest.TestCase):
         delegate = self.window.table.app_delegate
         index = self._index(COLUMN_STATUS, "active")
         hit = self._rect_in(COLUMN_STATUS, "favorite", "active")
-        point = QPoint(hit.center().x(), hit.top() + 5)
+        point = QPoint(hit.left(), hit.center().y())
 
         delegate.set_hover(index.row(), None)
         self.application.processEvents()
@@ -6174,7 +6200,7 @@ class RowActionInteractionTest(unittest.TestCase):
         self.assertIn("Запущено: Блокнот", self.window.log_text.toPlainText())
 
 
-class DragSelectionTest(unittest.TestCase):
+class DragSelectionTest(QtTestCase):
     """Протяжка с зажатой ЛКМ: одно целевое состояние и автопрокрутка."""
 
     @classmethod
@@ -6435,7 +6461,7 @@ class DragSelectionTest(unittest.TestCase):
         self.assertFalse(self.table.drag_active)
 
 
-class RefreshAgeTextTest(unittest.TestCase):
+class RefreshAgeTextTest(QtTestCase):
     NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 
     def test_unknown_time(self) -> None:
@@ -6509,7 +6535,7 @@ RUNNING = [
 ]
 
 
-class RunningAppsDialogTest(unittest.TestCase):
+class RunningAppsDialogTest(QtTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.application = QApplication.instance() or QApplication([])
@@ -7064,7 +7090,7 @@ class RunningAppsDialogTest(unittest.TestCase):
             dialog.deleteLater()
 
 
-class ProfileCapsuleTest(unittest.TestCase):
+class ProfileCapsuleTest(QtTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.application = QApplication.instance() or QApplication([])
@@ -7280,10 +7306,14 @@ class ProfileCapsuleTest(unittest.TestCase):
                 if action.data() is not None
             }
             self.assertEqual(
-                set(actions), {"edit", "duplicate", "delete"}
+                set(actions), {"edit", "duplicate", "shortcut", "delete"}
             )
             self.assertEqual(actions["edit"].text(), "Редактировать")
             self.assertEqual(actions["duplicate"].text(), "Дублировать")
+            self.assertEqual(
+                actions["shortcut"].text(),
+                "Создать ярлык на рабочем столе",
+            )
             self.assertEqual(actions["delete"].text(), "Удалить")
 
             order = [
@@ -7301,6 +7331,7 @@ class ProfileCapsuleTest(unittest.TestCase):
                     "separator",
                     "edit",
                     "duplicate",
+                    "shortcut",
                     "separator",
                     "delete",
                 ],
@@ -7367,7 +7398,7 @@ class ProfileCapsuleTest(unittest.TestCase):
         self.assertEqual(list(self.window.profile_buttons), ["p1"])
 
 
-class ProfileAppPickerDialogTest(unittest.TestCase):
+class ProfileAppPickerDialogTest(QtTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.application = QApplication.instance() or QApplication([])
@@ -7670,10 +7701,17 @@ class ProfileAppPickerDialogTest(unittest.TestCase):
                 table.columnWidth(PROFILE_TABLE_NAME),
                 SMALL_COLUMN_WIDTH_DEFAULTS["name"],
             )
-            self.assertEqual(
-                table.columnWidth(PROFILE_TABLE_PATH),
-                SMALL_COLUMN_WIDTH_DEFAULTS["path"],
+            expected_path = max(
+                40,
+                table.viewport().width()
+                - SMALL_COLUMN_WIDTH_DEFAULTS["check"]
+                - SMALL_COLUMN_WIDTH_DEFAULTS["name"]
+                - 2,
             )
+            self.assertEqual(
+                table.columnWidth(PROFILE_TABLE_PATH), expected_path
+            )
+            self.assertEqual(table.horizontalScrollBar().maximum(), 0)
             table.setColumnWidth(PROFILE_TABLE_NAME, 120)
             self.assertEqual(table.columnWidth(PROFILE_TABLE_NAME), 120)
         finally:
@@ -7926,7 +7964,7 @@ class FakeProfilePicker:
         return list(self.picked)
 
 
-class ProfileEditorDialogTest(unittest.TestCase):
+class ProfileEditorDialogTest(QtTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.application = QApplication.instance() or QApplication([])
@@ -8557,7 +8595,7 @@ class ProfileEditorDialogTest(unittest.TestCase):
         finally:
             dialog.deleteLater()
 
-class S4aComponentsTest(unittest.TestCase):
+class S4aComponentsTest(QtTestCase):
     def test_profile_editor_name_field_focus_and_cursor(self) -> None:
         dialog = ProfileEditorDialog(APPS)
         try:
@@ -8730,14 +8768,43 @@ class S4aComponentsTest(unittest.TestCase):
         picker = self.make_picker()
         editor = ProfileEditorDialog(APPS)
         running = self.make_running()
+        def move_over(table: Any, position: QPoint) -> None:
+            event = QMouseEvent(
+                QEvent.Type.MouseMove,
+                QPointF(position),
+                QPointF(position),
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            table.mouseMoveEvent(event)
+
         try:
             window.show()
             self.application.processEvents()
             pointer = Qt.CursorShape.PointingHandCursor
+            arrow = Qt.CursorShape.ArrowCursor
             ibeam = Qt.CursorShape.IBeamCursor
-            self.assertEqual(
-                window.table.viewport().cursor().shape(), pointer
-            )
+
+            def check_table_cursor(table: Any, column: int) -> None:
+                self.assertEqual(
+                    table.viewport().cursor().shape(), arrow
+                )
+                rect = table.visualRect(table.model().index(0, column))
+                move_over(table, rect.center())
+                self.assertEqual(
+                    table.viewport().cursor().shape(), pointer
+                )
+                empty = QPoint(
+                    table.viewport().width() // 2,
+                    table.viewport().height() - 4,
+                )
+                move_over(table, empty)
+                self.assertEqual(
+                    table.viewport().cursor().shape(), arrow
+                )
+
+            check_table_cursor(window.table, COLUMN_NAME)
             self.assertEqual(window.search_field.cursor().shape(), pointer)
             self.assertEqual(window.search_edit.cursor().shape(), pointer)
             window.search_edit.setFocus()
@@ -8755,7 +8822,6 @@ class S4aComponentsTest(unittest.TestCase):
                 window.filter_clear_chip,
             ):
                 self.assertEqual(button.cursor().shape(), pointer)
-            self.assertEqual(picker.table.viewport().cursor().shape(), pointer)
             self.assertEqual(picker.cancel_button.cursor().shape(), pointer)
             self.assertEqual(picker.search_edit.cursor().shape(), pointer)
             self.assertEqual(editor.name_edit.cursor().shape(), pointer)
@@ -8768,9 +8834,11 @@ class S4aComponentsTest(unittest.TestCase):
             self.assertEqual(
                 editor.save_button.cursor().shape(), pointer
             )
-            self.assertEqual(
-                running.table.viewport().cursor().shape(), pointer
-            )
+            picker.show()
+            running.show()
+            self.application.processEvents()
+            check_table_cursor(picker.table, PROFILE_TABLE_NAME)
+            check_table_cursor(running.table, RUNNING_TABLE_NAME)
         finally:
             for owner in (window, picker, editor, running):
                 owner.close()
@@ -8819,7 +8887,7 @@ class S4aComponentsTest(unittest.TestCase):
                     self.assertEqual(
                         dialog.table.horizontalHeader().count(), columns
                     )
-                    self.assertTrue(
+                    self.assertFalse(
                         dialog.table.isColumnHidden(
                             dialog.table.path_column
                         )
@@ -8830,14 +8898,27 @@ class S4aComponentsTest(unittest.TestCase):
                         )
                     )
                     dialog.table.set_column_visibility(
-                        show_path=True, show_checkboxes=False
+                        show_path=False, show_checkboxes=False
+                    )
+                    self.assertTrue(
+                        dialog.table.isColumnHidden(
+                            dialog.table.path_column
+                        )
+                    )
+                    self.assertTrue(
+                        dialog.table.isColumnHidden(
+                            dialog.table.check_column
+                        )
+                    )
+                    dialog.table.set_column_visibility(
+                        show_path=True, show_checkboxes=True
                     )
                     self.assertFalse(
                         dialog.table.isColumnHidden(
                             dialog.table.path_column
                         )
                     )
-                    self.assertTrue(
+                    self.assertFalse(
                         dialog.table.isColumnHidden(
                             dialog.table.check_column
                         )
@@ -9014,7 +9095,7 @@ class S4aComponentsTest(unittest.TestCase):
                 dialog.deleteLater()
 
 
-class HotkeysTest(unittest.TestCase):
+class HotkeysTest(QtTestCase):
     """S8: фиксированный набор горячих клавиш, справка и настройки."""
 
     REQUIRED = (
@@ -9146,22 +9227,23 @@ class HotkeysTest(unittest.TestCase):
             self.assertIn(description, text)
         self.assertEqual(dialog.close_button.text(), "Закрыть")
 
-    def test_settings_dialog_shows_full_hotkey_list(self) -> None:
-        dialog = SettingsDialog(self.controller.ui_settings(), self.window)
+    def test_hotkeys_are_in_help_with_keycaps(self) -> None:
+        dialog = HelpDialog()
         self.addCleanup(dialog.deleteLater)
-        self.assertEqual(len(dialog.hotkey_labels), len(HOTKEY_ENTRIES))
-        for (keys_label, desc_label), (sequence, description) in zip(
-            dialog.hotkey_labels, HOTKEY_ENTRIES
-        ):
-            self.assertEqual(keys_label.objectName(), "hotkeyKeys")
-            self.assertEqual(desc_label.objectName(), "hotkeyDescription")
-            self.assertEqual(keys_label.text(), sequence)
-            self.assertEqual(desc_label.text(), description)
-        headings = [
+        dialog.topics_list.setCurrentRow(dialog.topics_list.count() - 1)
+        self.application.processEvents()
+        key_caps = dialog.browser.findChildren(QLabel, "hotkeyKey")
+        self.assertTrue(key_caps)
+        descriptions = [
             label.text()
-            for label in dialog.findChildren(QLabel, "settingsHeading")
+            for label in dialog.browser.findChildren(
+                QLabel, "hotkeyDescription"
+            )
         ]
-        self.assertIn("Горячие клавиши", headings)
+        self.assertEqual(
+            descriptions, [description for _seq, description in HOTKEY_ENTRIES]
+        )
+        self.assertNotIn("hotkeys", dialog._settings_pages if hasattr(dialog, "_settings_pages") else {})
 
     def test_help_and_settings_follow_language_switch(self) -> None:
         import gui_qt
@@ -9318,7 +9400,7 @@ class HotkeysTest(unittest.TestCase):
         settings_exec.assert_not_called()
 
 
-class LocalizationTest(unittest.TestCase):
+class LocalizationTest(QtTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.application = QApplication.instance() or QApplication([])
@@ -9380,7 +9462,7 @@ class LocalizationTest(unittest.TestCase):
         self.assertEqual(gui_qt.HEADERS[0], "Выбор")
 
 
-class DialogSkeletonTest(unittest.TestCase):
+class DialogSkeletonTest(QtTestCase):
     """18d-A: ToggleSwitch, inline-валидация, Tab-порядок и Esc/Enter."""
 
     @classmethod
@@ -9465,7 +9547,10 @@ class DialogSkeletonTest(unittest.TestCase):
 
     def test_main_table_hides_horizontal_scrollbar_when_columns_fit(self) -> None:
         controller = FakeController(
-            [AppInfo(id="a0", name="A", target="C:/A.exe")]
+            [
+                AppInfo(id=f"a{i}", name=f"App {i}", target="C:/A.exe")
+                for i in range(40)
+            ]
         )
         controller.settings["ui"] = {
             "theme": "dark",
@@ -9481,6 +9566,7 @@ class DialogSkeletonTest(unittest.TestCase):
             window.show()
             self.application.processEvents()
             table = window.table
+            self.assertTrue(table.verticalScrollBar().isVisible())
             table.setColumnWidth(COLUMN_CHECK, 50)
             table.setColumnWidth(COLUMN_STATUS, 120)
             table.setColumnWidth(COLUMN_NAME, 320)
@@ -9492,6 +9578,7 @@ class DialogSkeletonTest(unittest.TestCase):
                 table.viewport().width(),
             )
             self.assertFalse(table.horizontalScrollBar().isVisible())
+            self.assertTrue(table.verticalScrollBar().isVisible())
         finally:
             window.close()
             window.deleteLater()
@@ -9523,9 +9610,8 @@ class DialogSkeletonTest(unittest.TestCase):
                 [
                     "Общие",
                     "Внешний вид",
-                    "Сканирование",
+                    "Поиск приложений",
                     "Защита",
-                    "Горячие клавиши",
                     "Трей и уведомления",
                     "О программе",
                 ],
@@ -9537,7 +9623,6 @@ class DialogSkeletonTest(unittest.TestCase):
                     "appearance",
                     "scan",
                     "security",
-                    "hotkeys",
                     "tray",
                     "about",
                 ],
@@ -9565,7 +9650,7 @@ class DialogSkeletonTest(unittest.TestCase):
             self.assertIsInstance(dialog.type_combo, StyledComboBox)
             self.assertFalse(dialog.github_button.isEnabled())
             self.assertIn(
-                "URL", dialog.github_button.toolTip()
+                "Ссылка", dialog.github_button.toolTip()
             )
             self.assertIn(
                 "журнала", dialog.composition_label.text()

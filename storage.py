@@ -20,7 +20,7 @@ BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = BASE_DIR / "settings.json"
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 
-SETTINGS_SCHEMA_VERSION = 9
+SETTINGS_SCHEMA_VERSION = 10
 
 # Ширины колонок: стандартизированные значения (кратны 10 px), снятые с
 # ручной настройки; пользователь может менять каждую
@@ -43,7 +43,7 @@ DIALOG_SIZE_DEFAULTS: dict[str, tuple[int, int]] = {
     "profile_editor": (700, 400),
     "profile_picker": (780, 440),
     "running_apps": (840, 480),
-    "help": (640, 560),
+    "help": (780, 560),
 }
 MIN_DIALOG_SIDE = 200
 MAX_DIALOG_SIDE = 4000
@@ -55,8 +55,8 @@ MAX_DIALOG_SIDE = 4000
 SMALL_COLUMN_WIDTH_DEFAULTS: dict[str, int] = {
     "check": 50,
     "name": 200,
-    "path": 440,
-    "window": 240,
+    "path": 324,
+    "window": 209,
 }
 
 # Стартовый размер главного окна (когда геометрия ещё не сохранена) и его
@@ -76,7 +76,7 @@ SORT_KEYS: tuple[str, ...] = ("name", "status", "check", "path")
 # допустимый тип значения. Список расширяется следующими шагами (фильтры,
 # тема), старые файлы без секции ui получают умолчания при загрузке.
 UI_DEFAULTS: dict[str, Any] = {
-    "show_path": False,
+    "show_path": True,
     "show_checkboxes": True,
     "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
     # Ширины из column_widths применяются при старте (умолчания или ручные);
@@ -598,6 +598,8 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
         or isinstance(raw_version, bool)
         or raw_version < 8
     )
+    # Схема 10: колонка «Путь» показывается по умолчанию.
+    show_path_default = reset_layout or raw_version < 10
 
     raw_ui = normalized.get("ui")
     ui = dict(raw_ui) if isinstance(raw_ui, dict) else {}
@@ -621,6 +623,8 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     for key, default in UI_DEFAULTS.items():
         value = ui.get(key, default)
         ui[key] = value if type(value) is type(default) else default
+    if show_path_default:
+        ui["show_path"] = True
     raw_widths = ui.get("column_widths")
     if reset_layout:
         raw_widths = None
