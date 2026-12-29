@@ -14,6 +14,38 @@ from PySide6.QtWidgets import QApplication
 from ui import theme
 
 
+def _luminance(color: str) -> float:
+    value = color.lstrip("#")
+    channels = [int(value[index : index + 2], 16) / 255 for index in (0, 2, 4)]
+
+    def linear(channel: float) -> float:
+        if channel <= 0.03928:
+            return channel / 12.92
+        return ((channel + 0.055) / 1.055) ** 2.4
+
+    red, green, blue = (linear(channel) for channel in channels)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _contrast(first: str, second: str) -> float:
+    high, low = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+SURFACES = (
+    "page",
+    "bg",
+    "surface",
+    "surface_solid",
+    "surface_alt",
+    "surface_hover",
+    "surface_pressed",
+    "selection_bg",
+    "hover_row",
+    "accent_soft",
+)
+
+
 class ThemeTokensTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -73,12 +105,70 @@ class ThemeTokensTest(unittest.TestCase):
     def test_apply_updates_palette_and_stylesheet(self) -> None:
         theme.apply(self.application, "light", "copper")
         self.assertEqual(theme.BG, "#f6f5f3")
-        self.assertEqual(theme.ACCENT, "#945f42")
+        self.assertEqual(theme.ACCENT, "#85553b")
         palette = self.application.palette()
         self.assertEqual(
             palette.color(palette.ColorRole.Window).name(), "#f6f5f3"
         )
-        self.assertIn("#945f42", self.application.styleSheet())
+        self.assertIn("#85553b", self.application.styleSheet())
+
+    def test_text_and_accent_contrast_for_all_themes_and_accents(self) -> None:
+        for mode in ("light", "dark"):
+            for accent in theme.ACCENT_KEYS:
+                theme.set_theme(mode, accent)
+                tokens = theme.TOKENS
+                for foreground in ("text", "text_muted"):
+                    for surface in SURFACES:
+                        with self.subTest(
+                            mode=mode,
+                            accent=accent,
+                            foreground=foreground,
+                            surface=surface,
+                        ):
+                            self.assertGreaterEqual(
+                                _contrast(
+                                    tokens[foreground], tokens[surface]
+                                ),
+                                4.5,
+                            )
+                for foreground in ("accent", "success", "danger", "warning"):
+                    for surface in SURFACES:
+                        with self.subTest(
+                            mode=mode,
+                            accent=accent,
+                            foreground=foreground,
+                            surface=surface,
+                        ):
+                            self.assertGreaterEqual(
+                                _contrast(
+                                    tokens[foreground], tokens[surface]
+                                ),
+                                4.5,
+                            )
+                for state in (
+                    "accent",
+                    "accent_hover",
+                    "accent_pressed",
+                ):
+                    with self.subTest(
+                        mode=mode, accent=accent, state=state
+                    ):
+                        self.assertGreaterEqual(
+                            _contrast(tokens["on_accent"], tokens[state]),
+                            4.5,
+                        )
+
+    def test_muted_icons_have_non_text_contrast(self) -> None:
+        for mode in ("light", "dark"):
+            theme.set_theme(mode, "mono")
+            for surface in SURFACES:
+                with self.subTest(mode=mode, surface=surface):
+                    self.assertGreaterEqual(
+                        _contrast(
+                            theme.ICON_MUTED, theme.TOKENS[surface]
+                        ),
+                        3.0,
+                    )
 
 
 if __name__ == "__main__":

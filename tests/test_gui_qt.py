@@ -9065,6 +9065,61 @@ class S4aComponentsTest(QtTestCase):
                 dialog.close()
                 dialog.deleteLater()
 
+    def test_vertical_scrollbar_reaches_table_top_in_all_tables(self) -> None:
+        apps = [
+            AppInfo(
+                id=f"scroll-{index}",
+                name=f"Приложение {index}",
+                target=f"C:/Tools/App{index}.exe",
+            )
+            for index in range(40)
+        ]
+        running_apps = [
+            RunningApplication(
+                name=f"Процесс {index}",
+                exe=f"C:/Tools/Proc{index}.exe",
+                pid=1000 + index,
+                app_name=f"proc{index}.exe",
+            )
+            for index in range(40)
+        ]
+        window = App(FakeController(apps))  # type: ignore[arg-type]
+        window._apply_filter()
+        picker = ProfileAppPickerDialog(apps, title="Приложения для запуска")
+        running = RunningAppsDialog(
+            None,
+            lambda: list(running_apps),
+            lambda _path, _args: False,
+            lambda _apps: [],
+        )
+        try:
+            window.resize(900, 520)
+            picker.resize(620, 420)
+            running.resize(620, 420)
+            for dialog in (window, picker, running):
+                dialog.show()
+            self.application.processEvents()
+            for name, table in (
+                ("main", window.table),
+                ("picker", picker.table),
+                ("running", running.table),
+            ):
+                with self.subTest(table=name):
+                    vbar = table.verticalScrollBar()
+                    self.assertTrue(vbar.isVisible())
+                    self.assertGreater(vbar.maximum(), 0)
+                    self.assertEqual(vbar.mapTo(table, QPoint(0, 0)).y(), 0)
+                    self.assertEqual(vbar.height(), table.height())
+                    vbar.setValue(vbar.maximum())
+                    self.application.processEvents()
+                    vbar.setValue(0)
+                    self.application.processEvents()
+                    self.assertEqual(vbar.value(), 0)
+        finally:
+            for dialog in (window, picker, running):
+                dialog.close()
+                dialog.deleteLater()
+
     def test_dialog_footer_buttons_share_height(self) -> None:
         picker = self.make_picker()
         editor = ProfileEditorDialog(APPS)

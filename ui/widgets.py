@@ -88,6 +88,39 @@ INFO_BAR_FADE_MS = 160
 TOGGLE_ANIM_MS = 120
 
 
+class ElidedLabel(QLabel):
+    """Однострочная подпись с многоточием, когда не хватает ширины.
+
+    Полный текст остаётся в ``text()``: тесты и логика видят исходную
+    строку, а paintEvent рисует её усечённой по фактической ширине.
+    """
+
+    def __init__(
+        self,
+        text: str = "",
+        parent: QWidget | None = None,
+        *,
+        mode: Qt.TextElideMode = Qt.TextElideMode.ElideRight,
+    ) -> None:
+        super().__init__(text, parent)
+        self._elide_mode = mode
+        self.setMinimumWidth(0)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Preferred,
+        )
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt API
+        painter = QPainter(self)
+        rect = self.contentsRect()
+        text = self.fontMetrics().elidedText(
+            self.text(), self._elide_mode, rect.width()
+        )
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        painter.setFont(self.font())
+        painter.drawText(rect, self.alignment(), text)
+
+
 def fade_in_window(widget: QWidget, duration: int = DIALOG_FADE_MS) -> None:
     """Плавное появление окна/меню через нативную прозрачность (дёшево)."""
 

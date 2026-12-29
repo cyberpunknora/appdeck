@@ -17,6 +17,7 @@ from ui import icons  # noqa: E402
 from ui.widgets import (  # noqa: E402
     PLAQUE_HEIGHT,
     ROUND_BUTTON_SIZE,
+    ElidedLabel,
     IconPlaque,
     round_icon_button,
 )
@@ -51,6 +52,21 @@ class WidgetsTest(unittest.TestCase):
         self.assertEqual(second.parent(), plaque)
         self.assertEqual(plaque.buttons, [first, second])
         self.assertGreater(plaque.width(), ROUND_BUTTON_SIZE * 2)
+
+    def test_elided_label_keeps_full_text_when_narrow(self) -> None:
+        full_text = "Обновлено только что, 15:42 · нажмите, чтобы обновить"
+        label = ElidedLabel(full_text)
+        label.resize(80, 20)
+
+        self.assertEqual(label.text(), full_text)
+        self.assertEqual(label.minimumWidth(), 0)
+        self.assertLess(label.contentsRect().width(), label.sizeHint().width())
+        pixmap = label.grab()
+        self.assertFalse(pixmap.isNull())
+        self.assertEqual((pixmap.width(), pixmap.height()), (80, 20))
+
+        label.deleteLater()
+        self.application.processEvents()
 
 
 if __name__ == "__main__":

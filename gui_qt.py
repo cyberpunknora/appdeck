@@ -138,6 +138,7 @@ from ui import icons, theme
 from ui.app_icons import APP_ICON_SIZE, AppIconCache
 from ui.widgets import (
     BusyOverlay,
+    ElidedLabel,
     FilterChip,
     FilterChipScroll,
     FilterClearChip,
@@ -1364,12 +1365,12 @@ class EmptyStateLabel(QLabel):
 
 
 def align_table_scrollbars(view: QTableView) -> None:
-    """Ограничить вертикальный скроллбар областью под заголовком.
+    """Вертикальный скроллбар на всю высоту таблицы, от самого верха.
 
-    Штатный QTableView растягивает полосу прокрутки на всю высоту, включая
-    заголовок, и её верх обрезается скруглённым углом карточки. Здесь полоса
-    ставится ровно по высоте viewport (под заголовком), а заголовок
-    растягивается на всю ширину таблицы, чтобы справа не было просвета.
+    Заголовок занимает ширину viewport (без полосы скроллбара), чтобы
+    Stretch-заглушка не получала лишние 12 px и не появлялась горизонтальная
+    прокрутка при помещающихся колонках. Сама полоса прокрутки идёт от
+    верхнего края таблицы до нижнего, а не начинается под заголовком.
     """
 
     if getattr(view, "_aligning_scrollbars", False):
@@ -1381,22 +1382,17 @@ def align_table_scrollbars(view: QTableView) -> None:
     try:
         if header is not None and not header.isHidden():
             height = header.height()
-            # Ширина секций — по viewport, без полосы вертикального
-            # скроллбара: иначе Stretch-заглушка получает лишние 12 px
-            # и появляется горизонтальная прокрутка при помещающихся
-            # колонках.
             if header.width() != viewport.width():
                 header.setGeometry(0, 0, viewport.width(), height)
         if vbar is not None:
-            vp = viewport.geometry()
-            height = max(0, vp.height())
+            height = max(0, view.height())
             container = vbar.parentWidget()
             if container is not None and container is not view:
                 # Qt6 держит скроллбар внутри qt_scrollarea_vcontainer:
-                # двигаем контейнер под заголовок, полоса — в его (0, 0).
+                # растягиваем контейнер на всю высоту таблицы, полоса — в (0, 0).
                 container.setGeometry(
                     view.width() - container.width(),
-                    vp.top(),
+                    0,
                     container.width(),
                     height,
                 )
@@ -1404,7 +1400,7 @@ def align_table_scrollbars(view: QTableView) -> None:
             else:
                 vbar.setGeometry(
                     view.width() - vbar.width(),
-                    vp.top(),
+                    0,
                     vbar.width(),
                     height,
                 )
@@ -7441,13 +7437,13 @@ class App(QMainWindow):
         summary = QHBoxLayout(self.summary_widget)
         summary.setContentsMargins(0, 0, 0, 0)
         summary.setSpacing(10)
-        self.updated_label = QLabel(tr("app.bottom.updated_initial"))
+        self.updated_label = ElidedLabel(tr("app.bottom.updated_initial"))
         self.updated_label.setObjectName("summaryItem")
         self.found_label = QLabel(tr("app.bottom.found", count=0))
         self.found_label.setObjectName("summaryItem")
         self.running_label = QLabel(tr("app.bottom.running", count=0))
         self.running_label.setObjectName("summaryItem")
-        summary.addWidget(self.updated_label)
+        summary.addWidget(self.updated_label, 1)
         summary.addWidget(self._summary_separator())
         summary.addWidget(self.found_label)
         summary.addWidget(self._summary_separator())

@@ -209,5 +209,42 @@ class PerformanceBudgetTest(unittest.TestCase):
         self.assertLess(click_max, 25.0)
 
 
+class StartupBudgetTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def test_first_frame_budget_with_500_apps(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            folder_path = Path(folder)
+            apps = _apps()
+            controller = AppController(
+                settings_path=folder_path / "settings.json",
+                apps_path=folder_path / "apps.json",
+                discover=lambda _force: list(apps),
+                snapshot=lambda: ProcessSnapshot(names=set()),
+                spawn=lambda worker: worker(),
+                deferred_saves=True,
+            )
+            started = time.perf_counter()
+            window = App(controller)  # type: ignore[arg-type]
+            window.resize(1280, 720)
+            window.show()
+            self.application.processEvents()
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            try:
+                self.assertTrue(window._first_frame_marked)
+                self.assertGreater(window.model.rowCount(), 0)
+                self.assertLess(elapsed_ms, 500.0)
+                if REPORT:
+                    print(f"startup_first_frame: {elapsed_ms:.2f} ms")
+            finally:
+                window.close()
+                controller.flush_settings()
+                controller.stop_settings_writer()
+                window.deleteLater()
+                self.application.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()
