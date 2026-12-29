@@ -642,10 +642,21 @@ QSS = """
     QPushButton, QToolButton {
         background: %(surface_alt)s;
         border: 1px solid %(border_strong)s;
-        border-radius: 17px;
+        border-radius: 15px;
         padding: 4px 12px;
         min-height: 20px;
         color: %(text)s;
+    }
+    QPushButton#dialogButton {
+        border-radius: 17px;
+    }
+    QDialog QPushButton#dialogButton {
+        border-radius: 17px;
+    }
+    QFrame#dialogCard {
+        background: %(surface)s;
+        border: 1px solid %(border)s;
+        border-radius: 12px;
     }
     QPushButton:hover, QToolButton:hover {
         background: %(surface_hover)s;
@@ -698,7 +709,7 @@ QSS = """
     QLabel#settingsHeading {
         font-weight: 600;
     }
-    QLabel#settingsHint {
+    QLabel#settingsHint, QLabel#dialogHint {
         color: %(text_muted)s;
     }
     QPushButton#accentPreview {

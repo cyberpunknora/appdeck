@@ -1968,6 +1968,11 @@ ui/
 - Меню (18c): `surface_solid`, пункты радиус 6, hover `surface_hover`,
   заголовок 8.5 pt, пункты 9.5 pt; иконки active/inactive — контурные
   цветные/полые `ICON_MUTED`.
+- Диалоги (18d-начало): общая карточка `make_dialog_card()`
+  (`QFrame#dialogCard`, `surface`, рамка `border`, радиус 12, поля 16/14)
+  для редактора профиля и секций настроек; `dialog_button` получает
+  `objectName=dialogButton` (радиус 17, высота 34), глобальные
+  `QPushButton/QToolButton` — 15 px (пилюли для `QMessageBox`, высота 30).
 - Скроллбары (18c): вертикальный скроллбар всех таблиц
   (`align_table_scrollbars`) стартует под заголовком по высоте viewport,
   заголовок растянут на всю ширину таблицы; верх полосы не заходит на

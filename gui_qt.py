@@ -1113,6 +1113,17 @@ def build_dialog_footer(
     return footer
 
 
+def make_dialog_card() -> tuple[QFrame, QVBoxLayout]:
+    """Карточка-секция диалога в едином стиле B2 Graphite."""
+
+    card = QFrame()
+    card.setObjectName("dialogCard")
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(16, 14, 16, 14)
+    layout.setSpacing(8)
+    return card, layout
+
+
 def dialog_button(
     text: str,
     *,
@@ -1128,6 +1139,8 @@ def dialog_button(
         button.setObjectName(object_name)
     elif primary:
         button.setObjectName("primary")
+    else:
+        button.setObjectName("dialogButton")
     if icon is not None:
         button.setIcon(icon)
         button.setIconSize(QSize(14, 14))
@@ -1972,6 +1985,7 @@ class RunningAppsDialog(CenteredDialog):
         hint = QLabel(
             tr("dialog.running.hint")
         )
+        hint.setObjectName("dialogHint")
         hint.setWordWrap(True)
         main.addWidget(hint)
 
@@ -2211,15 +2225,17 @@ class SettingsDialog(CenteredDialog):
         content.setObjectName("settingsContent")
         main = QVBoxLayout(content)
         main.setContentsMargins(0, 0, 8, 0)
-        main.setSpacing(8)
+        main.setSpacing(12)
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
 
+        appearance_card, appearance_layout = make_dialog_card()
+        main.addWidget(appearance_card)
         appearance_heading = QLabel(
             tr("dialog.settings.appearance.heading")
         )
         appearance_heading.setObjectName("settingsHeading")
-        main.addWidget(appearance_heading)
+        appearance_layout.addWidget(appearance_heading)
 
         theme_row = QHBoxLayout()
         theme_row.setSpacing(8)
@@ -2239,7 +2255,7 @@ class SettingsDialog(CenteredDialog):
         )
         theme_row.addWidget(self.theme_combo)
         theme_row.addStretch(1)
-        main.addLayout(theme_row)
+        appearance_layout.addLayout(theme_row)
 
         accent_row = QHBoxLayout()
         accent_row.setSpacing(8)
@@ -2261,17 +2277,19 @@ class SettingsDialog(CenteredDialog):
             self.accent_buttons[key] = button
             accent_row.addWidget(button)
         accent_row.addStretch(1)
-        main.addLayout(accent_row)
+        appearance_layout.addLayout(accent_row)
         self._refresh_accent_previews(current_theme)
 
         appearance_hint = QLabel(tr("dialog.settings.appearance.hint"))
         appearance_hint.setObjectName("settingsHint")
         appearance_hint.setWordWrap(True)
-        main.addWidget(appearance_hint)
+        appearance_layout.addWidget(appearance_hint)
 
+        scan_card, scan_layout = make_dialog_card()
+        main.addWidget(scan_card)
         scan_heading = QLabel(tr("dialog.settings.scan.heading"))
         scan_heading.setObjectName("settingsHeading")
-        main.addWidget(scan_heading)
+        scan_layout.addWidget(scan_heading)
 
         chosen_sources = scan_sources if isinstance(scan_sources, dict) else {}
         self.scan_source_checkboxes: dict[str, QCheckBox] = {}
@@ -2290,18 +2308,20 @@ class SettingsDialog(CenteredDialog):
                 )
             )
             self.scan_source_checkboxes[key] = checkbox
-            main.addWidget(checkbox)
+            scan_layout.addWidget(checkbox)
 
         scan_hint = QLabel(
             tr("dialog.settings.scan.hint")
         )
         scan_hint.setObjectName("settingsHint")
         scan_hint.setWordWrap(True)
-        main.addWidget(scan_hint)
+        scan_layout.addWidget(scan_hint)
 
+        interface_card, interface_layout = make_dialog_card()
+        main.addWidget(interface_card)
         heading = QLabel(tr("dialog.settings.heading"))
         heading.setObjectName("settingsHeading")
-        main.addWidget(heading)
+        interface_layout.addWidget(heading)
 
         language_row = QHBoxLayout()
         language_row.setSpacing(8)
@@ -2319,18 +2339,18 @@ class SettingsDialog(CenteredDialog):
         )
         language_row.addWidget(self.language_combo)
         language_row.addStretch(1)
-        main.addLayout(language_row)
+        interface_layout.addLayout(language_row)
         self.language_hint = QLabel(tr("dialog.settings.language.hint"))
         self.language_hint.setObjectName("settingsHint")
         self.language_hint.setWordWrap(True)
-        main.addWidget(self.language_hint)
+        interface_layout.addWidget(self.language_hint)
 
         self.show_path_checkbox = QCheckBox(tr("dialog.settings.show_path"))
         self.show_path_checkbox.setChecked(
             bool(settings.get("show_path", False))
         )
         self.show_path_checkbox.toggled.connect(self._on_show_path_toggled)
-        main.addWidget(self.show_path_checkbox)
+        interface_layout.addWidget(self.show_path_checkbox)
 
         self.show_checkboxes_checkbox = QCheckBox(
             tr("dialog.settings.show_checkboxes")
@@ -2341,7 +2361,7 @@ class SettingsDialog(CenteredDialog):
         self.show_checkboxes_checkbox.toggled.connect(
             self._on_show_checkboxes_toggled
         )
-        main.addWidget(self.show_checkboxes_checkbox)
+        interface_layout.addWidget(self.show_checkboxes_checkbox)
 
         self.allow_protected_close_checkbox = QCheckBox(
             tr("dialog.settings.allow_protected")
@@ -2355,23 +2375,25 @@ class SettingsDialog(CenteredDialog):
         self.allow_protected_close_checkbox.toggled.connect(
             self._on_allow_protected_close_toggled
         )
-        main.addWidget(self.allow_protected_close_checkbox)
+        interface_layout.addWidget(self.allow_protected_close_checkbox)
 
         hint = QLabel(
             tr("dialog.settings.hint")
         )
         hint.setObjectName("settingsHint")
         hint.setWordWrap(True)
-        main.addWidget(hint)
+        interface_layout.addWidget(hint)
 
+        hotkeys_card, hotkeys_layout = make_dialog_card()
+        main.addWidget(hotkeys_card)
         hotkeys_heading = QLabel(tr("dialog.settings.hotkeys.heading"))
         hotkeys_heading.setObjectName("settingsHeading")
-        main.addWidget(hotkeys_heading)
+        hotkeys_layout.addWidget(hotkeys_heading)
 
         hotkeys_hint = QLabel(tr("dialog.settings.hotkeys.hint"))
         hotkeys_hint.setObjectName("settingsHint")
         hotkeys_hint.setWordWrap(True)
-        main.addWidget(hotkeys_hint)
+        hotkeys_layout.addWidget(hotkeys_hint)
 
         self.hotkey_labels: list[tuple[QLabel, QLabel]] = []
         hotkeys_grid = QGridLayout()
@@ -2391,7 +2413,7 @@ class SettingsDialog(CenteredDialog):
             )
             hotkeys_grid.addWidget(desc_label, row, 1)
             self.hotkey_labels.append((keys_label, desc_label))
-        main.addLayout(hotkeys_grid)
+        hotkeys_layout.addLayout(hotkeys_grid)
 
         main.addStretch(1)
 
@@ -4200,8 +4222,9 @@ class ProfileEditorDialog(CenteredDialog):
         self.resize(width, height)
         self.setMinimumSize(540, 400)
 
-        main = build_dialog_layout(self, spacing=12)
+        main = build_dialog_layout(self, spacing=10)
 
+        identity_card, identity_layout = make_dialog_card()
         identity = QHBoxLayout()
         identity.setSpacing(10)
         self.color_button = QToolButton()
@@ -4223,18 +4246,16 @@ class ProfileEditorDialog(CenteredDialog):
         self.name_edit.textChanged.connect(self._clear_error)
         self.name_edit.returnPressed.connect(self._on_save_clicked)
         identity.addWidget(self.name_edit, 1)
-        main.addLayout(identity)
+        identity_layout.addLayout(identity)
 
         self.error_label = QLabel("")
         self.error_label.setObjectName("profileError")
         self.error_label.setWordWrap(True)
         self.error_label.setVisible(False)
-        main.addWidget(self.error_label)
+        identity_layout.addWidget(self.error_label)
+        main.addWidget(identity_card)
 
-        launch_section = QWidget()
-        launch_layout = QVBoxLayout(launch_section)
-        launch_layout.setContentsMargins(0, 0, 0, 0)
-        launch_layout.setSpacing(6)
+        launch_card, launch_layout = make_dialog_card()
         launch_header = QHBoxLayout()
         launch_header.setSpacing(8)
         launch_title = QLabel(tr("dialog.profile.edit.launch_title"))
@@ -4259,17 +4280,9 @@ class ProfileEditorDialog(CenteredDialog):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
         )
         launch_layout.addWidget(self.launch_list_label)
-        main.addWidget(launch_section)
+        main.addWidget(launch_card)
 
-        divider = QFrame()
-        divider.setObjectName("profileDivider")
-        divider.setFixedHeight(1)
-        main.addWidget(divider)
-
-        close_section = QWidget()
-        close_layout = QVBoxLayout(close_section)
-        close_layout.setContentsMargins(0, 0, 0, 0)
-        close_layout.setSpacing(6)
+        close_card, close_layout = make_dialog_card()
         close_header = QHBoxLayout()
         close_header.setSpacing(8)
         close_title = QLabel(tr("dialog.profile.edit.close_title"))
@@ -4287,7 +4300,7 @@ class ProfileEditorDialog(CenteredDialog):
         close_layout.addLayout(close_header)
 
         mode_row = QHBoxLayout()
-        mode_row.setSpacing(6)
+        mode_row.setSpacing(8)
         self.close_mode_combo = QComboBox()
         self.close_mode_combo.setObjectName("profileModeCombo")
         self.close_mode_combo.setFixedHeight(DIALOG_BUTTON_HEIGHT)
@@ -4317,12 +4330,13 @@ class ProfileEditorDialog(CenteredDialog):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
         )
         close_layout.addWidget(self.close_list_label)
-        main.addWidget(close_section)
+        main.addWidget(close_card)
 
         self.preview_label = QLabel("")
         self.preview_label.setObjectName("profilePreview")
         self.preview_label.setWordWrap(True)
         self.preview_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.preview_label.setContentsMargins(4, 0, 4, 0)
         self.preview_label.setVisible(False)
         main.addWidget(self.preview_label)
 
