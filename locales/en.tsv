@@ -554,3 +554,56 @@ dialog.settings.accent.brass	Brass
 dialog.settings.accent.plum	Plum
 dialog.settings.accent.sage	Sage
 dialog.settings.appearance.hint	Theme and accent apply immediately.
+dialog.settings.tab.general	General
+dialog.settings.tab.appearance	Appearance
+dialog.settings.tab.scan	Scanning
+dialog.settings.tab.security	Security
+dialog.settings.tab.hotkeys	Keyboard shortcuts
+dialog.settings.tab.tray	Tray and notifications
+dialog.settings.tab.about	About
+dialog.settings.tray.heading	Tray and notifications
+dialog.settings.tray.hint	Minimize to tray, the global hotkey and notifications will arrive in one of the upcoming updates.
+dialog.settings.about.heading	App Opener
+dialog.settings.about.version	Version 1.0 · preview
+dialog.settings.about.description	Windows learning app: lists installed applications, launches and closes only the selected ones, supports profiles and process protection.
+dialog.settings.about.stack	Python · PySide6 (Qt) · psutil · pywin32
+dialog.settings.security.heading	Process protection
+dialog.help.topic.getting_started.title	Getting started
+dialog.help.topic.getting_started.body	App Opener lists installed applications. Check the ones you need and press START — only the checked applications are launched. STOP closes only the checked running applications.\n\nFirst run\nThe wizard offers to choose language, theme and scan sources. You can change them later in settings.\n\nSelecting applications\n• Click a row or the square on the left to toggle a check.\n• Drag the mouse to check or uncheck a group of rows.\n• The selected counter and START/STOP buttons update immediately.\n\nLaunching and closing\nSTART is disabled until something is checked. STOP touches only checked running applications; protected applications and system utilities are not closed without explicit permission.
+dialog.help.topic.main.title	Main window
+dialog.help.topic.main.body	The main window has a top search and actions bar, the applications table, and the bottom log and summary panel.\n\nSearch and filters\n• Search matches name, original name, path and processes.\n• Operators is:running, is:favorite, is:hidden, is:system narrow the list.\n• Filter chips switch quick categories; “Filters” shows or hides the chip bar.\n\nSorting and columns\n• Click a header to sort by the column; click again to reverse.\n• Double-click a header border to fit the column to its contents.\n• “Path” and “Select” columns can be hidden in settings.\n\nRow and menu\nThe “•••” button on the hovered row opens actions for that row only; right-click on a checked row applies actions to all checked rows. The menu has launch and close, favorite, hide, lock, run as administrator, rename, open folder, remove manual entry and clear selection.\n\nLog and summary\nThe bottom panel opens “Log” and “Summary” tabs: the log stores session events, the summary shows what will open and close before an action.
+dialog.help.topic.profiles.title	Profiles
+dialog.help.topic.profiles.body	A profile is a set of applications to launch plus a closing rule. Profiles sit in the second row and run on click.\n\nCreating and editing\n“Create profile” opens the editor: name, color, launch list and close list. An application cannot be in both launch and close lists.\n\nClosing modes\n• “Close nothing” — launch only.\n• “Close selected” — close listed applications.\n• “All others” — close everything running except profile applications.\n• “All except selected” — close everything except the exception list.\n\nSystem protection always applies; profiles ignore the user lock. Right-click a profile capsule to edit, duplicate or delete; deletion asks for confirmation.
+dialog.help.topic.security.title	Process protection
+dialog.help.topic.security.body	App Opener closes only managed applications from the list. Its own process and critical PROTECTED_PROCESSES are always protected.\n\nRow lock\n“Lock” protects an application from closing in the main table; toggle it in the menu or with Ctrl+L. Profiles ignore the user lock.\n\nSystem protection\nConsoles (cmd.exe, powershell.exe, pwsh.exe, Windows Terminal), administrative utilities and processes from never_close_processes in apps.json are not closed by default, but are visible and can be launched.\n\nRemoving protection\nThe “Security” setting asks for confirmation when enabled and applies to STOP, rows and profiles. The App Opener process and PROTECTED_PROCESSES are never closed.\n\nHidden applications\nHidden applications do not participate in bulk START, STOP or the live plan unless selected explicitly, for example by a profile.
+dialog.help.topic.settings.title	Settings and appearance
+dialog.help.topic.settings.body	Settings open with the gear button or Ctrl+, and are split into tabs.\n\nTabs\n• “General” — language, “Path” and “Select” columns, hints.\n• “Appearance” — theme (system, dark, light) and accent.\n• “Scanning” — application discovery sources.\n• “Security” — removing system protection.\n• “Keyboard shortcuts” — shortcuts list.\n• “Tray and notifications” — upcoming features.\n• “About” — application details.\n\nAppearance\nTheme and accent apply immediately. Five accents: Mono, Copper, Brass, Plum, Sage; the light theme is warm, the dark theme is near-black.\n\nScanning\nApplications are found via Start menu, desktop and taskbar shortcuts, registry (App Paths and Uninstall), Microsoft Store apps and portable folders. Manual entries from apps.json are always loaded; source changes apply on the next list refresh.\n\nReset appearance\nThe “Reset appearance” button restores column widths, window size, filter bar state and dialog sizes; the application list, profiles and statuses do not change.
+dialog.help.topic.hotkeys.title	Keyboard shortcuts
+app.details.log.clear	Clear
+app.bug.tooltip	Report a bug
+dialog.report.title	Report a bug
+dialog.report.type.label	Type
+dialog.report.type.bug	Bug
+dialog.report.type.feature	Feature request
+dialog.report.type.other	Other
+dialog.report.description.label	Description
+dialog.report.description.placeholder	What went wrong?
+dialog.report.steps.label	Steps to reproduce
+dialog.report.steps.placeholder	1. Open...\n2. Click...
+dialog.report.include_log	Include recent log lines
+dialog.report.include_system	Include app version and OS
+dialog.report.includes_none	The report will include only type, description and steps.
+dialog.report.includes_log	The last {count} log lines will be included.
+dialog.report.includes_system	App version, OS, Python and PySide6 will be included.
+dialog.report.includes_both	The last {count} log lines plus app version, OS, Python and PySide6 will be included.
+dialog.report.copy	Copy report
+dialog.report.github	Open GitHub issue
+dialog.report.github.unavailable	Repository URL is not configured yet
+dialog.report.copied	Report copied to clipboard
+dialog.report.error.description	Please describe the problem.
+report.text.type	Type: {value}
+report.text.description	Description:\n{value}
+report.text.steps	Steps to reproduce:\n{value}
+report.text.system	Application: {app}\nOS: {os}\nPython: {python} · PySide6: {pyside}
+report.text.log	Log (last {count} lines):\n{value}
+report.text.log_empty	Log is empty

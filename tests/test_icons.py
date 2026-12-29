@@ -40,6 +40,7 @@ EXPECTED = {
     "settings",
     "search",
     "help",
+    "bug",
     "app",
 }
 

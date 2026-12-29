@@ -23,10 +23,13 @@ from PySide6.QtGui import (
     QIcon,
     QPainter,
     QPainterPath,
+    QPalette,
     QPen,
     QRegion,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
+    QComboBox,
     QFrame,
     QGraphicsDropShadowEffect,
     QGraphicsOpacityEffect,
@@ -38,6 +41,10 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QTabBar,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -79,6 +86,267 @@ def round_icon_button(icon: QIcon, tooltip: str) -> QToolButton:
     button.setToolTip(tooltip)
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     return button
+
+
+INFO_BAR_TIMEOUTS = {
+    "info": 6000,
+    "success": 5000,
+    "warning": 9000,
+    "error": 0,
+}
+
+
+class InfoBar(QFrame):
+    """Неблокирующая полоса уведомлений B2: результат или ошибка."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("infoBar")
+        self.setProperty("severity", "info")
+        self._severity = "info"
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.dismiss)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 8, 8, 8)
+        layout.setSpacing(8)
+        self.label = QLabel("")
+        self.label.setObjectName("infoBarText")
+        self.label.setWordWrap(True)
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.label, 1)
+        self.close_button = QToolButton()
+        self.close_button.setObjectName("infoBarClose")
+        self.close_button.setIcon(icons.icon("x", theme.ICON_MUTED, 14))
+        self.close_button.setIconSize(QSize(14, 14))
+        self.close_button.setFixedSize(24, 24)
+        self.close_button.setToolTip(tr("common.close"))
+        self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_button.clicked.connect(self.dismiss)
+        layout.addWidget(self.close_button, 0, Qt.AlignmentFlag.AlignTop)
+        self.setVisible(False)
+
+    @property
+    def severity(self) -> str:
+        return self._severity
+
+    def show_message(
+        self,
+        message: str,
+        severity: str = "info",
+        timeout_ms: int | None = None,
+    ) -> None:
+        if severity not in INFO_BAR_TIMEOUTS:
+            severity = "info"
+        self._severity = severity
+        self.label.setText(message)
+        self.setVisible(True)
+        self._timer.stop()
+        if timeout_ms is None:
+            timeout_ms = INFO_BAR_TIMEOUTS[severity]
+        if timeout_ms > 0:
+            self._timer.start(timeout_ms)
+
+    def dismiss(self) -> None:
+        self._timer.stop()
+        self.setVisible(False)
+
+    def paintEvent(self, event: Any) -> None:
+        super().paintEvent(event)
+        color = {
+            "info": theme.ACCENT,
+            "success": theme.SUCCESS,
+            "warning": theme.WARNING,
+            "error": theme.DANGER,
+        }.get(self._severity, theme.ACCENT)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color))
+        height = max(0, self.height() - 16)
+        painter.drawRoundedRect(QRectF(2.0, 8.0, 3.0, height), 1.5, 1.5)
+        painter.end()
+
+
+class PivotTabBar(QTabBar):
+    """Пивоты-вкладки B2: подпись без фона и короткое подчёркивание акцентом."""
+
+    INDICATOR_WIDTH = 14
+    INDICATOR_HEIGHT = 3
+    INDICATOR_BOTTOM = 4
+
+    def paintEvent(self, event: Any) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # Тонкая линия под вкладками вместо рамки QTabWidget::pane.
+        painter.setPen(QPen(QColor(theme.BORDER), 1))
+        painter.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
+        index = self.currentIndex()
+        if index >= 0:
+            rect = self.tabRect(index)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.ACCENT))
+            x = rect.center().x() - self.INDICATOR_WIDTH / 2
+            y = (
+                rect.bottom()
+                - self.INDICATOR_BOTTOM
+                - self.INDICATOR_HEIGHT
+                + 1
+            )
+            painter.drawRoundedRect(
+                QRectF(
+                    x,
+                    y,
+                    self.INDICATOR_WIDTH,
+                    self.INDICATOR_HEIGHT,
+                ),
+                1.5,
+                1.5,
+            )
+        painter.end()
+
+
+TOGGLE_SWITCH_WIDTH = 36
+TOGGLE_SWITCH_HEIGHT = 19
+TOGGLE_KNOB_SIZE = 13
+TOGGLE_KNOB_INSET = 2
+
+
+class ComboItemDelegate(QStyledItemDelegate):
+    """Пункт выпадающего списка: скруглённая подсветка как в меню B2."""
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: Any,
+        index: Any,
+    ) -> None:
+        opt = QStyleOptionViewItem(option)
+        highlighted = bool(
+            opt.state
+            & (
+                QStyle.StateFlag.State_Selected
+                | QStyle.StateFlag.State_MouseOver
+            )
+        )
+        opt.state &= ~(
+            QStyle.StateFlag.State_Selected
+            | QStyle.StateFlag.State_MouseOver
+        )
+        opt.palette.setColor(
+            QPalette.ColorRole.Text, QColor(theme.TEXT)
+        )
+        if highlighted:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.SURFACE_HOVER))
+            rect = QRectF(opt.rect).adjusted(0.0, 0.0, 0.0, 0.0)
+            painter.drawRoundedRect(rect, 6.0, 6.0)
+            painter.restore()
+        super().paint(painter, opt, index)
+
+
+class StyledComboBox(QComboBox):
+    """QComboBox с выпадающим списком в стиле B2 Graphite.
+
+    Штатный контейнер popup — прямоугольный QComboBoxPrivateContainer
+    с непрозрачным фоном; здесь он делается прозрачным и обрезается по
+    скруглённому контуру, а сам список рисует QSS с рамкой и радиусом.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setItemDelegate(ComboItemDelegate(self))
+
+    def showPopup(self) -> None:
+        super().showPopup()
+        view = self.view()
+        view.setMouseTracking(True)
+        container = view.window()
+        if container is self:
+            return
+        container.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground, True
+        )
+        self._apply_popup_mask(container)
+
+    def _apply_popup_mask(self, container: QWidget) -> None:
+        path = _rounded_rect_path(
+            container.rect(), theme.RADIUS_MD
+        )
+        if path.isEmpty():
+            container.clearMask()
+        else:
+            container.setMask(
+                QRegion(path.toFillPolygon().toPolygon())
+            )
+
+
+class ToggleSwitch(QAbstractButton):
+    """Переключатель-пилюля B2 Graphite (как mini-switch в final.css).
+
+    QAbstractButton даёт ``isChecked``/``setChecked``/``toggled``/``clicked``
+    и переключение с клавиатуры (Space). Рисуется в ``paintEvent`` по
+    текущим токенам темы, поэтому смена темы и акцента применяется сразу.
+    """
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        checked: bool = False,
+    ) -> None:
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setChecked(bool(checked))
+        self.setFixedSize(TOGGLE_SWITCH_WIDTH, TOGGLE_SWITCH_HEIGHT)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def paintEvent(self, _event: Any) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        radius = rect.height() / 2
+        enabled = self.isEnabled()
+        checked = self.isChecked()
+        hovered = self.underMouse()
+        if not enabled:
+            track = QColor(theme.SURFACE_ALT)
+            border = QColor(theme.BORDER)
+            knob = QColor(theme.TEXT_DISABLED)
+        elif checked:
+            track = QColor(
+                theme.ACCENT_HOVER if hovered else theme.ACCENT
+            )
+            border = QColor(theme.ACCENT)
+            knob = QColor(theme.ON_ACCENT)
+        else:
+            track = QColor(
+                theme.SURFACE_HOVER if hovered else theme.SURFACE_ALT
+            )
+            border = QColor(
+                theme.ACCENT if hovered or self.hasFocus() else theme.BORDER_STRONG
+            )
+            knob = QColor(theme.TEXT_MUTED)
+        painter.setPen(QPen(border, 1))
+        painter.setBrush(track)
+        painter.drawRoundedRect(rect, radius, radius)
+        knob_x = (
+            self.width() - TOGGLE_KNOB_INSET - TOGGLE_KNOB_SIZE
+            if checked
+            else TOGGLE_KNOB_INSET
+        )
+        knob_top = (self.height() - TOGGLE_KNOB_SIZE) / 2
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(knob)
+        painter.drawEllipse(
+            QRectF(knob_x, knob_top, TOGGLE_KNOB_SIZE, TOGGLE_KNOB_SIZE)
+        )
+        painter.end()
 
 
 SEARCH_CLEAR_BUTTON_SIZE = 24

@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
     QStyleOptionViewItem,
@@ -138,6 +139,7 @@ from gui_qt import (  # noqa: E402
     HelpDialog,
     ProfileAppPickerDialog,
     ProfileEditorDialog,
+    ReportDialog,
     RunningAppsDelegate,
     RunningAppsDialog,
     RunningAppsModel,
@@ -153,6 +155,7 @@ from gui_qt import (  # noqa: E402
     refresh_age_text,
     refresh_tooltip,
     status_aggregate,
+    style_popup_menu,
 )
 from ui import theme  # noqa: E402
 from ui.widgets import PROFILE_CHIP_HEIGHT, ProfileChip as ProfileChipWidget  # noqa: E402
@@ -160,7 +163,10 @@ from ui.app_icons import AppIconCache  # noqa: E402
 from ui.widgets import (  # noqa: E402
     PLAQUE_HEIGHT,
     ROUND_BUTTON_SIZE,
+    InfoBar,
     SearchField,
+    StyledComboBox,
+    ToggleSwitch,
 )
 
 
@@ -1137,10 +1143,10 @@ class GuiQtTest(unittest.TestCase):
         self.controller.apps = list(APPS)
         self.controller.selected_ids.clear()
 
-        with patch.object(QMessageBox, "information") as info:
-            self.window._on_start()
+        self.window._on_start()
 
-        info.assert_called_once()
+        self.assertFalse(self.window.info_bar.isHidden())
+        self.assertIn("Отметьте", self.window.info_bar.label.text())
         self.assertEqual(self.controller.runs, 0)
 
     def test_start_button_enabled_only_with_selection(self) -> None:
@@ -1527,12 +1533,12 @@ class GuiQtTest(unittest.TestCase):
         target = APPS[0].target
         with patch(
             "gui_qt.QFileDialog.getOpenFileName", return_value=(target, "")
-        ), patch("gui_qt.QMessageBox.information") as information:
+        ):
             self.window._on_add_app()
 
         self.assertEqual(self.controller.manual_adds, [])
-        information.assert_called_once()
-        self.assertIn("уже есть", information.call_args.args[2])
+        self.assertFalse(self.window.info_bar.isHidden())
+        self.assertIn("уже есть", self.window.info_bar.label.text())
 
     def test_manual_add_shows_controller_error(self) -> None:
         target = r"C:\Tools\Broken.exe"
@@ -1542,17 +1548,16 @@ class GuiQtTest(unittest.TestCase):
             self.controller,
             "add_manual_app",
             side_effect=ManualAppError("Файл не найден"),
-        ), patch("gui_qt.QMessageBox.critical") as critical:
+        ):
             self.window._on_add_app()
 
-        critical.assert_called_once()
-        self.assertIn("Файл не найден", critical.call_args.args[2])
+        self.assertEqual(self.window.info_bar.severity, "error")
+        self.assertIn("Файл не найден", self.window.info_bar.label.text())
 
     def test_add_running_with_empty_list_shows_info(self) -> None:
-        with patch("gui_qt.QMessageBox.information") as information:
-            self.window._on_add_running()
-        information.assert_called_once()
-        self.assertIn("не найдены", information.call_args.args[2])
+        self.window._on_add_running()
+        self.assertFalse(self.window.info_bar.isHidden())
+        self.assertIn("не найдены", self.window.info_bar.label.text())
 
     def test_refresh_button_has_icon_and_text(self) -> None:
         button = self.window.refresh_button
@@ -1560,7 +1565,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual(button.text(), "Обновить список")
         self.assertEqual(button.objectName(), "bottomRefreshButton")
         self.assertFalse(button.icon().isNull())
-        self.assertEqual(button.iconSize(), QSize(14, 14))
+        self.assertEqual(button.iconSize(), QSize(16, 16))
         self.assertEqual(button.height(), SECONDARY_BUTTON_HEIGHT)
         self.assertIn("Обновить список", button.toolTip())
         self.assertIs(button.parent(), self.window.bottom_bar)
@@ -4341,10 +4346,13 @@ class BottomOverlayTest(unittest.TestCase):
         self.assertEqual(layout.indexOf(self.window.filter_host), -1)
         self.assertEqual(layout.indexOf(self.window.popup_host), -1)
         self.assertEqual(layout.indexOf(self.window.table), -1)
-        table_row = layout.itemAt(2).layout()
+        info_row = layout.itemAt(2).layout()
+        self.assertIsNotNone(info_row)
+        self.assertIs(info_row.itemAt(0).widget(), self.window.info_bar)
+        table_row = layout.itemAt(3).layout()
         self.assertIsNotNone(table_row)
         self.assertIs(table_row.itemAt(0).widget(), self.window.table_card)
-        self.assertEqual(layout.indexOf(self.window.bottom_bar), 3)
+        self.assertEqual(layout.indexOf(self.window.bottom_bar), 4)
         self.assertIs(
             self.window.table.parentWidget(), self.window.table_card
         )
@@ -6901,9 +6909,10 @@ class RunningAppsDialogTest(unittest.TestCase):
         try:
             self.show_dialog(dialog)
             dialog.fail_load["value"] = True  # type: ignore[attr-defined]
-            with patch("gui_qt.QMessageBox.critical") as critical:
-                self.assertFalse(dialog.reload())
-            critical.assert_called_once()
+            self.assertFalse(dialog.reload())
+            self.assertFalse(dialog.info_bar.isHidden())
+            self.assertEqual(dialog.info_bar.severity, "error")
+            self.assertIn("boom", dialog.info_bar.label.text())
             self.assertEqual(dialog.model.rowCount(), 2)
         finally:
             dialog.deleteLater()
@@ -6926,9 +6935,8 @@ class RunningAppsDialogTest(unittest.TestCase):
         try:
             self.show_dialog(dialog)
             self.assertFalse(dialog.add_button.isEnabled())
-            with patch("gui_qt.QMessageBox.information") as information:
-                dialog._add_selected()
-            information.assert_not_called()
+            dialog._add_selected()
+            self.assertTrue(dialog.info_bar.isHidden())
             self.assertEqual(dialog.added_items, [])
             self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
         finally:
@@ -6976,10 +6984,10 @@ class RunningAppsDialogTest(unittest.TestCase):
         try:
             self.show_dialog(dialog)
             self.click_row(dialog, "Chrome")
-            with patch("gui_qt.QMessageBox.warning") as warning:
-                dialog._add_selected()
-            warning.assert_called_once()
-            self.assertIn("Chrome", warning.call_args.args[2])
+            dialog._add_selected()
+            self.assertFalse(dialog.info_bar.isHidden())
+            self.assertEqual(dialog.info_bar.severity, "warning")
+            self.assertIn("Chrome", dialog.info_bar.label.text())
             self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
         finally:
             dialog.deleteLater()
@@ -7046,7 +7054,7 @@ class RunningAppsDialogTest(unittest.TestCase):
             button = dialog.refresh_button
             self.assertEqual(button.text(), "Обновить список")
             self.assertFalse(button.icon().isNull())
-            self.assertEqual(button.iconSize(), QSize(14, 14))
+            self.assertEqual(button.iconSize(), QSize(16, 16))
             self.assertIs(button.parent(), dialog)
             self.assertLess(
                 button.mapTo(dialog, QPoint(0, 0)).x(),
@@ -9125,6 +9133,12 @@ class HotkeysTest(unittest.TestCase):
         self.addCleanup(dialog.deleteLater)
         self.assertEqual(dialog.windowTitle(), "Справка")
         self.assertEqual(dialog.browser.objectName(), "helpBrowser")
+        self.assertEqual(dialog.topics_list.count(), 6)
+        self.assertIn(
+            "Начало работы", dialog.browser.toPlainText()
+        )
+        dialog.topics_list.setCurrentRow(dialog.topics_list.count() - 1)
+        self.application.processEvents()
         text = dialog.browser.toPlainText()
         self.assertIn("Горячие клавиши", text)
         for sequence, description in HOTKEY_ENTRIES:
@@ -9164,6 +9178,13 @@ class HotkeysTest(unittest.TestCase):
             dialog = HelpDialog()
             try:
                 self.assertEqual(dialog.windowTitle(), "Help")
+                self.assertIn(
+                    "Getting started", dialog.browser.toPlainText()
+                )
+                dialog.topics_list.setCurrentRow(
+                    dialog.topics_list.count() - 1
+                )
+                self.application.processEvents()
                 self.assertIn(
                     "Open settings", dialog.browser.toPlainText()
                 )
@@ -9357,6 +9378,330 @@ class LocalizationTest(unittest.TestCase):
         i18n.set_language("ru")
         gui_qt.refresh_texts()
         self.assertEqual(gui_qt.HEADERS[0], "Выбор")
+
+
+class DialogSkeletonTest(unittest.TestCase):
+    """18d-A: ToggleSwitch, inline-валидация, Tab-порядок и Esc/Enter."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def test_toggle_switch_toggles_by_click_and_space(self) -> None:
+        switch = ToggleSwitch(checked=False)
+        self.assertEqual(switch.size().width(), 36)
+        self.assertEqual(switch.size().height(), 19)
+        self.assertTrue(switch.isCheckable())
+        events: list[bool] = []
+        switch.toggled.connect(events.append)
+        QTest.mouseClick(switch, Qt.MouseButton.LeftButton)
+        self.assertTrue(switch.isChecked())
+        switch.setFocus()
+        QTest.keyClick(switch, Qt.Key.Key_Space)
+        self.assertFalse(switch.isChecked())
+        self.assertEqual(events, [True, False])
+        self.assertFalse(switch.grab().toImage().isNull())
+
+    def test_settings_use_toggle_switches(self) -> None:
+        dialog = SettingsDialog(
+            {"show_path": True, "show_checkboxes": False},
+            security={"allow_close_system_protected": True},
+            scan_sources={"registry": False},
+        )
+        try:
+            self.assertIsInstance(dialog.show_path_checkbox, ToggleSwitch)
+            self.assertIsInstance(dialog.show_checkboxes_checkbox, ToggleSwitch)
+            self.assertIsInstance(
+                dialog.allow_protected_close_checkbox, ToggleSwitch
+            )
+            self.assertIsInstance(
+                dialog.scan_source_checkboxes["shortcuts"], ToggleSwitch
+            )
+            self.assertTrue(dialog.show_path_checkbox.isChecked())
+            self.assertFalse(dialog.show_checkboxes_checkbox.isChecked())
+            self.assertTrue(dialog.allow_protected_close_checkbox.isChecked())
+            self.assertFalse(dialog.scan_source_checkboxes["registry"].isChecked())
+        finally:
+            dialog.deleteLater()
+
+    def test_popups_use_b2_style(self) -> None:
+        dialog = SettingsDialog({"theme": "dark"})
+        try:
+            self.assertIsInstance(dialog.theme_combo, StyledComboBox)
+            self.assertIsInstance(dialog.language_combo, StyledComboBox)
+            self.assertIsNotNone(dialog.theme_combo.itemDelegate())
+        finally:
+            dialog.deleteLater()
+        menu = style_popup_menu(QMenu())
+        self.assertTrue(
+            menu.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        )
+        menu.deleteLater()
+        dialog = SettingsDialog({"theme": "dark"})
+        dialog.theme_combo.showPopup()
+        try:
+            container = dialog.theme_combo.view().window()
+            self.assertTrue(
+                container.testAttribute(
+                    Qt.WidgetAttribute.WA_TranslucentBackground
+                )
+            )
+            self.assertFalse(container.mask().isEmpty())
+        finally:
+            dialog.theme_combo.hidePopup()
+            dialog.deleteLater()
+
+    def test_info_bar_shows_and_dismisses(self) -> None:
+        bar = InfoBar()
+        try:
+            bar.show_message("Готово", "success", timeout_ms=0)
+            self.assertFalse(bar.isHidden())
+            self.assertEqual(bar.severity, "success")
+            self.assertEqual(bar.label.text(), "Готово")
+            bar.close_button.click()
+            self.assertTrue(bar.isHidden())
+        finally:
+            bar.deleteLater()
+
+    def test_main_table_hides_horizontal_scrollbar_when_columns_fit(self) -> None:
+        controller = FakeController(
+            [AppInfo(id="a0", name="A", target="C:/A.exe")]
+        )
+        controller.settings["ui"] = {
+            "theme": "dark",
+            "accent": "mono",
+            "show_checkboxes": True,
+            "show_path": True,
+            "column_widths_custom": True,
+        }
+        window = App(controller)
+        try:
+            window.resize(1280, 720)
+            window._apply_filter()
+            window.show()
+            self.application.processEvents()
+            table = window.table
+            table.setColumnWidth(COLUMN_CHECK, 50)
+            table.setColumnWidth(COLUMN_STATUS, 120)
+            table.setColumnWidth(COLUMN_NAME, 320)
+            remaining = table.viewport().width() - (50 + 120 + 320) - 10
+            table.setColumnWidth(COLUMN_PATH, remaining)
+            self.application.processEvents()
+            self.assertEqual(
+                table.horizontalHeader().length(),
+                table.viewport().width(),
+            )
+            self.assertFalse(table.horizontalScrollBar().isVisible())
+        finally:
+            window.close()
+            window.deleteLater()
+
+    def test_accent_is_dropdown_and_emits(self) -> None:
+        dialog = SettingsDialog({"theme": "dark", "accent": "mono"})
+        try:
+            self.assertIsInstance(dialog.accent_combo, StyledComboBox)
+            self.assertEqual(dialog.accent_combo.count(), 5)
+            self.assertEqual(dialog.accent_combo.currentData(), "mono")
+            events: list[str] = []
+            dialog.accent_changed.connect(events.append)
+            index = dialog.accent_combo.findData("copper")
+            dialog.accent_combo.setCurrentIndex(index)
+            self.assertEqual(events, ["copper"])
+            dialog.sync_ui_settings({"theme": "dark", "accent": "sage"})
+            self.assertEqual(dialog.accent_combo.currentData(), "sage")
+            self.assertEqual(events, ["copper"])
+        finally:
+            dialog.deleteLater()
+
+    def test_settings_have_b2_tabs(self) -> None:
+        dialog = SettingsDialog({"theme": "dark"})
+        try:
+            tabs = dialog.tabs
+            titles = [tabs.tabText(i) for i in range(tabs.count())]
+            self.assertEqual(
+                titles,
+                [
+                    "Общие",
+                    "Внешний вид",
+                    "Сканирование",
+                    "Защита",
+                    "Горячие клавиши",
+                    "Трей и уведомления",
+                    "О программе",
+                ],
+            )
+            self.assertEqual(
+                list(dialog._settings_pages),
+                [
+                    "general",
+                    "appearance",
+                    "scan",
+                    "security",
+                    "hotkeys",
+                    "tray",
+                    "about",
+                ],
+            )
+            for index in range(tabs.count()):
+                tabs.setCurrentIndex(index)
+                self.application.processEvents()
+                self.assertIsNotNone(tabs.currentWidget())
+            self.assertTrue(
+                dialog._settings_pages["general"].parentWidget().isAncestorOf(
+                    dialog.show_path_checkbox
+                )
+            )
+            self.assertTrue(
+                dialog._settings_pages["appearance"].parentWidget().isAncestorOf(
+                    dialog.theme_combo
+                )
+            )
+        finally:
+            dialog.deleteLater()
+
+    def test_report_dialog_builds_and_copies_report(self) -> None:
+        dialog = ReportDialog(log_lines=["[10:00:00] Ошибка: тест"])
+        try:
+            self.assertIsInstance(dialog.type_combo, StyledComboBox)
+            self.assertFalse(dialog.github_button.isEnabled())
+            self.assertIn(
+                "URL", dialog.github_button.toolTip()
+            )
+            self.assertIn(
+                "журнала", dialog.composition_label.text()
+            )
+            dialog._copy_report()
+            self.assertFalse(dialog.error_label.isHidden())
+            self.assertTrue(
+                bool(dialog.description_edit.property("invalid"))
+            )
+            dialog.description_edit.setPlainText("Не запускается")
+            dialog.steps_edit.setPlainText("1. Отметить\n2. СТАРТ")
+            self.assertTrue(dialog.error_label.isHidden())
+            dialog.include_system_switch.setChecked(True)
+            dialog.include_log_switch.setChecked(True)
+            report = dialog.build_report()
+            self.assertIn("Ошибка", report)
+            self.assertIn("Не запускается", report)
+            self.assertIn("Python:", report)
+            self.assertIn("PySide6:", report)
+            self.assertIn("[10:00:00] Ошибка: тест", report)
+            dialog._copy_report()
+            self.assertEqual(
+                QApplication.clipboard().text(), report
+            )
+            self.assertFalse(dialog.info_bar.isHidden())
+            self.assertEqual(dialog.info_bar.severity, "success")
+            dialog.include_system_switch.setChecked(False)
+            dialog.include_log_switch.setChecked(False)
+            self.assertIn(
+                "только тип", dialog.composition_label.text()
+            )
+        finally:
+            dialog.deleteLater()
+
+    def test_bug_button_opens_report_dialog(self) -> None:
+        controller = FakeController(
+            [AppInfo(id="a0", name="A", target="C:/A.exe")]
+        )
+        window = App(controller)
+        try:
+            window._log("Ошибка: пример")
+            with patch(
+                "gui_qt.ReportDialog"
+            ) as report_cls:
+                instance = report_cls.return_value
+                window._on_bug_report()
+            report_cls.assert_called_once()
+            self.assertIn(
+                "[", report_cls.call_args.kwargs["log_lines"][0]
+            )
+            self.assertIn(
+                "Ошибка: пример",
+                report_cls.call_args.kwargs["log_lines"][0],
+            )
+            instance.exec.assert_called_once_with()
+            self.assertEqual(window.bug_button.objectName(), "bugButton")
+            self.assertFalse(window.bug_button.icon().isNull())
+        finally:
+            window.close()
+            window.deleteLater()
+
+    def test_log_levels_and_clear(self) -> None:
+        controller = FakeController(
+            [AppInfo(id="a0", name="A", target="C:/A.exe")]
+        )
+        window = App(controller)
+        try:
+            window._log("Запущено: Блокнот")
+            window._log("Ошибка: тест")
+            self.assertEqual(
+                [entry[2] for entry in window._log_entries],
+                ["success", "error"],
+            )
+            self.assertFalse(window.log_clear_button.isHidden())
+            window.log_clear_button.click()
+            self.assertTrue(window._log_entries == [])
+            self.assertEqual(window.log_text.toPlainText(), "")
+        finally:
+            window.close()
+            window.deleteLater()
+
+    def test_profile_name_error_is_inline_and_clears(self) -> None:
+        dialog = ProfileEditorDialog(
+            [AppInfo(id="a", name="A", target="C:/A.exe")]
+        )
+        try:
+            dialog._on_save_clicked()
+            self.assertFalse(dialog.error_label.isHidden())
+            self.assertTrue(bool(dialog.name_edit.property("invalid")))
+            dialog.name_edit.setText("Новый")
+            self.assertTrue(dialog.error_label.isHidden())
+            self.assertFalse(bool(dialog.name_edit.property("invalid")))
+        finally:
+            dialog.deleteLater()
+
+    def test_profile_editor_escape_and_enter(self) -> None:
+        saved: list[str] = []
+
+        def on_save(
+            profile_id: str | None,
+            name: str,
+            launch: list[str],
+            close: list[str],
+            mode: str,
+            color: str,
+        ) -> object:
+            saved.append(name)
+            return object()
+
+        dialog = ProfileEditorDialog(
+            [AppInfo(id="a", name="A", target="C:/A.exe")],
+            on_save=on_save,
+        )
+        dialog.show()
+        try:
+            self.application.processEvents()
+            QTest.keyClick(dialog, Qt.Key.Key_Escape)
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Rejected)
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+
+        dialog = ProfileEditorDialog(
+            [AppInfo(id="a", name="A", target="C:/A.exe")],
+            on_save=on_save,
+        )
+        dialog.name_edit.setText("Игра")
+        dialog.show()
+        try:
+            self.application.processEvents()
+            QTest.keyClick(dialog, Qt.Key.Key_Return)
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+            self.assertEqual(saved, ["Игра"])
+        finally:
+            dialog.close()
+            dialog.deleteLater()
 
 
 if __name__ == "__main__":

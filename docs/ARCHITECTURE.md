@@ -2167,3 +2167,12 @@ Avalonia) либо не для Python, либо тяжелее по памяти
 означает переписывание визуального слоя (делегаты, диалоги, меню, темы,
 drag&drop) при переносимой бизнес-логике. Для 2.0 после шага 20 —
 опциональный Rust-спайк на egui/Slint с замерами старта/RAM/размера.
+
+### 18d: диалоги, настройки, справка, багрепорт
+
+- `ui/widgets.py`: `ToggleSwitch`, `StyledComboBox` + `ComboItemDelegate`, `PivotTabBar`, `InfoBar`. `QMenu`/попапы комбобоксов — скругление 10 px через прозрачный фон/маску.
+- `SettingsDialog`: вкладки (`QTabWidget#settingsTabs`), кнопка сброса оформления в футере, акцент — `accent_combo`.
+- `HelpDialog`: список тем `topics_list` + `browser`, `help_html(topic)` (по умолчанию `hotkeys` для совместимости), темы в `dialog.help.topic.*`.
+- `ReportDialog` + `bugButton` (`BUG_REPORT_URL = ""` — кнопка GitHub неактивна до указания URL); отчёт: тип, описание, шаги, опционально системные сведения и хвост журнала (50 строк).
+- `App.info_bar` — неблокирующие уведомления вместо модальных `QMessageBox` для результатов/ошибок; `RunningAppsDialog.info_bar` — для ошибок загрузки/добавления. Журнал хранит `_log_entries` и раскрашивает строки по уровню (`_log_level`/`_render_log`), `log_clear_button` очищает.
+- Правки QSS: `min-height` кнопок под радиус, приглушённые неактивные кнопки, `#helpTopics`, `#reportEdit`, `#infoBar`, `#detailsClearButton`, `#bugButton`. Строк в `docs/strings.tsv`/`locales` — 608.

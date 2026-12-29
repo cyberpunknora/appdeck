@@ -12,8 +12,10 @@ from i18n import tr, trn
 
 import logging
 import os
+import platform
 import queue
 import sys
+from urllib.parse import urlencode
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -21,6 +23,8 @@ from functools import lru_cache
 from html import escape as html_escape
 from pathlib import Path
 from typing import Any, Callable, Iterable
+
+import PySide6
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -54,6 +58,8 @@ from PySide6.QtGui import (
     QPixmap,
     QRegion,
     QShortcut,
+    QTextCharFormat,
+    QTextCursor,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -70,6 +76,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLayout,
     QLineEdit,
+    QListWidget,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -85,6 +92,7 @@ from PySide6.QtWidgets import (
     QTableView,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QTextBrowser,
     QToolButton,
     QToolTip,
@@ -134,12 +142,16 @@ from ui.widgets import (
     FilterClearChip,
     FocusCursorLineEdit,
     IconPlaque,
+    InfoBar,
     PLAQUE_HEIGHT,
+    PivotTabBar,
     PROFILE_CHIP_HEIGHT,
     ProfileChip,
     SearchField,
+    StyledComboBox,
     SummaryPanel,
     TableCard,
+    ToggleSwitch,
     round_icon_button,
 )
 
@@ -229,6 +241,8 @@ DIALOG_PROFILE_EDITOR = "profile_editor"
 DIALOG_PROFILE_PICKER = "profile_picker"
 DIALOG_RUNNING_APPS = "running_apps"
 DIALOG_HELP = "help"
+BUG_REPORT_URL = ""
+BUG_REPORT_LOG_LINES = 50
 COLUMN_WIDTH_SAVE_DELAY_MS = 500
 SORT_SAVE_DELAY_MS = 200
 SORT_APPLY_DEBOUNCE_MS = 60
@@ -290,7 +304,7 @@ SORT_DEFAULTS = {"key": "name", "descending": True}
 
 # «Состояние» — активные статусы по центру ячейки, «•••» — кнопка меню
 # действий в правом краю ячейки названия. Отдельной колонки действий нет.
-ACTION_ICON_SIZE = 16
+ACTION_ICON_SIZE = 20
 ACTION_SPACING = 2
 ACTION_CELL_PADDING = 4
 ACTION_STEP = ACTION_ICON_SIZE + ACTION_SPACING
@@ -1122,6 +1136,55 @@ def make_dialog_card() -> tuple[QFrame, QVBoxLayout]:
     layout.setContentsMargins(16, 14, 16, 14)
     layout.setSpacing(8)
     return card, layout
+
+
+def make_switch_row(
+    label_text: str,
+    switch: ToggleSwitch,
+    *,
+    hint_text: str = "",
+    tooltip: str = "",
+) -> QWidget:
+    """Строка настройки: подпись слева, переключатель справа."""
+
+    row = QWidget()
+    row_layout = QHBoxLayout(row)
+    row_layout.setContentsMargins(0, 2, 0, 2)
+    row_layout.setSpacing(12)
+    text_layout = QVBoxLayout()
+    text_layout.setContentsMargins(0, 0, 0, 0)
+    text_layout.setSpacing(2)
+    label = QLabel(label_text)
+    label.setWordWrap(True)
+    if tooltip:
+        label.setToolTip(tooltip)
+        switch.setToolTip(tooltip)
+    text_layout.addWidget(label)
+    if hint_text:
+        hint = QLabel(hint_text)
+        hint.setObjectName("settingsHint")
+        hint.setWordWrap(True)
+        text_layout.addWidget(hint)
+    row_layout.addLayout(text_layout, 1)
+    row_layout.addWidget(
+        switch, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight
+    )
+    return row
+
+
+def set_dialog_tab_order(*widgets: QWidget) -> None:
+    """Явный Tab-порядок диалога (включая focus-виджеты внутри капсул)."""
+
+    ordered = [widget for widget in widgets if widget is not None]
+    for first, second in zip(ordered, ordered[1:]):
+        QWidget.setTabOrder(first, second)
+
+
+def style_popup_menu(menu: QMenu) -> QMenu:
+    """Скруглённое popup-меню B2: прозрачный фон под QSS border-radius."""
+
+    menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+    return menu
 
 
 def dialog_button(
@@ -1988,6 +2051,8 @@ class RunningAppsDialog(CenteredDialog):
         hint.setObjectName("dialogHint")
         hint.setWordWrap(True)
         main.addWidget(hint)
+        self.info_bar = InfoBar()
+        main.addWidget(self.info_bar)
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(DIALOG_FOOTER_SPACING)
@@ -2026,8 +2091,9 @@ class RunningAppsDialog(CenteredDialog):
         footer = build_dialog_footer(main)
         self.refresh_button = dialog_button(
             tr("common.refresh"),
-            icon=icons.icon("refresh", ICON_TEXT, 14),
+            icon=icons.icon("refresh", ICON_TEXT, 16),
         )
+        self.refresh_button.setIconSize(QSize(16, 16))
         self.refresh_button.clicked.connect(self.reload)
         footer.addWidget(self.refresh_button)
         self.cancel_button = dialog_button(tr("common.cancel"))
@@ -2047,6 +2113,14 @@ class RunningAppsDialog(CenteredDialog):
         self.search_edit.textChanged.connect(self.model.set_filter)
         self.model.check_changed.connect(self._on_check_changed)
 
+        set_dialog_tab_order(
+            self.search_edit,
+            self.clear_selection_button,
+            self.table,
+            self.refresh_button,
+            self.cancel_button,
+            self.add_button,
+        )
         apply_pointing_cursors(self)
         self.initial_focus_widget = self.table
         self._field_focus_dismisser = FieldFocusDismisser(
@@ -2068,7 +2142,7 @@ class RunningAppsDialog(CenteredDialog):
             running = self.load()
         except Exception as error:
             LOG.exception(tr("app.log.error.running_read"))
-            QMessageBox.critical(self, tr("app.dialog.running_title"), str(error))
+            self.info_bar.show_message(str(error), "error")
             return False
 
         kept = set(self.model.checked_keys())
@@ -2080,6 +2154,7 @@ class RunningAppsDialog(CenteredDialog):
         self.model.set_items(
             running, listed_keys=listed_keys, keep_checked=kept
         )
+        self.info_bar.dismiss()
         self._update_count()
         if not getattr(self, "_fit_done", False):
             self._fit_done = True
@@ -2123,39 +2198,316 @@ class RunningAppsDialog(CenteredDialog):
     def _submit(self, applications: list[RunningApplication]) -> bool:
         errors = self.on_add(applications)
         if errors:
-            QMessageBox.warning(
-                self, tr("app.dialog.running_title"), "\n".join(errors)
-            )
+            self.info_bar.show_message("\n".join(errors), "warning")
             return False
         return True
 
 
-def help_html() -> str:
-    """HTML-содержимое справки: полный список горячих клавиш (S8)."""
+class ReportDialog(CenteredDialog):
+    """Диалог багрепорта: описание, шаги, состав отчёта и копирование."""
 
-    rows = "".join(
-        "<tr>"
-        f'<td style="padding: 4px 16px 4px 0; color: {theme.ACCENT}; '
-        'font-family: Consolas, monospace;">'
-        f"{html_escape(sequence)}</td>"
-        f'<td style="padding: 4px 0;">{html_escape(description)}</td>'
-        "</tr>"
-        for sequence, description in HOTKEY_ENTRIES
-    )
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        log_lines: Iterable[str] = (),
+    ) -> None:
+        super().__init__(parent)
+        self._log_lines = [str(line) for line in log_lines]
+        self.setWindowTitle(tr("dialog.report.title"))
+        self.setModal(True)
+        self.resize(640, 560)
+        self.setMinimumSize(520, 440)
+
+        main = build_dialog_layout(self)
+        card, card_layout = make_dialog_card()
+        main.addWidget(card)
+
+        type_row = QHBoxLayout()
+        type_row.setSpacing(8)
+        type_label = QLabel(tr("dialog.report.type.label"))
+        type_row.addWidget(type_label)
+        self.type_combo = StyledComboBox()
+        for key in ("bug", "feature", "other"):
+            self.type_combo.addItem(tr(f"dialog.report.type.{key}"), key)
+        type_row.addWidget(self.type_combo)
+        type_row.addStretch(1)
+        card_layout.addLayout(type_row)
+
+        description_label = QLabel(tr("dialog.report.description.label"))
+        description_label.setObjectName("settingsHeading")
+        card_layout.addWidget(description_label)
+        self.description_edit = QPlainTextEdit()
+        self.description_edit.setObjectName("reportEdit")
+        self.description_edit.setPlaceholderText(
+            tr("dialog.report.description.placeholder")
+        )
+        self.description_edit.setMinimumHeight(90)
+        self.description_edit.setMaximumHeight(130)
+        self.description_edit.textChanged.connect(self._clear_error)
+        card_layout.addWidget(self.description_edit)
+        self.error_label = QLabel("")
+        self.error_label.setObjectName("reportError")
+        self.error_label.setWordWrap(True)
+        self.error_label.setVisible(False)
+        card_layout.addWidget(self.error_label)
+
+        steps_label = QLabel(tr("dialog.report.steps.label"))
+        steps_label.setObjectName("settingsHeading")
+        card_layout.addWidget(steps_label)
+        self.steps_edit = QPlainTextEdit()
+        self.steps_edit.setObjectName("reportEdit")
+        self.steps_edit.setPlaceholderText(
+            tr("dialog.report.steps.placeholder")
+        )
+        self.steps_edit.setMinimumHeight(70)
+        self.steps_edit.setMaximumHeight(110)
+        card_layout.addWidget(self.steps_edit)
+
+        self.include_log_switch = ToggleSwitch(checked=True)
+        self.include_log_switch.setAccessibleName(
+            tr("dialog.report.include_log")
+        )
+        self.include_log_switch.toggled.connect(self._update_composition)
+        card_layout.addWidget(
+            make_switch_row(
+                tr("dialog.report.include_log"), self.include_log_switch
+            )
+        )
+        self.include_system_switch = ToggleSwitch(checked=True)
+        self.include_system_switch.setAccessibleName(
+            tr("dialog.report.include_system")
+        )
+        self.include_system_switch.toggled.connect(self._update_composition)
+        card_layout.addWidget(
+            make_switch_row(
+                tr("dialog.report.include_system"),
+                self.include_system_switch,
+            )
+        )
+        self.composition_label = QLabel("")
+        self.composition_label.setObjectName("settingsHint")
+        self.composition_label.setWordWrap(True)
+        card_layout.addWidget(self.composition_label)
+        self._update_composition()
+
+        self.info_bar = InfoBar()
+        main.addWidget(self.info_bar)
+        main.addStretch(1)
+
+        footer = build_dialog_footer(main)
+        self.copy_button = dialog_button(
+            tr("dialog.report.copy"), primary=True
+        )
+        self.copy_button.setDefault(True)
+        self.copy_button.clicked.connect(self._copy_report)
+        footer.addWidget(self.copy_button)
+        self.github_button = dialog_button(tr("dialog.report.github"))
+        if BUG_REPORT_URL:
+            self.github_button.clicked.connect(self._open_github_issue)
+        else:
+            self.github_button.setEnabled(False)
+            self.github_button.setToolTip(
+                tr("dialog.report.github.unavailable")
+            )
+        footer.addWidget(self.github_button)
+        self.close_button = dialog_button(tr("common.close"))
+        self.close_button.clicked.connect(self.accept)
+        footer.addWidget(self.close_button)
+        set_dialog_tab_order(
+            self.type_combo,
+            self.description_edit,
+            self.steps_edit,
+            self.include_log_switch,
+            self.include_system_switch,
+            self.copy_button,
+            self.github_button,
+            self.close_button,
+        )
+        apply_pointing_cursors(self)
+        self.initial_focus_widget = self.description_edit
+
+    def _log_tail(self) -> list[str]:
+        return self._log_lines[-BUG_REPORT_LOG_LINES:]
+
+    def _update_composition(self, *_args: Any) -> None:
+        include_log = self.include_log_switch.isChecked()
+        include_system = self.include_system_switch.isChecked()
+        count = len(self._log_tail())
+        if include_log and include_system:
+            text = tr("dialog.report.includes_both", count=count)
+        elif include_log:
+            text = tr("dialog.report.includes_log", count=count)
+        elif include_system:
+            text = tr("dialog.report.includes_system")
+        else:
+            text = tr("dialog.report.includes_none")
+        self.composition_label.setText(text)
+
+    def _set_description_invalid(self, invalid: bool) -> None:
+        if bool(self.description_edit.property("invalid")) == invalid:
+            return
+        self.description_edit.setProperty("invalid", invalid)
+        style = self.description_edit.style()
+        if style is not None:
+            style.unpolish(self.description_edit)
+            style.polish(self.description_edit)
+
+    def _clear_error(self, *_args: Any) -> None:
+        self.error_label.clear()
+        self.error_label.setVisible(False)
+        self._set_description_invalid(False)
+
+    def _validate(self) -> bool:
+        if self.description_edit.toPlainText().strip():
+            self._clear_error()
+            return True
+        self.error_label.setText(
+            tr("dialog.report.error.description")
+        )
+        self.error_label.setVisible(True)
+        self._set_description_invalid(True)
+        self.description_edit.setFocus()
+        return False
+
+    def build_report(self) -> str:
+        """Собрать текст отчёта по текущим полям и переключателям."""
+
+        parts: list[str] = [
+            tr("report.text.type", value=self.type_combo.currentText())
+        ]
+        description = self.description_edit.toPlainText().strip()
+        if description:
+            parts.append(
+                tr("report.text.description", value=description)
+            )
+        steps = self.steps_edit.toPlainText().strip()
+        if steps:
+            parts.append(tr("report.text.steps", value=steps))
+        if self.include_system_switch.isChecked():
+            parts.append(
+                tr(
+                    "report.text.system",
+                    app=(
+                        tr("dialog.settings.about.heading")
+                        + " · "
+                        + tr("dialog.settings.about.version")
+                    ),
+                    os=platform.platform(),
+                    python=sys.version.split()[0],
+                    pyside=PySide6.__version__,
+                )
+            )
+        if self.include_log_switch.isChecked():
+            tail = self._log_tail()
+            if tail:
+                parts.append(
+                    tr(
+                        "report.text.log",
+                        count=len(tail),
+                        value="\n".join(tail),
+                    )
+                )
+            else:
+                parts.append(tr("report.text.log_empty"))
+        return "\n\n".join(parts)
+
+    def _copy_report(self) -> None:
+        if not self._validate():
+            return
+        report = self.build_report()
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(report)
+        self.info_bar.show_message(
+            tr("dialog.report.copied"), "success"
+        )
+
+    def _open_github_issue(self) -> None:
+        if not BUG_REPORT_URL or not self._validate():
+            return
+        description = self.description_edit.toPlainText().strip()
+        title = description.splitlines()[0][:80]
+        separator = "&" if "?" in BUG_REPORT_URL else "?"
+        url = (
+            BUG_REPORT_URL
+            + separator
+            + urlencode({"title": title, "body": self.build_report()})
+        )
+        QDesktopServices.openUrl(QUrl(url))
+
+
+HELP_TOPICS: tuple[str, ...] = (
+    "getting_started",
+    "main",
+    "profiles",
+    "security",
+    "settings",
+    "hotkeys",
+)
+
+
+def _help_body_html(body: str) -> str:
+    """Превратить простой текст темы (абзацы, заголовки, «• ») в HTML."""
+
+    parts: list[str] = []
+    for block in body.split("\n\n"):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        if all(line.startswith("• ") for line in lines):
+            items = "".join(
+                f"<li style='margin: 2px 0;'>{html_escape(line[2:])}</li>"
+                for line in lines
+            )
+            parts.append(
+                "<ul style='margin: 4px 0 10px 18px; padding: 0;'>"
+                f"{items}</ul>"
+            )
+            continue
+        if len(lines) > 1 and len(lines[0]) <= 48:
+            parts.append(
+                "<h3 style='margin: 12px 0 4px 0; font-size: 11pt;'>"
+                f"{html_escape(lines[0])}</h3>"
+            )
+            lines = lines[1:]
+        text = "<br>".join(html_escape(line) for line in lines)
+        parts.append(
+            f"<p style='margin: 0 0 10px 0; line-height: 145%;'>{text}</p>"
+        )
+    return "".join(parts)
+
+
+def help_html(topic: str = "hotkeys") -> str:
+    """HTML-содержимое выбранной темы справки."""
+
+    if topic == "hotkeys":
+        rows = "".join(
+            "<tr>"
+            f'<td style="padding: 4px 16px 4px 0; color: {theme.ACCENT}; '
+            'font-family: Consolas, monospace;">'
+            f"{html_escape(sequence)}</td>"
+            f'<td style="padding: 4px 0;">{html_escape(description)}</td>'
+            "</tr>"
+            for sequence, description in HOTKEY_ENTRIES
+        )
+        return (
+            f"<h2>{html_escape(tr('dialog.help.hotkeys_heading'))}</h2>"
+            f"<p>{html_escape(tr('dialog.help.hotkeys_hint'))}</p>"
+            f'<table cellspacing="0" cellpadding="0" width="100%">{rows}</table>'
+        )
+    if topic not in HELP_TOPICS:
+        topic = HELP_TOPICS[0]
+    title = tr(f"dialog.help.topic.{topic}.title")
+    body = tr(f"dialog.help.topic.{topic}.body")
     return (
-        f"<h2>{html_escape(tr('dialog.help.hotkeys_heading'))}</h2>"
-        f"<p>{html_escape(tr('dialog.help.hotkeys_hint'))}</p>"
-        f'<table cellspacing="0" cellpadding="0" width="100%">{rows}</table>'
+        f"<h2 style='margin: 0 0 10px 0;'>{html_escape(title)}</h2>"
+        f"{_help_body_html(body)}"
     )
 
 
 class HelpDialog(CenteredDialog):
-    """Окно справки: пока раздел горячих клавиш (S8).
-
-    В шаге 18d сюда добавятся темы и справка по функциям; список клавиш
-    берётся из общего ``HOTKEY_ENTRIES``, чтобы не расходиться с
-    настройками.
-    """
+    """Окно справки: список тем слева и текст темы справа."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -2166,20 +2518,44 @@ class HelpDialog(CenteredDialog):
         self.setMinimumSize(420, 360)
 
         main = build_dialog_layout(self)
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        self.topics_list = QListWidget()
+        self.topics_list.setObjectName("helpTopics")
+        self.topics_list.setFixedWidth(200)
+        self.topics_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.topics_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        for topic in HELP_TOPICS:
+            self.topics_list.addItem(
+                tr(f"dialog.help.topic.{topic}.title")
+            )
+        body.addWidget(self.topics_list)
         self.browser = QTextBrowser()
         self.browser.setObjectName("helpBrowser")
         self.browser.setOpenExternalLinks(True)
-        self.browser.setHtml(help_html())
         self.browser.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        main.addWidget(self.browser, 1)
+        body.addWidget(self.browser, 1)
+        main.addLayout(body, 1)
+
+        self.topics_list.currentRowChanged.connect(self._show_topic)
+        self.topics_list.setCurrentRow(0)
 
         footer = build_dialog_footer(main)
         self.close_button = dialog_button(tr("common.close"), primary=True)
         self.close_button.clicked.connect(self.accept)
         self.close_button.setDefault(True)
         footer.addWidget(self.close_button)
+        set_dialog_tab_order(
+            self.topics_list, self.browser, self.close_button
+        )
         apply_pointing_cursors(self)
-        self.initial_focus_widget = self.browser
+        self.initial_focus_widget = self.topics_list
+
+    def _show_topic(self, row: int) -> None:
+        if 0 <= row < len(HELP_TOPICS):
+            self.browser.setHtml(help_html(HELP_TOPICS[row]))
 
 
 class SettingsDialog(CenteredDialog):
@@ -2214,111 +2590,37 @@ class SettingsDialog(CenteredDialog):
         self.setMinimumSize(460, 320)
 
         outer = build_dialog_layout(self, spacing=8)
-        scroll = QScrollArea()
-        scroll.setObjectName("settingsScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
-        content = QWidget()
-        content.setObjectName("settingsContent")
-        main = QVBoxLayout(content)
-        main.setContentsMargins(0, 0, 8, 0)
-        main.setSpacing(12)
-        scroll.setWidget(content)
-        outer.addWidget(scroll, 1)
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("settingsTabs")
+        self.tabs.setTabBar(PivotTabBar(self.tabs))
+        outer.addWidget(self.tabs, 1)
 
-        appearance_card, appearance_layout = make_dialog_card()
-        main.addWidget(appearance_card)
-        appearance_heading = QLabel(
-            tr("dialog.settings.appearance.heading")
-        )
-        appearance_heading.setObjectName("settingsHeading")
-        appearance_layout.addWidget(appearance_heading)
-
-        theme_row = QHBoxLayout()
-        theme_row.setSpacing(8)
-        theme_label = QLabel(tr("dialog.settings.theme.label"))
-        theme_row.addWidget(theme_label)
-        self.theme_combo = QComboBox()
-        for key in ("system", "dark", "light"):
-            self.theme_combo.addItem(
-                tr(f"dialog.settings.theme.{key}"), key
+        def add_page(key: str, title_key: str) -> QVBoxLayout:
+            scroll = QScrollArea()
+            scroll.setObjectName("settingsScroll")
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOff
             )
-        current_theme = settings.get("theme", "dark")
-        theme_index = self.theme_combo.findData(current_theme)
-        if theme_index >= 0:
-            self.theme_combo.setCurrentIndex(theme_index)
-        self.theme_combo.currentIndexChanged.connect(
-            self._on_theme_combo_changed
+            content = QWidget()
+            content.setObjectName("settingsContent")
+            layout = QVBoxLayout(content)
+            layout.setContentsMargins(0, 12, 8, 0)
+            layout.setSpacing(12)
+            scroll.setWidget(content)
+            self.tabs.addTab(scroll, tr(title_key))
+            self._settings_pages[key] = layout
+            return layout
+
+        self._settings_pages: dict[str, QVBoxLayout] = {}
+
+        # ------------------------------------------------------------ Общие
+        general_layout = add_page(
+            "general", "dialog.settings.tab.general"
         )
-        theme_row.addWidget(self.theme_combo)
-        theme_row.addStretch(1)
-        appearance_layout.addLayout(theme_row)
-
-        accent_row = QHBoxLayout()
-        accent_row.setSpacing(8)
-        accent_label = QLabel(tr("dialog.settings.accent.label"))
-        accent_row.addWidget(accent_label)
-        self.accent_buttons: dict[str, QPushButton] = {}
-        current_accent = settings.get("accent", "mono")
-        for key in theme.ACCENT_KEYS:
-            button = QPushButton(tr(f"dialog.settings.accent.{key}"))
-            button.setObjectName("accentPreview")
-            button.setCheckable(True)
-            button.setIconSize(QSize(16, 16))
-            button.setChecked(key == current_accent)
-            button.clicked.connect(
-                lambda _checked=False, accent_key=key: (
-                    self._select_accent(accent_key)
-                )
-            )
-            self.accent_buttons[key] = button
-            accent_row.addWidget(button)
-        accent_row.addStretch(1)
-        appearance_layout.addLayout(accent_row)
-        self._refresh_accent_previews(current_theme)
-
-        appearance_hint = QLabel(tr("dialog.settings.appearance.hint"))
-        appearance_hint.setObjectName("settingsHint")
-        appearance_hint.setWordWrap(True)
-        appearance_layout.addWidget(appearance_hint)
-
-        scan_card, scan_layout = make_dialog_card()
-        main.addWidget(scan_card)
-        scan_heading = QLabel(tr("dialog.settings.scan.heading"))
-        scan_heading.setObjectName("settingsHeading")
-        scan_layout.addWidget(scan_heading)
-
-        chosen_sources = scan_sources if isinstance(scan_sources, dict) else {}
-        self.scan_source_checkboxes: dict[str, QCheckBox] = {}
-        for key, caption, hint_text in FIRST_RUN_SOURCE_OPTIONS:
-            checkbox = QCheckBox(f"{caption}: {hint_text}")
-            checkbox.setChecked(
-                bool(
-                    chosen_sources.get(
-                        key, SCAN_SOURCE_DEFAULTS.get(key, True)
-                    )
-                )
-            )
-            checkbox.toggled.connect(
-                lambda checked, source_key=key: (
-                    self.scan_source_changed.emit(source_key, checked)
-                )
-            )
-            self.scan_source_checkboxes[key] = checkbox
-            scan_layout.addWidget(checkbox)
-
-        scan_hint = QLabel(
-            tr("dialog.settings.scan.hint")
-        )
-        scan_hint.setObjectName("settingsHint")
-        scan_hint.setWordWrap(True)
-        scan_layout.addWidget(scan_hint)
-
         interface_card, interface_layout = make_dialog_card()
-        main.addWidget(interface_card)
+        general_layout.addWidget(interface_card)
         heading = QLabel(tr("dialog.settings.heading"))
         heading.setObjectName("settingsHeading")
         interface_layout.addWidget(heading)
@@ -2327,7 +2629,7 @@ class SettingsDialog(CenteredDialog):
         language_row.setSpacing(8)
         self.language_label = QLabel(tr("dialog.settings.language"))
         language_row.addWidget(self.language_label)
-        self.language_combo = QComboBox()
+        self.language_combo = StyledComboBox()
         for code, caption, _hint in FIRST_RUN_LANGUAGE_OPTIONS:
             self.language_combo.addItem(caption, code)
         current_language = settings.get("language", "ru")
@@ -2345,37 +2647,32 @@ class SettingsDialog(CenteredDialog):
         self.language_hint.setWordWrap(True)
         interface_layout.addWidget(self.language_hint)
 
-        self.show_path_checkbox = QCheckBox(tr("dialog.settings.show_path"))
-        self.show_path_checkbox.setChecked(
-            bool(settings.get("show_path", False))
+        self.show_path_checkbox = ToggleSwitch(
+            checked=bool(settings.get("show_path", False))
+        )
+        self.show_path_checkbox.setAccessibleName(
+            tr("dialog.settings.show_path")
         )
         self.show_path_checkbox.toggled.connect(self._on_show_path_toggled)
-        interface_layout.addWidget(self.show_path_checkbox)
-
-        self.show_checkboxes_checkbox = QCheckBox(
-            tr("dialog.settings.show_checkboxes")
+        interface_layout.addWidget(
+            make_switch_row(tr("dialog.settings.show_path"), self.show_path_checkbox)
         )
-        self.show_checkboxes_checkbox.setChecked(
-            bool(settings.get("show_checkboxes", True))
+
+        self.show_checkboxes_checkbox = ToggleSwitch(
+            checked=bool(settings.get("show_checkboxes", True))
+        )
+        self.show_checkboxes_checkbox.setAccessibleName(
+            tr("dialog.settings.show_checkboxes")
         )
         self.show_checkboxes_checkbox.toggled.connect(
             self._on_show_checkboxes_toggled
         )
-        interface_layout.addWidget(self.show_checkboxes_checkbox)
-
-        self.allow_protected_close_checkbox = QCheckBox(
-            tr("dialog.settings.allow_protected")
+        interface_layout.addWidget(
+            make_switch_row(
+                tr("dialog.settings.show_checkboxes"),
+                self.show_checkboxes_checkbox,
+            )
         )
-        self.allow_protected_close_checkbox.setChecked(
-            bool((security or {}).get("allow_close_system_protected", False))
-        )
-        self.allow_protected_close_checkbox.setToolTip(
-            tr("dialog.settings.allow_protected.tooltip")
-        )
-        self.allow_protected_close_checkbox.toggled.connect(
-            self._on_allow_protected_close_toggled
-        )
-        interface_layout.addWidget(self.allow_protected_close_checkbox)
 
         hint = QLabel(
             tr("dialog.settings.hint")
@@ -2383,17 +2680,149 @@ class SettingsDialog(CenteredDialog):
         hint.setObjectName("settingsHint")
         hint.setWordWrap(True)
         interface_layout.addWidget(hint)
+        general_layout.addStretch(1)
 
-        hotkeys_card, hotkeys_layout = make_dialog_card()
-        main.addWidget(hotkeys_card)
+        # ---------------------------------------------------- Внешний вид
+        appearance_layout = add_page(
+            "appearance", "dialog.settings.tab.appearance"
+        )
+        appearance_card, appearance_card_layout = make_dialog_card()
+        appearance_layout.addWidget(appearance_card)
+        appearance_heading = QLabel(
+            tr("dialog.settings.appearance.heading")
+        )
+        appearance_heading.setObjectName("settingsHeading")
+        appearance_card_layout.addWidget(appearance_heading)
+
+        theme_row = QHBoxLayout()
+        theme_row.setSpacing(8)
+        theme_label = QLabel(tr("dialog.settings.theme.label"))
+        theme_row.addWidget(theme_label)
+        self.theme_combo = StyledComboBox()
+        for key in ("system", "dark", "light"):
+            self.theme_combo.addItem(
+                tr(f"dialog.settings.theme.{key}"), key
+            )
+        current_theme = settings.get("theme", "dark")
+        theme_index = self.theme_combo.findData(current_theme)
+        if theme_index >= 0:
+            self.theme_combo.setCurrentIndex(theme_index)
+        self.theme_combo.currentIndexChanged.connect(
+            self._on_theme_combo_changed
+        )
+        theme_row.addWidget(self.theme_combo)
+        theme_row.addStretch(1)
+        appearance_card_layout.addLayout(theme_row)
+
+        accent_row = QHBoxLayout()
+        accent_row.setSpacing(8)
+        accent_label = QLabel(tr("dialog.settings.accent.label"))
+        accent_row.addWidget(accent_label)
+        self.accent_combo = StyledComboBox()
+        self.accent_combo.setIconSize(QSize(16, 16))
+        current_accent = settings.get("accent", "mono")
+        resolved_mode = theme.resolve_mode(current_theme)
+        for key in theme.ACCENT_KEYS:
+            self.accent_combo.addItem(
+                self._accent_preview_icon(key, resolved_mode),
+                tr(f"dialog.settings.accent.{key}"),
+                key,
+            )
+        accent_index = self.accent_combo.findData(current_accent)
+        if accent_index >= 0:
+            self.accent_combo.setCurrentIndex(accent_index)
+        self.accent_combo.currentIndexChanged.connect(
+            self._on_accent_combo_changed
+        )
+        accent_row.addWidget(self.accent_combo)
+        accent_row.addStretch(1)
+        appearance_card_layout.addLayout(accent_row)
+
+        appearance_hint = QLabel(tr("dialog.settings.appearance.hint"))
+        appearance_hint.setObjectName("settingsHint")
+        appearance_hint.setWordWrap(True)
+        appearance_card_layout.addWidget(appearance_hint)
+        appearance_layout.addStretch(1)
+
+        # ---------------------------------------------------- Сканирование
+        scan_layout = add_page("scan", "dialog.settings.tab.scan")
+        scan_card, scan_card_layout = make_dialog_card()
+        scan_layout.addWidget(scan_card)
+        scan_heading = QLabel(tr("dialog.settings.scan.heading"))
+        scan_heading.setObjectName("settingsHeading")
+        scan_card_layout.addWidget(scan_heading)
+
+        chosen_sources = scan_sources if isinstance(scan_sources, dict) else {}
+        self.scan_source_checkboxes: dict[str, ToggleSwitch] = {}
+        for key, caption, hint_text in FIRST_RUN_SOURCE_OPTIONS:
+            switch = ToggleSwitch(
+                checked=bool(
+                    chosen_sources.get(
+                        key, SCAN_SOURCE_DEFAULTS.get(key, True)
+                    )
+                )
+            )
+            switch.setAccessibleName(caption)
+            switch.toggled.connect(
+                lambda checked, source_key=key: (
+                    self.scan_source_changed.emit(source_key, checked)
+                )
+            )
+            self.scan_source_checkboxes[key] = switch
+            scan_card_layout.addWidget(
+                make_switch_row(caption, switch, hint_text=hint_text)
+            )
+
+        scan_hint = QLabel(
+            tr("dialog.settings.scan.hint")
+        )
+        scan_hint.setObjectName("settingsHint")
+        scan_hint.setWordWrap(True)
+        scan_card_layout.addWidget(scan_hint)
+        scan_layout.addStretch(1)
+
+        # ---------------------------------------------------------- Защита
+        security_layout = add_page(
+            "security", "dialog.settings.tab.security"
+        )
+        security_card, security_card_layout = make_dialog_card()
+        security_layout.addWidget(security_card)
+        security_heading = QLabel(tr("dialog.settings.security.heading"))
+        security_heading.setObjectName("settingsHeading")
+        security_card_layout.addWidget(security_heading)
+        self.allow_protected_close_checkbox = ToggleSwitch(
+            checked=bool((security or {}).get("allow_close_system_protected", False))
+        )
+        self.allow_protected_close_checkbox.setAccessibleName(
+            tr("dialog.settings.allow_protected")
+        )
+        self.allow_protected_close_checkbox.toggled.connect(
+            self._on_allow_protected_close_toggled
+        )
+        security_card_layout.addWidget(
+            make_switch_row(
+                tr("dialog.settings.allow_protected"),
+                self.allow_protected_close_checkbox,
+                hint_text=tr("dialog.settings.allow_protected.tooltip"),
+                tooltip=tr("dialog.settings.allow_protected.tooltip"),
+            )
+        )
+        security_layout.addStretch(1)
+
+        # ------------------------------------------------ Горячие клавиши
+        hotkeys_layout = add_page(
+            "hotkeys", "dialog.settings.tab.hotkeys"
+        )
+        hotkeys_card, hotkeys_card_layout = make_dialog_card()
+        hotkeys_layout.addWidget(hotkeys_card)
         hotkeys_heading = QLabel(tr("dialog.settings.hotkeys.heading"))
         hotkeys_heading.setObjectName("settingsHeading")
-        hotkeys_layout.addWidget(hotkeys_heading)
+        hotkeys_card_layout.addWidget(hotkeys_heading)
 
         hotkeys_hint = QLabel(tr("dialog.settings.hotkeys.hint"))
         hotkeys_hint.setObjectName("settingsHint")
         hotkeys_hint.setWordWrap(True)
-        hotkeys_layout.addWidget(hotkeys_hint)
+        hotkeys_card_layout.addWidget(hotkeys_hint)
 
         self.hotkey_labels: list[tuple[QLabel, QLabel]] = []
         hotkeys_grid = QGridLayout()
@@ -2413,9 +2842,43 @@ class SettingsDialog(CenteredDialog):
             )
             hotkeys_grid.addWidget(desc_label, row, 1)
             self.hotkey_labels.append((keys_label, desc_label))
-        hotkeys_layout.addLayout(hotkeys_grid)
+        hotkeys_card_layout.addLayout(hotkeys_grid)
+        hotkeys_layout.addStretch(1)
 
-        main.addStretch(1)
+        # --------------------------------------------- Трей и уведомления
+        tray_layout = add_page("tray", "dialog.settings.tab.tray")
+        tray_card, tray_card_layout = make_dialog_card()
+        tray_layout.addWidget(tray_card)
+        tray_heading = QLabel(tr("dialog.settings.tray.heading"))
+        tray_heading.setObjectName("settingsHeading")
+        tray_card_layout.addWidget(tray_heading)
+        tray_hint = QLabel(tr("dialog.settings.tray.hint"))
+        tray_hint.setObjectName("settingsHint")
+        tray_hint.setWordWrap(True)
+        tray_card_layout.addWidget(tray_hint)
+        tray_layout.addStretch(1)
+
+        # ---------------------------------------------------- О программе
+        about_layout = add_page("about", "dialog.settings.tab.about")
+        about_card, about_card_layout = make_dialog_card()
+        about_layout.addWidget(about_card)
+        about_title = QLabel(tr("dialog.settings.about.heading"))
+        about_title.setObjectName("dialogTitle")
+        about_card_layout.addWidget(about_title)
+        about_version = QLabel(tr("dialog.settings.about.version"))
+        about_version.setObjectName("settingsHint")
+        about_card_layout.addWidget(about_version)
+        about_description = QLabel(
+            tr("dialog.settings.about.description")
+        )
+        about_description.setObjectName("dialogBody")
+        about_description.setWordWrap(True)
+        about_card_layout.addWidget(about_description)
+        about_stack = QLabel(tr("dialog.settings.about.stack"))
+        about_stack.setObjectName("settingsHint")
+        about_stack.setWordWrap(True)
+        about_card_layout.addWidget(about_stack)
+        about_layout.addStretch(1)
 
         self.reset_ui_button = dialog_button(
             tr("dialog.settings.reset_ui"),
@@ -2428,6 +2891,17 @@ class SettingsDialog(CenteredDialog):
         self.close_button = dialog_button(tr("common.close"))
         self.close_button.clicked.connect(self.accept)
         footer.addWidget(self.close_button)
+        set_dialog_tab_order(
+            self.theme_combo,
+            self.accent_combo,
+            *self.scan_source_checkboxes.values(),
+            self.language_combo,
+            self.show_path_checkbox,
+            self.show_checkboxes_checkbox,
+            self.allow_protected_close_checkbox,
+            self.reset_ui_button,
+            self.close_button,
+        )
         apply_pointing_cursors(self)
 
     def _accent_preview_icon(self, key: str, mode: str) -> QIcon:
@@ -2447,8 +2921,12 @@ class SettingsDialog(CenteredDialog):
 
     def _refresh_accent_previews(self, theme_choice: str) -> None:
         resolved = theme.resolve_mode(theme_choice)
-        for key, button in self.accent_buttons.items():
-            button.setIcon(self._accent_preview_icon(key, resolved))
+        for index in range(self.accent_combo.count()):
+            key = self.accent_combo.itemData(index)
+            if isinstance(key, str) and key:
+                self.accent_combo.setItemIcon(
+                    index, self._accent_preview_icon(key, resolved)
+                )
 
     def _on_theme_combo_changed(self, index: int) -> None:
         choice = self.theme_combo.itemData(index)
@@ -2456,14 +2934,10 @@ class SettingsDialog(CenteredDialog):
             self._refresh_accent_previews(choice)
             self.theme_changed.emit(choice)
 
-    def _select_accent(self, key: str) -> None:
-        for accent_key, button in self.accent_buttons.items():
-            button.blockSignals(True)
-            try:
-                button.setChecked(accent_key == key)
-            finally:
-                button.blockSignals(False)
-        self.accent_changed.emit(key)
+    def _on_accent_combo_changed(self, index: int) -> None:
+        key = self.accent_combo.itemData(index)
+        if isinstance(key, str) and key:
+            self.accent_changed.emit(key)
 
     def sync_ui_settings(self, settings: dict[str, Any]) -> None:
         """Обновить флажки после сброса оформления без сигналов."""
@@ -2478,14 +2952,18 @@ class SettingsDialog(CenteredDialog):
                     self._refresh_accent_previews(current_theme)
             finally:
                 self.theme_combo.blockSignals(False)
-        if hasattr(self, "accent_buttons"):
-            current_accent = settings.get("accent", "mono")
-            for key, button in self.accent_buttons.items():
-                button.blockSignals(True)
-                try:
-                    button.setChecked(key == current_accent)
-                finally:
-                    button.blockSignals(False)
+        if hasattr(self, "accent_combo"):
+            self.accent_combo.blockSignals(True)
+            try:
+                current_accent = settings.get("accent", "mono")
+                index = self.accent_combo.findData(current_accent)
+                if index >= 0:
+                    self.accent_combo.setCurrentIndex(index)
+                self._refresh_accent_previews(
+                    settings.get("theme", "dark")
+                )
+            finally:
+                self.accent_combo.blockSignals(False)
         for checkbox, key, default in (
             (self.show_path_checkbox, "show_path", False),
             (self.show_checkboxes_checkbox, "show_checkboxes", True),
@@ -3166,6 +3644,9 @@ class CheckableTable(QTableView):
         self.setHorizontalHeader(header)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(False)
+        # Колонка-заглушка должна ужиматься до нуля, иначе при почти
+        # заполненной ширине появляется лишняя горизонтальная прокрутка.
+        header.setMinimumSectionSize(0)
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
         header.sectionClicked.connect(self._on_header_clicked)
@@ -3337,6 +3818,12 @@ class CheckableTable(QTableView):
             or column == self._filler_column()
         ):
             return
+        if _new_size < MIN_COLUMN_WIDTH:
+            self._fitting_columns = True
+            try:
+                self.setColumnWidth(column, MIN_COLUMN_WIDTH)
+            finally:
+                self._fitting_columns = False
         self._columns_user_resized = True
         if self._on_column_widths is not None and hasattr(
             self, "_column_save_timer"
@@ -4083,6 +4570,13 @@ class ProfileAppPickerDialog(CenteredDialog):
         self.search_shortcut.activated.connect(self.search_field.focus_edit)
         self.search_edit.textChanged.connect(self.model.set_filter)
         self.model.check_changed.connect(self._on_check_changed)
+        set_dialog_tab_order(
+            self.search_edit,
+            self.clear_selection_button,
+            self.table,
+            self.cancel_button,
+            self.save_button,
+        )
         apply_pointing_cursors(self)
         self.initial_focus_widget = self.table
         self._field_focus_dismisser = FieldFocusDismisser(
@@ -4301,7 +4795,7 @@ class ProfileEditorDialog(CenteredDialog):
 
         mode_row = QHBoxLayout()
         mode_row.setSpacing(8)
-        self.close_mode_combo = QComboBox()
+        self.close_mode_combo = StyledComboBox()
         self.close_mode_combo.setObjectName("profileModeCombo")
         self.close_mode_combo.setFixedHeight(DIALOG_BUTTON_HEIGHT)
         self.close_mode_combo.setAccessibleName(tr("dialog.profile.edit.mode_accessible"))
@@ -4352,6 +4846,15 @@ class ProfileEditorDialog(CenteredDialog):
         self._build_color_menu()
         self._select_color(initial_color)
         self._refresh_summary()
+        set_dialog_tab_order(
+            self.color_button,
+            self.name_edit,
+            self.launch_pick_button,
+            self.close_mode_combo,
+            self.close_pick_button,
+            self.cancel_button,
+            self.save_button,
+        )
         apply_pointing_cursors(self)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.initial_focus_widget = self
@@ -4362,7 +4865,7 @@ class ProfileEditorDialog(CenteredDialog):
     # ---------------------------------------------------------- цвет профиля
 
     def _build_color_menu(self) -> None:
-        self.color_menu = QMenu(self)
+        self.color_menu = style_popup_menu(QMenu(self))
         self.color_menu.setObjectName("profileColorMenu")
         action = QWidgetAction(self.color_menu)
         grid_widget = QWidget()
@@ -4657,6 +5160,15 @@ class ProfileEditorDialog(CenteredDialog):
 
     # -------------------------------------------------------------- действия
 
+    def _set_name_invalid(self, invalid: bool) -> None:
+        if bool(self.name_edit.property("invalid")) == invalid:
+            return
+        self.name_edit.setProperty("invalid", invalid)
+        style = self.name_edit.style()
+        if style is not None:
+            style.unpolish(self.name_edit)
+            style.polish(self.name_edit)
+
     def _show_error(self, message: str) -> None:
         self.error_label.setText(message)
         self.error_label.setVisible(True)
@@ -4664,12 +5176,14 @@ class ProfileEditorDialog(CenteredDialog):
     def _clear_error(self, *_args: Any) -> None:
         self.error_label.clear()
         self.error_label.setVisible(False)
+        self._set_name_invalid(False)
 
     def _validate_name(self) -> bool:
         if self.name_edit.text().strip():
             self._clear_error()
             return True
         self._show_error(tr("dialog.profile.edit.error.name"))
+        self._set_name_invalid(True)
         self.name_edit.setFocus()
         return False
 
@@ -6097,7 +6611,7 @@ class App(QMainWindow):
         )
         self.add_button.setObjectName("searchAddButton")
         self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.add_menu = QMenu(self.add_button)
+        self.add_menu = style_popup_menu(QMenu(self.add_button))
         self.add_manual_action = self.add_menu.addAction(tr("app.add.menu.manual"))
         self.add_manual_action.triggered.connect(self._on_add_app)
         self.add_running_action = self.add_menu.addAction(tr("app.add.menu.running"))
@@ -6105,6 +6619,15 @@ class App(QMainWindow):
         self.add_button.clicked.connect(self._on_add_menu)
         top.insertWidget(top.indexOf(self.search_field), self.add_button)
         top.addStretch(1)
+
+        self.bug_button = QToolButton()
+        self.bug_button.setObjectName("bugButton")
+        self.bug_button.setIcon(icons.icon("bug", ICON_TEXT))
+        self.bug_button.setIconSize(QSize(17, 17))
+        self.bug_button.setFixedSize(PLAQUE_HEIGHT, PLAQUE_HEIGHT)
+        self.bug_button.setToolTip(tr("app.bug.tooltip"))
+        self.bug_button.clicked.connect(self._on_bug_report)
+        top.addWidget(self.bug_button)
 
         self.help_button = QToolButton()
         self.help_button.setObjectName("helpButton")
@@ -6222,6 +6745,12 @@ class App(QMainWindow):
 
         second.addWidget(command)
         layout.addLayout(second)
+        self.info_bar = InfoBar(central)
+        info_row = QHBoxLayout()
+        info_row.setContentsMargins(TABLE_SIDE_MARGIN, 0, TABLE_SIDE_MARGIN, 8)
+        info_row.setSpacing(0)
+        info_row.addWidget(self.info_bar)
+        layout.addLayout(info_row)
 
         self.table = AppTableView(icon_cache=self._icon_cache)
         self.table.viewport().installEventFilter(self)
@@ -6273,6 +6802,9 @@ class App(QMainWindow):
             COLUMN_FILLER, QHeaderView.ResizeMode.Stretch
         )
         header.setStretchLastSection(False)
+        # Заглушка-растяжка не должна добавлять лишнюю прокрутку, когда
+        # реальные колонки уже помещаются в окно.
+        header.setMinimumSectionSize(0)
 
         self._applying_column_widths = False
         self._column_save_timer = QTimer(self)
@@ -6359,10 +6891,10 @@ class App(QMainWindow):
         self.refresh_button.setObjectName("bottomRefreshButton")
         self.refresh_button.setIcon(
             icons.icon(
-                "refresh", ICON_TEXT, 14, disabled_color=ICON_DISABLED
+                "refresh", ICON_TEXT, 16, disabled_color=ICON_DISABLED
             )
         )
-        self.refresh_button.setIconSize(QSize(14, 14))
+        self.refresh_button.setIconSize(QSize(16, 16))
         self.refresh_button.setFixedHeight(SECONDARY_BUTTON_HEIGHT)
         self.refresh_button.clicked.connect(self._on_refresh)
         row.addWidget(self.refresh_button)
@@ -6501,6 +7033,13 @@ class App(QMainWindow):
         head.addWidget(self.summary_tab_button)
         head.addStretch(1)
 
+        self.log_clear_button = QPushButton(tr("app.details.log.clear"))
+        self.log_clear_button.setObjectName("detailsClearButton")
+        self.log_clear_button.setFixedHeight(26)
+        self.log_clear_button.setToolTip(tr("app.details.log.clear"))
+        self.log_clear_button.clicked.connect(self._clear_log)
+        head.addWidget(self.log_clear_button)
+
         self.details_close_button = QToolButton()
         self.details_close_button.setObjectName("panelClose")
         self.details_close_button.setIcon(icons.icon("x", ICON_TEXT, 14))
@@ -6531,6 +7070,7 @@ class App(QMainWindow):
         self.log_text.setObjectName("logView")
         self.log_text.setReadOnly(True)
         self.log_text.setMaximumBlockCount(2000)
+        self._log_entries: list[tuple[str, str, str]] = []
         log_layout.addWidget(self.log_text)
         self._details_stack.addWidget(self.log_box)
         self._details_stack.setCurrentWidget(self.log_box)
@@ -6749,6 +7289,8 @@ class App(QMainWindow):
         self._details_stack.setCurrentWidget(current)
         self.summary_tab_button.setChecked(self._details_tab == "summary")
         self.log_tab_button.setChecked(self._details_tab == "log")
+        if hasattr(self, "log_clear_button"):
+            self.log_clear_button.setVisible(self._details_tab == "log")
         self.details_toggle_button.setIcon(
             icons.icon(
                 "chevron-down" if expanded else "chevron-up",
@@ -7191,6 +7733,31 @@ class App(QMainWindow):
         start_button = getattr(self, "start_button", None)
         if start_button is not None:
             start_button.setIcon(icons.icon("play", theme.ON_ACCENT, 14))
+        icon_refresh = (
+            (getattr(self, "history_back", None), "undo", 16),
+            (getattr(self, "history_forward", None), "redo", 16),
+            (getattr(self, "add_button", None), "plus", 16),
+            (getattr(self, "bug_button", None), "bug", 17),
+            (getattr(self, "help_button", None), "help", 17),
+            (getattr(self, "settings_button", None), "settings", 17),
+            (getattr(self, "filters_button", None), "filter", 14),
+            (getattr(self, "stop_button", None), "stop", 14),
+            (getattr(self, "refresh_button", None), "refresh", 16),
+            (getattr(self, "details_close_button", None), "x", 14),
+            (getattr(self, "create_profile_button", None), "plus", 15),
+            (getattr(self, "profile_add_button", None), "plus", 15),
+        )
+        for button, icon_name, size in icon_refresh:
+            if button is None:
+                continue
+            button.setIcon(
+                icons.icon(
+                    icon_name,
+                    ICON_TEXT,
+                    size,
+                    disabled_color=ICON_DISABLED,
+                )
+            )
         for widget in getattr(self, "findChildren", lambda *_a: [])(
             SearchField
         ):
@@ -7201,6 +7768,8 @@ class App(QMainWindow):
             self.table.viewport().update()
         for card in self.findChildren(TableCard):
             card.update()
+        if hasattr(self, "log_text") and hasattr(self, "_log_entries"):
+            self._render_log()
         self.update()
 
     # ---------------------------------------------------- события контроллера
@@ -7532,7 +8101,7 @@ class App(QMainWindow):
         menu.exec(global_pos)
 
     def _build_profile_menu(self, profile: Profile) -> QMenu:
-        menu = QMenu(self)
+        menu = style_popup_menu(QMenu(self))
         self._add_menu_header(menu, profile.name)
         edit = menu.addAction(
             icons.icon("pencil", ICON_RENAME), tr("common.edit")
@@ -7799,6 +8368,12 @@ class App(QMainWindow):
 
         if self._applying_column_widths or section == COLUMN_FILLER:
             return
+        if _new_size < MIN_COLUMN_WIDTH:
+            self._applying_column_widths = True
+            try:
+                self.table.setColumnWidth(section, MIN_COLUMN_WIDTH)
+            finally:
+                self._applying_column_widths = False
         self._column_save_timer.start()
 
     def _save_column_widths(self) -> None:
@@ -8579,7 +9154,7 @@ class App(QMainWindow):
     def _build_menu(self, targets: list[AppInfo]) -> QMenu:
         """Собрать меню: заголовок с адресатом и действия."""
 
-        menu = QMenu(self.table)
+        menu = style_popup_menu(QMenu(self.table))
         single = len(targets) == 1
         if single:
             app = targets[0]
@@ -8753,10 +9328,8 @@ class App(QMainWindow):
 
         existing = self.controller.find_by_target(target)
         if existing is not None:
-            QMessageBox.information(
-                self,
-                tr("app.add.tooltip"),
-                tr("app.dialog.add_exists", name=existing.name),
+            self._show_info(
+                tr("app.dialog.add_exists", name=existing.name), "info"
             )
             return
 
@@ -8764,7 +9337,7 @@ class App(QMainWindow):
         try:
             self.controller.add_manual_app(title, target)
         except ManualAppError as error:
-            QMessageBox.critical(self, tr("app.add.tooltip"), str(error))
+            self._show_info(str(error), "error")
             return
 
         self._log(tr("app.dialog.added", name=title))
@@ -8777,15 +9350,11 @@ class App(QMainWindow):
             running = self.controller.running_applications()
         except Exception as error:
             LOG.exception(tr("app.log.error.running_read"))
-            QMessageBox.critical(self, tr("app.dialog.running_title"), str(error))
+            self._show_info(str(error), "error")
             return
 
         if not running:
-            QMessageBox.information(
-                self,
-                tr("app.dialog.running_title"),
-                tr("app.dialog.running_not_found"),
-            )
+            self._show_info(tr("app.dialog.running_not_found"), "info")
             return
 
         def add(applications: list[RunningApplication]) -> list[str]:
@@ -8824,16 +9393,12 @@ class App(QMainWindow):
         self._flush_selection_save()
         self._flush_pending_sort()
         if not self.controller.apps:
-            QMessageBox.information(
-                self, tr("app.start.button"), tr("app.dialog.start_empty")
-            )
+            self._show_info(tr("app.dialog.start_empty"), "info")
             return
 
         if not self.controller.selected_ids:
-            QMessageBox.information(
-                self,
-                tr("app.start.button"),
-                tr("app.dialog.start_nothing_selected"),
+            self._show_info(
+                tr("app.dialog.start_nothing_selected"), "info"
             )
             return
 
@@ -8894,15 +9459,14 @@ class App(QMainWindow):
         if result.errors:
             for error in result.errors:
                 self._log(tr("common.error_prefix", message=error))
-            QMessageBox.warning(self, tr("common.errors"), "\n".join(result.errors))
+            self._show_info("\n".join(result.errors), "error")
         if result.awaiting_user:
-            QMessageBox.warning(
-                self,
-                tr("app.result.awaiting_title"),
+            self._show_info(
                 tr(
                     "app.result.awaiting_text",
                     names="\n".join(result.awaiting_user),
                 ),
+                "warning",
             )
         if not any(
             (
@@ -8920,10 +9484,20 @@ class App(QMainWindow):
 
         self._apply_filter(take_snapshot=True)
 
+    def _show_info(
+        self,
+        message: str,
+        severity: str = "info",
+        timeout_ms: int | None = None,
+    ) -> None:
+        """Показать неблокирующее уведомление над таблицей."""
+
+        self.info_bar.show_message(message, severity, timeout_ms)
+
     def _on_error(self, message: str) -> None:
         self._set_selection_summary(tr("common.error"), None)
         self._log(tr("common.error_prefix", message=message))
-        QMessageBox.critical(self, tr("common.error"), message)
+        self._show_info(message, "error")
 
     # -------------------------------------------------------------- настройки
 
@@ -8932,6 +9506,16 @@ class App(QMainWindow):
         apply_dialog_size(dialog, self._ui_dialog_sizes(), DIALOG_HELP)
         dialog.exec()
         self._remember_dialog_size(dialog, DIALOG_HELP)
+
+    def _on_bug_report(self) -> None:
+        lines = [
+            f"[{timestamp}] {message}"
+            for timestamp, message, _level in getattr(
+                self, "_log_entries", []
+            )
+        ]
+        dialog = ReportDialog(self, log_lines=lines)
+        dialog.exec()
 
     def _on_settings(self) -> None:
         dialog = SettingsDialog(
@@ -9226,9 +9810,99 @@ class App(QMainWindow):
         self._icon_preload_overlay = False
         self.table.viewport().update()
 
+    @staticmethod
+    def _log_level(message: str) -> str:
+        lowered = message.casefold()
+        if any(
+            token in lowered
+            for token in (
+                "ошибка",
+                "не удалось",
+                "error",
+                "failed",
+                "не найден",
+                "нельзя",
+                "защищ",
+                "protected",
+            )
+        ):
+            return "error"
+        if any(
+            token in lowered
+            for token in ("ожидает", "awaiting", "предупрежд", "warning")
+        ):
+            return "warning"
+        if any(
+            token in lowered
+            for token in (
+                "запущен",
+                "launched",
+                "закрыт",
+                "closed",
+                "сохранён",
+                "сохранен",
+                "saved",
+                "создан",
+                "created",
+                "добавлен",
+                "added",
+                "переименован",
+                "renamed",
+                "сброшен",
+                "reset",
+            )
+        ):
+            return "success"
+        return "info"
+
+    def _log_color(self, level: str) -> str:
+        if level == "error":
+            return theme.DANGER
+        if level == "warning":
+            return theme.WARNING
+        if level == "success":
+            return theme.SUCCESS
+        return theme.TEXT
+
+    def _render_log(self) -> None:
+        self.log_text.clear()
+        cursor = self.log_text.textCursor()
+        for index, (timestamp, message, level) in enumerate(self._log_entries):
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            if index:
+                cursor.insertBlock()
+            fmt = QTextCharFormat()
+            fmt.setForeground(QColor(self._log_color(level)))
+            cursor.insertText(f"[{timestamp}] {message}", fmt)
+        self.log_text.verticalScrollBar().setValue(
+            self.log_text.verticalScrollBar().maximum()
+        )
+
+    def _clear_log(self) -> None:
+        self._log_entries.clear()
+        self.log_text.clear()
+
     def _log(self, message: str) -> None:
         timestamp = datetime.now().strftime("%H:%M:%S")
-        self.log_text.appendPlainText(f"[{timestamp}] {message}")
+        self._log_entries.append(
+            (timestamp, message, self._log_level(message))
+        )
+        if len(self._log_entries) > 2000:
+            self._log_entries = self._log_entries[-2000:]
+            self._render_log()
+        else:
+            cursor = self.log_text.textCursor()
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            if not self.log_text.document().isEmpty():
+                cursor.insertBlock()
+            fmt = QTextCharFormat()
+            fmt.setForeground(
+                QColor(self._log_color(self._log_entries[-1][2]))
+            )
+            cursor.insertText(f"[{timestamp}] {message}", fmt)
+            self.log_text.verticalScrollBar().setValue(
+                self.log_text.verticalScrollBar().maximum()
+            )
         LOG.info(message)
 
     def _restore_geometry(self) -> None:

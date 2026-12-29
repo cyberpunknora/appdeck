@@ -520,11 +520,12 @@ QSS = """
     QMenu {
         background: %(surface_solid)s;
         border: 1px solid %(border_strong)s;
+        border-radius: 10px;
         padding: 4px;
         font-size: 9.5pt;
     }
     QMenu::item {
-        padding: 7px 28px 7px 22px;
+        padding: 6px 26px 6px 10px;
         border-radius: 6px;
         color: %(text)s;
     }
@@ -565,6 +566,9 @@ QSS = """
         color: %(text)s;
         selection-background-color: %(accent_soft)s;
         selection-color: %(text)s;
+    }
+    QLineEdit {
+        min-height: 24px;
     }
     QPlainTextEdit {
         font-family: %(mono)s;
@@ -649,14 +653,36 @@ QSS = """
     }
     QPushButton#dialogButton {
         border-radius: 17px;
+        min-height: 24px;
     }
     QDialog QPushButton#dialogButton {
         border-radius: 17px;
+        min-height: 24px;
     }
     QFrame#dialogCard {
         background: %(surface)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 12px;
+    }
+    QFrame#infoBar {
+        background: %(surface_solid)s;
+        border: 1px solid %(border_strong)s;
+        border-radius: 12px;
+    }
+    QLabel#infoBarText {
+        color: %(text)s;
+    }
+    QToolButton#infoBarClose {
+        background: transparent;
+        border: none;
+        border-radius: 12px;
+        padding: 0;
+    }
+    QToolButton#infoBarClose:hover {
+        background: %(surface_hover)s;
+    }
+    QToolButton#infoBarClose:pressed {
+        background: %(surface_pressed)s;
     }
     QPushButton:hover, QToolButton:hover {
         background: %(surface_hover)s;
@@ -694,20 +720,61 @@ QSS = """
     QToolButton#roundIconButton:disabled {
         background: transparent;
     }
-    QToolButton#settingsButton, QToolButton#helpButton {
+    QToolButton#settingsButton, QToolButton#helpButton,
+    QToolButton#bugButton {
         background: transparent;
         border: none;
         border-radius: %(radius_control)s;
         padding: 0;
     }
-    QToolButton#settingsButton:hover, QToolButton#helpButton:hover {
+    QToolButton#settingsButton:hover, QToolButton#helpButton:hover,
+    QToolButton#bugButton:hover {
         background: %(surface_hover)s;
     }
-    QToolButton#settingsButton:pressed, QToolButton#helpButton:pressed {
+    QToolButton#settingsButton:pressed, QToolButton#helpButton:pressed,
+    QToolButton#bugButton:pressed {
         background: %(surface_pressed)s;
+    }
+    QToolButton#settingsButton:disabled, QToolButton#helpButton:disabled,
+    QToolButton#bugButton:disabled {
+        background: transparent;
+        border: none;
+    }
+    QTabWidget#settingsTabs {
+        background: transparent;
+    }
+    QTabWidget#settingsTabs::pane {
+        border: none;
+        background: transparent;
+        top: 0px;
+    }
+    QTabWidget#settingsTabs QTabBar {
+        background: transparent;
+    }
+    QTabBar::tab {
+        background: transparent;
+        border: none;
+        padding: 7px 8px 11px 8px;
+        margin-right: 2px;
+        color: %(text_muted)s;
+        font-weight: 600;
+        font-size: 9.5pt;
+    }
+    QTabBar::tab:hover {
+        color: %(text)s;
+    }
+    QTabBar::tab:selected {
+        color: %(text)s;
     }
     QLabel#settingsHeading {
         font-weight: 600;
+    }
+    QLabel#dialogTitle {
+        font-size: 14pt;
+        font-weight: 600;
+    }
+    QLabel#dialogBody {
+        color: %(text_muted)s;
     }
     QLabel#settingsHint, QLabel#dialogHint {
         color: %(text_muted)s;
@@ -749,7 +816,7 @@ QSS = """
     }
     QFrame#featureCard {
         background: %(surface)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 12px;
     }
     QFrame#featureCard:hover {
@@ -771,7 +838,7 @@ QSS = """
     }
     QFrame#choiceCard {
         background: %(surface)s;
-        border: 1px solid %(border)s;
+        border: 1px solid %(border_strong)s;
         border-radius: 12px;
     }
     QFrame#choiceCard:hover {
@@ -806,6 +873,7 @@ QSS = """
         font-size: 11pt;
         font-weight: 600;
         padding: 0 32px;
+        min-height: 44px;
     }
     QPushButton#firstRunStart:hover {
         background: %(accent_hover)s;
@@ -820,6 +888,7 @@ QSS = """
         color: %(text)s;
         font-size: 10.5pt;
         padding: 0 20px;
+        min-height: 42px;
     }
     QPushButton#firstRunBack:hover {
         background: %(surface_hover)s;
@@ -827,6 +896,11 @@ QSS = """
     }
     QPushButton#firstRunBack:pressed {
         background: %(surface_pressed)s;
+    }
+    QPushButton#firstRunStart:disabled, QPushButton#firstRunBack:disabled {
+        background: transparent;
+        border: 1px solid %(border)s;
+        color: %(text_disabled)s;
     }
     QLabel#emptyState {
         color: %(text_muted)s;
@@ -874,6 +948,9 @@ QSS = """
         background: transparent;
         color: %(text_disabled)s;
     }
+    QPushButton#ghostPill:disabled:hover {
+        background: transparent;
+    }
     QPushButton#filtersToggle, QPushButton#clearSelectionButton,
     QPushButton#panelToggle, QPushButton#bottomRefreshButton {
         background: transparent;
@@ -900,9 +977,18 @@ QSS = """
         background: %(surface_hover)s;
         color: %(accent)s;
     }
-    QPushButton#bottomRefreshButton:disabled {
+    QPushButton#bottomRefreshButton:disabled,
+    QPushButton#filtersToggle:disabled,
+    QPushButton#clearSelectionButton:disabled,
+    QPushButton#panelToggle:disabled {
         background: transparent;
         color: %(text_disabled)s;
+    }
+    QPushButton#bottomRefreshButton:disabled:hover,
+    QPushButton#filtersToggle:disabled:hover,
+    QPushButton#clearSelectionButton:disabled:hover,
+    QPushButton#panelToggle:disabled:hover {
+        background: transparent;
     }
     QWidget#overlayHost {
         background: transparent;
@@ -937,6 +1023,21 @@ QSS = """
         background: %(surface_hover)s;
     }
     QToolButton#panelClose:pressed {
+        background: %(surface_pressed)s;
+    }
+    QPushButton#detailsClearButton {
+        background: transparent;
+        border: none;
+        border-radius: 13px;
+        color: %(text_muted)s;
+        padding: 0 10px;
+        font-size: 9pt;
+    }
+    QPushButton#detailsClearButton:hover {
+        background: %(surface_hover)s;
+        color: %(text)s;
+    }
+    QPushButton#detailsClearButton:pressed {
         background: %(surface_pressed)s;
     }
     QPushButton#detailsTab {
@@ -1044,6 +1145,27 @@ QSS = """
     }
     QTextBrowser#helpBrowser:focus {
         border-color: %(accent)s;
+    }
+    QListWidget#helpTopics {
+        background: %(surface_alt)s;
+        border: 1px solid %(border_strong)s;
+        border-radius: 12px;
+        padding: 4px;
+        outline: none;
+        color: %(text)s;
+    }
+    QListWidget#helpTopics::item {
+        min-height: 30px;
+        padding: 0 8px;
+        border-radius: 6px;
+    }
+    QListWidget#helpTopics::item:hover {
+        background: %(surface_hover)s;
+    }
+    QListWidget#helpTopics::item:selected {
+        background: %(accent_soft)s;
+        color: %(accent)s;
+        font-weight: 600;
     }
     QLabel#hotkeyKeys {
         font-family: %(mono)s;
@@ -1164,6 +1286,7 @@ QSS = """
         border-radius: 17px;
         color: %(on_accent)s;
         padding: 5px 16px;
+        min-height: 24px;
         font-weight: 600;
     }
     QPushButton#primary:hover {
@@ -1172,8 +1295,28 @@ QSS = """
     QPushButton#primary:pressed {
         background: %(accent_pressed)s;
     }
+    QPushButton#primary:disabled {
+        background: %(accent_soft)s;
+        color: %(text_disabled)s;
+    }
     QPushButton#dangerButton {
         color: %(danger)s;
+    }
+    QPlainTextEdit#reportEdit {
+        font-family: %(font)s;
+        font-size: 10pt;
+    }
+    QPlainTextEdit#reportEdit[invalid="true"] {
+        border-color: %(danger)s;
+    }
+    QLabel#reportError {
+        color: %(danger)s;
+    }
+    QLineEdit#profileNameEdit[invalid="true"] {
+        border-color: %(danger)s;
+    }
+    QLineEdit#profileNameEdit[invalid="true"]:focus {
+        border-color: %(danger)s;
     }
     QLabel#profileError {
         color: %(danger)s;
@@ -1240,6 +1383,7 @@ QSS = """
         border-radius: 17px;
         color: %(accent)s;
         padding: 0 12px;
+        min-height: 32px;
         font-weight: 600;
     }
     QPushButton#profilePickButton:hover {
@@ -1255,6 +1399,7 @@ QSS = """
         border-radius: 15px;
         color: %(text_muted)s;
         padding: 0 10px;
+        min-height: 28px;
     }
     QPushButton#profileModeChip:hover {
         background: %(surface_hover)s;
@@ -1351,12 +1496,36 @@ QSS = """
         width: 12px;
         height: 12px;
     }
+    QComboBox:disabled {
+        background: %(bg)s;
+        border-color: %(border)s;
+        color: %(text_disabled)s;
+    }
     QComboBox QAbstractItemView {
-        background: %(surface_alt)s;
+        background: %(surface_solid)s;
         color: %(text)s;
         border: 1px solid %(border_strong)s;
-        selection-background-color: %(accent_soft)s;
+        border-radius: 10px;
+        padding: 4px;
+        outline: none;
+        selection-background-color: %(surface_hover)s;
         selection-color: %(text)s;
+    }
+    QComboBox QAbstractItemView::item {
+        min-height: 28px;
+        padding: 0 8px;
+        border-radius: 6px;
+        color: %(text)s;
+    }
+    QComboBox QAbstractItemView::item:hover,
+    QComboBox QAbstractItemView::item:selected {
+        background: transparent;
+        color: %(text)s;
+        border-radius: 6px;
+    }
+    QComboBoxPrivateContainer {
+        background: transparent;
+        border: none;
     }
     QScrollBar:vertical {
         background: transparent;
