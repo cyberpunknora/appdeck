@@ -18,7 +18,14 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen
+from PySide6.QtGui import (
+    QColor,
+    QIcon,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRegion,
+)
 from PySide6.QtWidgets import (
     QFrame,
     QGraphicsDropShadowEffect,
@@ -237,6 +244,75 @@ class SearchField(QFrame):
         return super().eventFilter(watched, event)
 
 
+def _rounded_rect_path(rect: Any, radius: float) -> QPainterPath:
+    x0, y0 = float(rect.x()), float(rect.y())
+    width, height = float(rect.width()), float(rect.height())
+    path = QPainterPath()
+    if width <= 0 or height <= 0:
+        return path
+    r = min(float(radius), width / 2, height / 2)
+    if r <= 0:
+        path.addRect(x0, y0, width, height)
+        return path
+    x1, y1 = x0 + width, y0 + height
+    path.moveTo(x0 + r, y0)
+    path.lineTo(x1 - r, y0)
+    path.arcTo(QRectF(x1 - 2 * r, y0, 2 * r, 2 * r), 90, -90)
+    path.lineTo(x1, y1 - r)
+    path.arcTo(QRectF(x1 - 2 * r, y1 - 2 * r, 2 * r, 2 * r), 0, -90)
+    path.lineTo(x0 + r, y1)
+    path.arcTo(QRectF(x0, y1 - 2 * r, 2 * r, 2 * r), 270, -90)
+    path.lineTo(x0, y0 + r)
+    path.arcTo(QRectF(x0, y0, 2 * r, 2 * r), 180, -90)
+    path.closeSubpath()
+    return path
+
+
+class TableCard(QFrame):
+    """Скруглённая карточка таблицы: рамка и клип содержимого по радиусу.
+
+    QTableView рисует header и полосы прокрутки прямоугольными поверх
+    QSS-рамки, поэтому таблица кладётся внутрь карточки и маскируется по
+    внутреннему скруглённому контуру: бордер и углы остаются ровными.
+    """
+
+    def __init__(
+        self, table: QWidget, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("tableCard")
+        self.table = table
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(table)
+        table.installEventFilter(self)
+        self._apply_mask()
+
+    def _apply_mask(self) -> None:
+        inner = self.table.rect()
+        radius = max(0, theme.RADIUS_CONTROL - 1)
+        path = _rounded_rect_path(inner, radius)
+        if path.isEmpty():
+            self.table.clearMask()
+        else:
+            self.table.setMask(
+                QRegion(path.toFillPolygon().toPolygon())
+            )
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:
+        if watched is self.table and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.Show,
+        ):
+            self._apply_mask()
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self._apply_mask()
+
+
 class IconPlaque(QFrame):
     """Капсула, объединяющая круглые иконочные кнопки.
 
@@ -284,7 +360,7 @@ class ProfileChip(QPushButton):
         self.setFixedHeight(PROFILE_CHIP_HEIGHT)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(9, 0, 9, 0)
+        layout.setContentsMargins(12, 0, 12, 0)
         layout.setSpacing(6)
         self.dot = QLabel()
         self.dot.setObjectName("profileDot")

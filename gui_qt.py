@@ -135,6 +135,7 @@ from ui.widgets import (
     ProfileChip,
     SearchField,
     SummaryPanel,
+    TableCard,
     round_icon_button,
 )
 
@@ -362,9 +363,12 @@ PLAN_EMPTY_SELECTION_WARNING = (
 SECURITY_SUMMARY_NOTICE = (
     tr("summary.security_notice")
 )
-BOTTOM_BAR_HEIGHT = 36
+BOTTOM_BAR_HEIGHT = 44
+BOTTOM_BAR_SIDE_PADDING = 20
+SECONDARY_BUTTON_HEIGHT = 30
 DETAILS_POPUP_HEIGHT = 200
-DETAILS_POPUP_GAP = 10
+DETAILS_POPUP_GAP = 16
+DETAILS_POPUP_SIDE_INSET = 16
 DETAILS_HEAD_HEIGHT = 36
 DETAILS_HEAD_MARGINS = (12, 0, 6, 0)
 DETAILS_BODY_MARGINS = (16, 10, 16, 14)
@@ -1696,7 +1700,8 @@ class RunningAppsDialog(CenteredDialog):
         self.table.setModel(self.model)
         self.table.rows_dragged.connect(self._on_rows_dragged)
         self.finished.connect(lambda _result: self.table.flush_column_widths())
-        main.addWidget(self.table, 1)
+        self.table_card = TableCard(self.table)
+        main.addWidget(self.table_card, 1)
 
         footer = build_dialog_footer(main)
         self.refresh_button = dialog_button(
@@ -2715,7 +2720,12 @@ class ProfileAppsDelegate(QStyledItemDelegate):
             painter.fillRect(option.rect, QColor(SELECTION_BG))
         elif hovered:
             painter.fillRect(option.rect, QColor(HOVER_ROW_BG))
-        if checked and index.column() == self.check_column:
+        first_column = (
+            self.name_column
+            if self.view.isColumnHidden(self.check_column)
+            else self.check_column
+        )
+        if checked and index.column() == first_column:
             painter.fillRect(
                 QRect(
                     option.rect.left(),
@@ -3730,7 +3740,8 @@ class ProfileAppPickerDialog(CenteredDialog):
         self.table.setModel(self.model)
         self.table.rows_dragged.connect(self._on_rows_dragged)
         self.finished.connect(lambda _result: self.table.flush_column_widths())
-        main.addWidget(self.table, 1)
+        self.table_card = TableCard(self.table)
+        main.addWidget(self.table_card, 1)
 
         footer = build_dialog_footer(main)
         self.cancel_button = dialog_button(tr("common.cancel"))
@@ -5716,12 +5727,14 @@ class App(QMainWindow):
         central = QWidget(self)
         central.setObjectName("central")
         layout = QVBoxLayout(central)
-        layout.setContentsMargins(16, 16, 16, 12)
-        layout.setSpacing(10)
+        # Таблица занимает всю ширину окна; отступы шапки — внутри строк.
+        layout.setContentsMargins(0, 16, 0, 0)
+        layout.setSpacing(0)
 
         # Верхняя строка: история, поиск по центру, обновление/добавление,
         # настройки у правого края. Все элементы одной высоты.
         top = QHBoxLayout()
+        top.setContentsMargins(16, 0, 16, 0)
         top.setSpacing(10)
 
         self.history_back = round_icon_button(
@@ -5798,6 +5811,7 @@ class App(QMainWindow):
         # таблицей), справа «Выбрано: N», отдельная капсула «Снять выбор»
         # и капсула «СТАРТ / СТОП».
         second = QHBoxLayout()
+        second.setContentsMargins(16, 10, 16, 10)
         second.setSpacing(8)
 
         self.filters_button = QPushButton(tr("app.filters.button"))
@@ -5806,12 +5820,14 @@ class App(QMainWindow):
         self.filters_button.setIconSize(QSize(14, 14))
         self.filters_button.setCheckable(True)
         self.filters_button.setChecked(True)
-        self.filters_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.filters_button.setFixedHeight(SECONDARY_BUTTON_HEIGHT)
         self.filters_button.setToolTip(
             tr("app.filters.tooltip.toggle")
         )
         self.filters_button.clicked.connect(self._on_filters_toggled)
-        second.addWidget(self.filters_button)
+        second.addWidget(
+            self.filters_button, 0, Qt.AlignmentFlag.AlignVCenter
+        )
 
         self.profiles_plaque = QFrame()
         self.profiles_plaque.setObjectName("profilesPlaque")
@@ -5842,13 +5858,15 @@ class App(QMainWindow):
         second.addSpacing(2)
 
         self.clear_selection_button = QPushButton(tr("common.clear_selection"))
-        self.clear_selection_button.setObjectName("ghostPill")
-        self.clear_selection_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.clear_selection_button.setObjectName("clearSelectionButton")
+        self.clear_selection_button.setFixedHeight(SECONDARY_BUTTON_HEIGHT)
         self.clear_selection_button.setToolTip(tr("common.clear_selection"))
         self.clear_selection_button.clicked.connect(
             self._on_clear_selection
         )
-        second.addWidget(self.clear_selection_button)
+        second.addWidget(
+            self.clear_selection_button, 0, Qt.AlignmentFlag.AlignVCenter
+        )
 
         command = QFrame()
         command.setObjectName("commandPlaque")
@@ -5967,7 +5985,8 @@ class App(QMainWindow):
         # бара; полоса чипов и карточка «Журнал и сводка» — оверлеи внутри
         # области строк/поверх таблицы, они не сжимают её и не закрывают
         # полосы прокрутки.
-        layout.addWidget(self.table, 1)
+        self.table_card = TableCard(self.table, central)
+        layout.addWidget(self.table_card, 1)
         self.bottom_bar = self._build_bottom_bar()
         layout.addWidget(self.bottom_bar)
         self.busy_overlay = BusyOverlay(self.table.viewport())
@@ -5993,17 +6012,20 @@ class App(QMainWindow):
         self._plan_icon_timer.timeout.connect(self._prewarm_plan_icons_step)
 
     def _build_bottom_bar(self) -> QFrame:
-        """Постоянный нижний бар: тумблер журнала, обновление и сводка."""
+        """Нижняя полоса под таблицей: без фона, только кнопки и сводка."""
 
         bar = QFrame()
         bar.setObjectName("bottomBar")
+        bar.setFrameShape(QFrame.Shape.NoFrame)
         bar.setFixedHeight(BOTTOM_BAR_HEIGHT)
         bar.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
         row = QHBoxLayout(bar)
-        row.setContentsMargins(6, 0, 6, 0)
-        row.setSpacing(8)
+        row.setContentsMargins(
+            BOTTOM_BAR_SIDE_PADDING, 0, BOTTOM_BAR_SIDE_PADDING, 0
+        )
+        row.setSpacing(12)
 
         self.refresh_button = QPushButton(tr("common.refresh"))
         self.refresh_button.setObjectName("bottomRefreshButton")
@@ -6013,7 +6035,7 @@ class App(QMainWindow):
             )
         )
         self.refresh_button.setIconSize(QSize(14, 14))
-        self.refresh_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.refresh_button.setFixedHeight(SECONDARY_BUTTON_HEIGHT)
         self.refresh_button.clicked.connect(self._on_refresh)
         row.addWidget(self.refresh_button)
 
@@ -6038,7 +6060,7 @@ class App(QMainWindow):
         self.details_toggle_button = QPushButton(tr("app.bottom.details"))
         self.details_toggle_button.setObjectName("panelToggle")
         self.details_toggle_button.setIconSize(QSize(12, 12))
-        self.details_toggle_button.setFixedHeight(COMMAND_BUTTON_HEIGHT)
+        self.details_toggle_button.setFixedHeight(SECONDARY_BUTTON_HEIGHT)
         self.details_toggle_button.clicked.connect(
             self._on_details_toggled
         )
@@ -6219,14 +6241,17 @@ class App(QMainWindow):
         viewport_height = viewport.height()
         bar_top = bottom_bar.geometry().top()
 
-        card_width = max(viewport_width, 240)
+        card_width = max(
+            viewport_width - 2 * DETAILS_POPUP_SIDE_INSET, 240
+        )
         card_bottom = min(
             viewport_origin.y() + viewport_height,
             bar_top - DETAILS_POPUP_GAP,
         )
         card_top = card_bottom - DETAILS_POPUP_HEIGHT
+        card_left = viewport_origin.x() + DETAILS_POPUP_SIDE_INSET
         self._popup_target = QPoint(
-            viewport_origin.x() - DETAILS_POPUP_SHADOW_PAD,
+            card_left - DETAILS_POPUP_SHADOW_PAD,
             card_top - DETAILS_POPUP_SHADOW_PAD,
         )
         self.popup_host.setGeometry(
@@ -6239,8 +6264,8 @@ class App(QMainWindow):
 
         if self._details_open:
             filter_y = (
-                viewport_height
-                - DETAILS_POPUP_HEIGHT
+                card_top
+                - viewport_origin.y()
                 - FILTER_DOCK_GAP
                 - FILTER_DOCK_HEIGHT
             )

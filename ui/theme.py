@@ -31,7 +31,7 @@ RADIUS_SM = 6
 RADIUS_MD = 10
 RADIUS_LG = 12
 RADIUS_XL = 16
-RADIUS_BAR = 18
+RADIUS_CONTROL = 18
 RADIUS_PILL = 999
 FONT_FAMILY = '"Inter", "Segoe UI Variable Text", "Segoe UI", sans-serif'
 FONT_UI = "Segoe UI Variable Text"
@@ -356,7 +356,7 @@ def _apply_tokens(mode: str, accent: str) -> None:
         "radius_md": f"{RADIUS_MD}px",
         "radius_lg": f"{RADIUS_LG}px",
         "radius_xl": f"{RADIUS_XL}px",
-        "radius_bar": f"{RADIUS_BAR}px",
+        "radius_control": f"{RADIUS_CONTROL}px",
         "radius_pill": f"{RADIUS_PILL}px",
     }
 
@@ -568,7 +568,7 @@ QSS = """
     QFrame#searchField {
         background: %(surface)s;
         border: 1px solid %(border_strong)s;
-        border-radius: 18px;
+        border-radius: %(radius_control)s;
     }
     QFrame#searchField:hover {
         background: %(surface_hover)s;
@@ -653,7 +653,7 @@ QSS = """
     QFrame#iconPlaque {
         background: %(surface_alt)s;
         border: none;
-        border-radius: 18px;
+        border-radius: %(radius_control)s;
     }
     QToolButton#roundIconButton {
         background: transparent;
@@ -673,7 +673,7 @@ QSS = """
     QToolButton#settingsButton, QToolButton#helpButton {
         background: transparent;
         border: none;
-        border-radius: 18px;
+        border-radius: %(radius_control)s;
         padding: 0;
     }
     QToolButton#settingsButton:hover, QToolButton#helpButton:hover {
@@ -808,7 +808,7 @@ QSS = """
         color: %(text_muted)s;
         font-size: 11pt;
     }
-    QFrame#commandPlaque {
+    QFrame#profilesPlaque, QFrame#commandPlaque {
         background: %(surface_alt)s;
         border: none;
         border-radius: 20px;
@@ -816,9 +816,10 @@ QSS = """
     QPushButton#primaryPill {
         background: %(accent)s;
         border: none;
-        border-radius: 16px;
+        border-radius: 17px;
         color: %(on_accent)s;
-        padding: 0 16px;
+        padding: 0 14px;
+        min-height: 34px;
         font-weight: 600;
     }
     QPushButton#primaryPill:hover {
@@ -834,9 +835,10 @@ QSS = """
     QPushButton#ghostPill {
         background: transparent;
         border: none;
-        border-radius: 16px;
+        border-radius: 17px;
         color: %(text)s;
-        padding: 0 12px;
+        padding: 0 14px;
+        min-height: 34px;
     }
     QPushButton#ghostPill:hover {
         background: %(surface_hover)s;
@@ -848,25 +850,30 @@ QSS = """
         background: transparent;
         color: %(text_disabled)s;
     }
-    QPushButton#filtersToggle, QPushButton#panelToggle,
-    QPushButton#bottomRefreshButton {
+    QPushButton#filtersToggle, QPushButton#clearSelectionButton,
+    QPushButton#panelToggle, QPushButton#bottomRefreshButton {
         background: transparent;
-        border: 1px solid transparent;
-        border-radius: 16px;
+        border: none;
+        border-radius: 15px;
         color: %(text)s;
         padding: 0 12px;
+        min-height: 30px;
     }
-    QPushButton#filtersToggle:hover, QPushButton#panelToggle:hover,
-    QPushButton#bottomRefreshButton:hover {
+    QPushButton#filtersToggle:hover, QPushButton#clearSelectionButton:hover,
+    QPushButton#panelToggle:hover, QPushButton#bottomRefreshButton:hover {
         background: %(surface_hover)s;
     }
-    QPushButton#filtersToggle:pressed, QPushButton#panelToggle:pressed,
-    QPushButton#bottomRefreshButton:pressed {
+    QPushButton#filtersToggle:pressed, QPushButton#clearSelectionButton:pressed,
+    QPushButton#panelToggle:pressed, QPushButton#bottomRefreshButton:pressed {
         background: %(surface_pressed)s;
     }
     QPushButton#filtersToggle:checked, QPushButton#panelToggle:checked {
-        background: %(accent_soft)s;
-        border-color: %(accent_border)s;
+        background: transparent;
+        color: %(accent)s;
+    }
+    QPushButton#filtersToggle:checked:hover,
+    QPushButton#panelToggle:checked:hover {
+        background: %(surface_hover)s;
         color: %(accent)s;
     }
     QPushButton#bottomRefreshButton:disabled {
@@ -877,14 +884,14 @@ QSS = """
         background: transparent;
     }
     QFrame#bottomBar {
-        background: %(surface)s;
-        border: 1px solid %(border_strong)s;
-        border-radius: %(radius_bar)s;
+        background: transparent;
+        border: none;
+        border-radius: 0;
     }
     QFrame#detailsPopup {
         background: %(surface)s;
         border: 1px solid %(border_strong)s;
-        border-radius: %(radius_xl)s;
+        border-radius: %(radius_control)s;
     }
     QWidget#detailsHead {
         background: transparent;
@@ -1078,16 +1085,12 @@ QSS = """
     QLabel#filterChipCount[active="true"] {
         color: %(on_accent)s;
     }
-    QFrame#profilesPlaque {
-        background: %(surface_alt)s;
-        border: none;
-        border-radius: 20px;
-    }
     QPushButton#profileChip {
         background: transparent;
         border: none;
         border-radius: 17px;
         padding: 0;
+        min-height: 34px;
         color: %(text_muted)s;
     }
     QPushButton#profileChip:hover {
@@ -1107,7 +1110,8 @@ QSS = """
         border: none;
         border-radius: 17px;
         color: %(accent)s;
-        padding: 0 10px;
+        padding: 0 12px;
+        min-height: 34px;
         font-weight: 600;
     }
     QPushButton#profileCreateChip:hover {
@@ -1122,6 +1126,7 @@ QSS = """
         border: none;
         border-radius: 17px;
         padding: 0;
+        min-height: 34px;
     }
     QToolButton#profileAddButton:hover {
         background: %(surface_hover)s;
@@ -1236,11 +1241,16 @@ QSS = """
         color: %(accent)s;
         font-weight: 600;
     }
+    QFrame#tableCard {
+        background: %(surface)s;
+        border: 1px solid %(border_strong)s;
+        border-radius: %(radius_control)s;
+    }
     QTableView {
         background: %(surface)s;
         alternate-background-color: %(surface_alt)s;
-        border: 1px solid %(border_strong)s;
-        border-radius: %(radius_lg)s;
+        border: none;
+        border-radius: 0;
         selection-background-color: %(selection_bg)s;
         selection-color: %(text)s;
         outline: none;

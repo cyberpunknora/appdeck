@@ -94,6 +94,7 @@ from gui_qt import (  # noqa: E402
     DETAILS_POPUP_GAP,
     DETAILS_POPUP_HEIGHT,
     DETAILS_POPUP_SHADOW_PAD,
+    DETAILS_POPUP_SIDE_INSET,
     FILTER_CHIP_HEIGHT,
     FILTER_DOCK_GAP,
     FILTER_DOCK_HEIGHT,
@@ -115,6 +116,7 @@ from gui_qt import (  # noqa: E402
     RUNNING_TABLE_NAME,
     RUNNING_TABLE_PATH,
     RUNNING_TABLE_WINDOW,
+    SECONDARY_BUTTON_HEIGHT,
     SELECTED_ROLE,
     SMALL_COLUMN_WIDTH_DEFAULTS,
     ICON_ADMIN,
@@ -1559,7 +1561,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual(button.objectName(), "bottomRefreshButton")
         self.assertFalse(button.icon().isNull())
         self.assertEqual(button.iconSize(), QSize(14, 14))
-        self.assertEqual(button.height(), COMMAND_BUTTON_HEIGHT)
+        self.assertEqual(button.height(), SECONDARY_BUTTON_HEIGHT)
         self.assertIn("Обновить список", button.toolTip())
         self.assertIs(button.parent(), self.window.bottom_bar)
         self.assertFalse(hasattr(self.window, "refresh_label"))
@@ -1598,7 +1600,7 @@ class GuiQtTest(unittest.TestCase):
         self.assertIsNotNone(plaque)
         self.assertEqual(plaque.height(), PLAQUE_HEIGHT)
         self.assertEqual(
-            self.window.filters_button.height(), COMMAND_BUTTON_HEIGHT
+            self.window.filters_button.height(), SECONDARY_BUTTON_HEIGHT
         )
 
     def test_search_field_contains_magnifier_and_add_button(self) -> None:
@@ -1667,7 +1669,8 @@ class GuiQtTest(unittest.TestCase):
             self.window.clear_selection_button.parent(), plaque
         )
         self.assertEqual(
-            self.window.clear_selection_button.objectName(), "ghostPill"
+            self.window.clear_selection_button.objectName(),
+            "clearSelectionButton",
         )
 
     def test_second_row_has_filters_and_selection_group(self) -> None:
@@ -1675,14 +1678,76 @@ class GuiQtTest(unittest.TestCase):
         self.assertEqual(self.window.filters_button.text(), "Фильтры")
         self.assertFalse(self.window.filters_button.icon().isNull())
         self.assertEqual(
-            self.window.filters_button.height(), COMMAND_BUTTON_HEIGHT
+            self.window.filters_button.height(), SECONDARY_BUTTON_HEIGHT
         )
         self.assertEqual(
             self.window.clear_selection_button.height(),
-            COMMAND_BUTTON_HEIGHT,
+            SECONDARY_BUTTON_HEIGHT,
         )
         self.assertFalse(hasattr(self.window, "body_splitter"))
         self.assertFalse(hasattr(self.window, "side_splitter"))
+
+    def test_bottom_bar_is_transparent_strip_under_full_width_table(self) -> None:
+        self.window.show()
+        self.application.processEvents()
+        central = self.window.centralWidget()
+        card = self.window.table_card
+        self.assertEqual(card.width(), central.width())
+        self.assertEqual(card.geometry().left(), 0)
+        self.assertEqual(self.window.bottom_bar.width(), central.width())
+        self.assertEqual(self.window.bottom_bar.geometry().left(), 0)
+        self.assertEqual(
+            card.geometry().bottom() + 1,
+            self.window.bottom_bar.geometry().top(),
+        )
+        self.assertEqual(self.window.bottom_bar.height(), BOTTOM_BAR_HEIGHT)
+        qss = self.application.styleSheet()
+        block = qss.split("QFrame#bottomBar {", 1)[1].split("}", 1)[0]
+        self.assertIn("background: transparent", block)
+        self.assertIn("border: none", block)
+        card_block = qss.split("QFrame#tableCard {", 1)[1].split("}", 1)[0]
+        self.assertIn("border-radius: 18px", card_block)
+
+    def test_second_row_controls_follow_size_hierarchy(self) -> None:
+        self.window.show()
+        self.application.processEvents()
+        for button in (
+            self.window.filters_button,
+            self.window.clear_selection_button,
+            self.window.refresh_button,
+            self.window.details_toggle_button,
+        ):
+            self.assertEqual(button.height(), SECONDARY_BUTTON_HEIGHT)
+        for button in (
+            self.window.start_button,
+            self.window.stop_button,
+            self.window.create_profile_button,
+        ):
+            self.assertEqual(button.height(), COMMAND_BUTTON_HEIGHT)
+        plaques = (
+            self.window.profiles_plaque,
+            self.window.start_button.parentWidget(),
+        )
+        for plaque in plaques:
+            self.assertEqual(plaque.height(), COMMAND_PLAQUE_HEIGHT)
+        self.assertEqual(
+            len({plaque.geometry().top() for plaque in plaques}), 1
+        )
+        self.assertEqual(
+            self.window.filters_button.parentWidget(),
+            self.window.centralWidget(),
+        )
+        self.assertEqual(
+            self.window.clear_selection_button.parentWidget(),
+            self.window.centralWidget(),
+        )
+        qss = self.application.styleSheet()
+        filters_block = qss.split(
+            "QPushButton#filtersToggle, QPushButton#clearSelectionButton,",
+            1,
+        )[1].split("}", 1)[0]
+        self.assertIn("background: transparent", filters_block)
+        self.assertIn("border: none", filters_block)
 
     def test_history_buttons_are_icon_only(self) -> None:
         self.assertEqual(self.window.history_back.text(), "")
@@ -1832,11 +1897,12 @@ class GuiQtTest(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            host.left() + DETAILS_POPUP_SHADOW_PAD, view_origin.x()
+            host.left() + DETAILS_POPUP_SHADOW_PAD,
+            view_origin.x() + DETAILS_POPUP_SIDE_INSET,
         )
         self.assertEqual(
             host.width() - 2 * DETAILS_POPUP_SHADOW_PAD,
-            viewport.width(),
+            viewport.width() - 2 * DETAILS_POPUP_SIDE_INSET,
         )
         self.assertEqual(
             self.window.details_popup.height(), DETAILS_POPUP_HEIGHT
@@ -2022,13 +2088,8 @@ class GuiQtTest(unittest.TestCase):
         )
 
         table = self.window.table
-        # Поля компоновки центрального виджета: 16 px слева и справа.
-        margins = self.window.centralWidget().layout().contentsMargins()
-        expected_width = (
-            self.window.centralWidget().width()
-            - margins.left()
-            - margins.right()
-        )
+        # Таблица занимает всю ширину карточки (без полей компоновки).
+        expected_width = self.window.table_card.contentsRect().width()
         self.assertEqual(table.width(), expected_width)
         width = table.width()
 
@@ -4275,11 +4336,14 @@ class BottomOverlayTest(unittest.TestCase):
         layout = self.window.centralWidget().layout()
         self.assertEqual(layout.indexOf(self.window.filter_host), -1)
         self.assertEqual(layout.indexOf(self.window.popup_host), -1)
-        self.assertEqual(layout.indexOf(self.window.table), 2)
+        self.assertEqual(layout.indexOf(self.window.table), -1)
+        self.assertIs(layout.itemAt(2).widget(), self.window.table_card)
         self.assertEqual(layout.indexOf(self.window.bottom_bar), 3)
         self.assertIs(
-            self.window.table.parentWidget(), self.window.centralWidget()
+            self.window.table.parentWidget(), self.window.table_card
         )
+        self.assertFalse(self.window.table.mask().isEmpty())
+        self.assertIn("QFrame#tableCard", self.application.styleSheet())
         self.assertIs(
             self.window.filter_host.parentWidget(), self.window.table.viewport()
         )
@@ -4542,8 +4606,8 @@ class BottomOverlayTest(unittest.TestCase):
         dock = self.window.filter_host.geometry()
         self.assertEqual(
             dock.top(),
-            viewport.height()
-            - DETAILS_POPUP_HEIGHT
+            card.top()
+            - view_origin.y()
             - FILTER_DOCK_GAP
             - FILTER_DOCK_HEIGHT,
         )
@@ -4575,15 +4639,23 @@ class BottomOverlayTest(unittest.TestCase):
         viewport = self.window.table.viewport()
         view_origin = self._viewport_origin()
         card = self._card_rect()
-        self.assertEqual(card.left(), view_origin.x())
-        self.assertEqual(card.width(), viewport.width())
+        self.assertEqual(
+            card.left(), view_origin.x() + DETAILS_POPUP_SIDE_INSET
+        )
+        self.assertEqual(
+            card.width(), viewport.width() - 2 * DETAILS_POPUP_SIDE_INSET
+        )
         dock = self.window.filter_host.geometry()
         self.assertEqual(dock.left(), 0)
         self.assertEqual(dock.width(), viewport.width())
         self.assertEqual(
-            self.window.bottom_bar.geometry().left(), table.left()
+            self.window.bottom_bar.geometry().left(),
+            self.window.table_card.geometry().left(),
         )
-        self.assertEqual(self.window.bottom_bar.geometry().width(), table.width())
+        self.assertEqual(
+            self.window.bottom_bar.geometry().width(),
+            self.window.table_card.width(),
+        )
 
     def _popup_card_geometry(self) -> tuple[int, int, int, int]:
         host = self.window.popup_host.geometry()
