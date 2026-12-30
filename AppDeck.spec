@@ -12,7 +12,6 @@ analysis = Analysis(
     datas=[
         (str(ROOT / "assets"), "assets"),
         (str(ROOT / "locales"), "locales"),
-        (str(ROOT / "apps.json"), "."),
     ],
     hiddenimports=[
         "win32api",

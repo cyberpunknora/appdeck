@@ -4,10 +4,13 @@ __pycache__/
 .env
 .env.*
 !.env.example
+apps.json
 apps_cache.json
 icons_cache/
 settings.json
 *.log
+docs/strings.csv
+mockups/
 Thumbs.db
 build/
 dist/
