@@ -628,7 +628,7 @@ class FakeController:
             if not isinstance(value, bool):
                 return False
         elif key == "language":
-            if value not in ("system", "ru", "en"):
+            if value not in ("system", "ru", "en", "zh"):
                 return False
         elif key == "theme":
             if value not in ("dark", "light"):
@@ -2670,6 +2670,8 @@ class GuiQtTest(QtTestCase):
         self.window._handle_event(ControllerEvent("busy", False))
 
     def test_first_run_window_is_clickable_multistep_wizard(self) -> None:
+        import gui_qt
+
         window = FirstRunWindow(ui={"language": "en", "theme": "light"})
         self.addCleanup(window.deleteLater)
         window.show()
@@ -2679,19 +2681,50 @@ class GuiQtTest(QtTestCase):
         self.assertFalse(window.back_button.isVisible())
         self.assertFalse(window.start_button.isVisible())
         self.assertTrue(window.next_button.isVisible())
-        window.next_button.click()
-        self.assertEqual(window.current_step, 1)
         self.assertTrue(window.language_cards["en"].isChecked())
-        self.assertTrue(window.theme_cards["light"].isChecked())
+        self.assertEqual(window.next_button.text(), "Далее")
+
+        self.addCleanup(
+            lambda: (
+                i18n.set_language("ru"),
+                gui_qt.refresh_texts(),
+            )
+        )
+        card = window.language_cards["zh"]
+        QTest.mouseClick(
+            card, Qt.MouseButton.LeftButton, pos=card.rect().center()
+        )
+        self.application.processEvents()
+        self.assertEqual(window.language(), "zh")
+        self.assertTrue(window.language_cards["zh"].isChecked())
+        self.assertFalse(window.language_cards["en"].isChecked())
+        self.assertEqual(window.next_button.text(), "下一步")
+        self.assertEqual(i18n.active_language(), "zh")
+        titles = [
+            label.text()
+            for label in window.welcome_page.findChildren(QLabel)
+            if label.objectName() == "featureTitle"
+        ]
+        self.assertIn("选择应用程序", titles)
 
         card = window.language_cards["ru"]
         QTest.mouseClick(
             card, Qt.MouseButton.LeftButton, pos=card.rect().center()
         )
+        self.application.processEvents()
         self.assertTrue(window.language_cards["ru"].isChecked())
-        self.assertFalse(window.language_cards["en"].isChecked())
+        self.assertFalse(window.language_cards["zh"].isChecked())
         self.assertEqual(window.language(), "ru")
+        self.assertEqual(window.next_button.text(), "Далее")
 
+        window.next_button.click()
+        self.assertEqual(window.current_step, 1)
+        self.assertEqual(
+            window.step_stack.currentWidget(), window.welcome_page
+        )
+        window.next_button.click()
+        self.assertEqual(window.current_step, 2)
+        self.assertTrue(window.theme_cards["light"].isChecked())
         theme_card = window.theme_cards["dark"]
         QTest.mouseClick(
             theme_card, Qt.MouseButton.LeftButton, pos=theme_card.rect().center()
@@ -2700,7 +2733,7 @@ class GuiQtTest(QtTestCase):
         self.assertEqual(window.appearance(), {"language": "ru", "theme": "dark"})
 
         window.next_button.click()
-        self.assertEqual(window.current_step, 2)
+        self.assertEqual(window.current_step, 3)
         self.assertTrue(window.start_button.isVisible())
         self.assertFalse(window.next_button.isVisible())
         self.assertTrue(window.back_button.isVisible())
@@ -2715,9 +2748,9 @@ class GuiQtTest(QtTestCase):
         self.assertFalse(window.source_checkboxes["portable"].isChecked())
 
         window.back_button.click()
-        self.assertEqual(window.current_step, 1)
-        window.next_button.click()
         self.assertEqual(window.current_step, 2)
+        window.next_button.click()
+        self.assertEqual(window.current_step, 3)
         window.start_button.click()
         self.assertEqual(window.result(), QDialog.DialogCode.Accepted)
 
@@ -9839,7 +9872,10 @@ class LocalizationTest(QtTestCase):
         self.assertIn("перезапуска", dialog.language_hint.text())
         index = dialog.language_combo.findData("en")
         dialog.language_combo.setCurrentIndex(index)
-        self.assertEqual(emitted, ["en"])
+        zh_index = dialog.language_combo.findData("zh")
+        self.assertGreaterEqual(zh_index, 0)
+        dialog.language_combo.setCurrentIndex(zh_index)
+        self.assertEqual(emitted, ["en", "zh"])
 
     def test_language_setting_saves_and_logs_restart_hint(self) -> None:
         import gui_qt

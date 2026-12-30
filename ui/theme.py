@@ -34,7 +34,10 @@ RADIUS_XL = 16
 RADIUS_POPUP = 14
 RADIUS_CONTROL = 18
 RADIUS_PILL = 999
-FONT_FAMILY = '"Inter", "Segoe UI Variable Text", "Segoe UI", sans-serif'
+FONT_FAMILY = (
+    '"Inter", "Segoe UI Variable Text", "Segoe UI", '
+    '"Microsoft YaHei UI", "Microsoft YaHei", sans-serif'
+)
 FONT_UI = "Segoe UI Variable Text"
 FONT_FALLBACK = "Segoe UI"
 MONO_FAMILY = '"Cascadia Mono", "Consolas", monospace'

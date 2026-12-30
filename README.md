@@ -1,11 +1,13 @@
 # AppDeck
 
+**Язык:** **Русский** | [English](README.en.md) | [简体中文](README.zh-CN.md)
+
 Windows-утилита на Python, которая собирает установленные приложения в один
 список. Отметьте нужные галочками и нажмите **СТАРТ** — запустятся только
 выбранные приложения. **СТОП** закрывает только отмеченные запущенные
 приложения.
 
-Интерфейс на русском и английском, тёмная и светлая темы, пять акцентов.
+Интерфейс на русском, английском и китайском, тёмная и светлая темы, пять акцентов.
 
 ## Возможности
 
@@ -43,7 +45,9 @@ Windows-утилита на Python, которая собирает устано
 
 Готовые сборки публикуются в
 [GitHub Releases](https://github.com/cyberpunknora/appdeck/releases). Скачайте
-архив, распакуйте папку целиком и запустите `AppDeck.exe`.
+установщик `AppDeck-Setup-<version>-win64.exe` (рекомендуется) или
+портативный архив `AppDeck-<version>-win64-portable.zip`: распакуйте папку
+целиком и запустите `AppDeck.exe`.
 
 Для запуска из исходников:
 
@@ -154,8 +158,10 @@ py -m venv .venv
 ```
 
 Скрипт пересобирает локали, иконку из `tools/build_icon.py`, затем запускает
-PyInstaller со спеком `AppDeck.spec`. Готовую папку `dist\AppDeck` можно
-упаковать в zip для GitHub Releases.
+PyInstaller со спеком `AppDeck.spec`. Правила и checklist релиза (установщик,
+портативный zip, документация, GitHub Release) — в
+[docs/RELEASE.md](docs/RELEASE.md); памятка по GitHub-документации — в
+[docs/GITHUB.md](docs/GITHUB.md).
 
 ## Разработка и тесты
 
@@ -178,7 +184,7 @@ $env:QT_QPA_PLATFORM = "offscreen"
 - `app_control.py` — запуск, закрытие, защита процессов;
 - `discovery.py` — поиск приложений, кэш, `apps.json`;
 - `storage.py` — настройки и профили;
-- `i18n.py`, `locales/`, `docs/strings.tsv` — локализация;
+- `i18n.py`, `locales/`, `docs/strings.tsv` — локализация (ru/en/zh);
 - `paths.py`, `version.py` — пути данных и метаданные;
 - `elevation.py`, `autostart.py`, `hotkey.py`, `single_instance.py`,
   `window_activation.py` — системные интеграции;

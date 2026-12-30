@@ -423,11 +423,11 @@ first_run.welcome.point1	Отмечайте нужные приложения г
 first_run.welcome.point2	Нажмите «СТАРТ» — запустятся только выбранные приложения.
 first_run.welcome.point3	«СТОП» закроет только отмеченные запущенные приложения.
 first_run.welcome.point4	Профили запускают готовый набор приложений одним кликом.
-first_run.appearance.title	Язык и тема
-first_run.appearance.subtitle	Выберите, как будет выглядеть приложение. Это можно изменить позже в настройках.
+first_run.appearance.title	Тема оформления
+first_run.appearance.subtitle	Выберите тему. Позже её можно изменить в настройках.
 first_run.appearance.language	Язык
 first_run.appearance.theme	Тема
-first_run.appearance.note	Язык и тему можно в любой момент изменить в настройках.
+first_run.appearance.note	Тему можно изменить в любой момент в настройках.
 first_run.language.ru	Русский
 first_run.language.ru.hint	русский язык интерфейса
 first_run.language.en	English
@@ -578,3 +578,7 @@ app.log.error.shortcut	Не удалось создать ярлык на раб
 app.log.error.quit	Ошибка при завершении приложения
 shortcut.error.desktop	Папка рабочего стола не найдена: {path}
 shortcut.error.missing	Ярлык не был создан: {path}
+first_run.language.title	Выбор языка
+first_run.language.subtitle	Выберите язык интерфейса. Позже его можно изменить в настройках.
+first_run.language.zh	简体中文
+first_run.language.zh.hint	Китайский язык интерфейса

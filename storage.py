@@ -107,7 +107,7 @@ UI_DEFAULTS: dict[str, Any] = {
 }
 
 # Допустимые значения ui.language, ui.theme и ui.accent.
-LANGUAGE_KEYS: tuple[str, ...] = ("system", "ru", "en")
+LANGUAGE_KEYS: tuple[str, ...] = ("system", "ru", "en", "zh")
 THEME_KEYS: tuple[str, ...] = ("system", "dark", "light")
 ACCENT_KEYS: tuple[str, ...] = ("mono", "copper", "brass", "plum", "sage")
 

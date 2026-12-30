@@ -196,7 +196,7 @@ $env:QT_QPA_PLATFORM = "offscreen"          # тесты Qt без окна
 
 - Поддерживаются классические приложения, ярлыки, реестр и Store/UWP
   через `shell:AppsFolder`; импорт UWP из окон/процессов не делается.
-- Язык по умолчанию — системный (`system`), fallback `en`; каталоги `ru`/`en`.
+- Язык по умолчанию — системный (`system`), fallback `en`; каталоги `ru`/`en`/`zh`.
 - Сборка релиза — PyInstaller `--onedir` (`tools/build_exe.ps1`), данные
   пользователя — только в `%APPDATA%\AppDeck`.
 

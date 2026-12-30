@@ -1,4 +1,4 @@
-﻿key	text
+key	text
 common.cancel	Cancel
 common.save	Save
 common.close	Close
@@ -423,11 +423,11 @@ first_run.welcome.point1	Tick the applications you need in the list.
 first_run.welcome.point2	Press START — only selected applications will launch.
 first_run.welcome.point3	STOP closes only selected running applications.
 first_run.welcome.point4	Profiles launch a ready set of applications in one click.
-first_run.appearance.title	Language and theme
-first_run.appearance.subtitle	Choose how the application looks. You can change this later in settings.
+first_run.appearance.title	Appearance theme
+first_run.appearance.subtitle	Choose the appearance theme. You can change this later in settings.
 first_run.appearance.language	Language
 first_run.appearance.theme	Theme
-first_run.appearance.note	You can change the language and theme at any time in settings.
+first_run.appearance.note	You can change the theme at any time in settings.
 first_run.language.ru	Русский
 first_run.language.ru.hint	Russian interface language
 first_run.language.en	English
@@ -578,3 +578,7 @@ app.log.error.shortcut	Could not create desktop shortcut: {error}
 app.log.error.quit	Error while shutting down
 shortcut.error.desktop	Desktop folder not found: {path}
 shortcut.error.missing	Shortcut was not created: {path}
+first_run.language.title	Choose language
+first_run.language.subtitle	Choose the interface language. You can change it later in settings.
+first_run.language.zh	简体中文
+first_run.language.zh.hint	Chinese interface language

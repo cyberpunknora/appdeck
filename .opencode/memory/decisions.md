@@ -456,6 +456,11 @@
 ## 2026-12-30 — защита сборки от запущенного AppDeck
 - `tools/build_exe.ps1` проверяет процессы `AppDeck.exe` из папки проекта и падает до `-Clean`/PyInstaller, если приложение запущено: иначе `Remove-Item dist` удалял `_internal/assets/icons/*` и `locales` у работающего exe, и оно сыпало `FileNotFoundError`/`IconError` при наведении и открытии диалогов. Старые временные папки `%TEMP%\appdeck-fresh-*` от прежних запусков остаются (не трогать без разрешения).
 
+## 2026-12-30 — китайский язык, онбординг и подготовка релиза GitHub
+- Третий язык — `zh` (упрощённый китайский): `SUPPORTED_LANGUAGES=("ru","en","zh")`, `LANGUAGE_KEYS=("system","ru","en","zh")`, `locales/zh.tsv` (583 ключа, плейсхолдеры совпадают с ru/en, плюральные формы для zh — `.many`), `_system_language()` распознаёт китайскую Windows (primary 0x04), флаг `assets/icons/flag-zh.svg`, в `FONT_FAMILY` добавлен fallback `Microsoft YaHei UI`/`Microsoft YaHei`.
+- Онбординг `FirstRunWindow` — 4 шага: 0) выбор языка RU/EN/ZH (сразу `i18n.set_language` + `refresh_texts` + пересборка страниц), 1) приветствие, 2) тема, 3) источники; `FIRST_RUN_STEPS=4`, выбор сохраняется в `ui.language`/`ui.theme`/`scan_sources`.
+- README на трёх языках (`README.md`, `README.en.md`, `README.zh-CN.md`) с переключателем; добавлены `docs/RELEASE.md` (правила релиза: Inno Setup установщик, portable zip, `SHA256SUMS.txt`, обязательная документация и GitHub-публикация), `docs/GITHUB.md` (памятка по файлам GitHub); план шага 22 — в `plan.md`.
+
 ## Устарело (не использовать)
 - Группы, `GroupHeader`, `collapsed_groups`, `group_apps`, `GROUP_ROLE` → плоский список и чипы (15.5a/b).
 - Правая колонка «Проверка/Журнал», `body_splitter`, `side_splitter`, `show_plan`, `show_log`, старые ключи сплиттеров → нижняя панель `detailsPanel` (15.5a).

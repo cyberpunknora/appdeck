@@ -180,6 +180,12 @@ class NormalizeSettingsTest(StorageTestBase):
         self.assertEqual(normalized["language"], "system")
         self.assertEqual(normalized["theme"], "light")
 
+        for language in ("ru", "en", "zh"):
+            normalized = normalize_settings(
+                {"ui": {"language": language}}
+            )["ui"]
+            self.assertEqual(normalized["language"], language)
+
         for ui in (
             {"language": "de", "theme": "blue", "accent": "blue"},
             {"language": 1, "theme": True, "accent": 1},

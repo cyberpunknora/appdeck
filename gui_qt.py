@@ -239,13 +239,14 @@ FIRST_RUN_SOURCE_OPTIONS = (
 FIRST_RUN_LANGUAGE_OPTIONS = (
     ("ru", tr("first_run.language.ru"), tr("first_run.language.ru.hint")),
     ("en", tr("first_run.language.en"), tr("first_run.language.en.hint")),
+    ("zh", tr("first_run.language.zh"), tr("first_run.language.zh.hint")),
 )
-FIRST_RUN_LANGUAGE_FLAGS = {"ru": "flag-ru", "en": "flag-us"}
+FIRST_RUN_LANGUAGE_FLAGS = {"ru": "flag-ru", "en": "flag-us", "zh": "flag-zh"}
 FIRST_RUN_THEME_OPTIONS = (
     ("dark", tr("first_run.theme.dark"), tr("first_run.theme.dark.hint")),
     ("light", tr("first_run.theme.light"), tr("first_run.theme.light.hint")),
 )
-FIRST_RUN_STEPS = 3
+FIRST_RUN_STEPS = 4
 FIRST_RUN_DOT_SIZE = 8
 FIRST_RUN_DOT_GAP = 8
 FIRST_RUN_CARD_MARGINS = (18, 12, 18, 12)
@@ -1845,10 +1846,13 @@ class FirstRunWindow(CenteredDialog):
         self._transition.setEasingCurve(QEasingCurve.Type.OutCubic)
         layout.addWidget(self.step_stack, 1)
 
+        self._pending_sources = dict(sources) if isinstance(sources, dict) else {}
+        self.language_page = self._build_language_page()
         self.welcome_page = self._build_welcome_page()
         self.appearance_page = self._build_appearance_page()
-        self.sources_page = self._build_sources_page(sources)
+        self.sources_page = self._build_sources_page(self._pending_sources)
         for page in (
+            self.language_page,
             self.welcome_page,
             self.appearance_page,
             self.sources_page,
@@ -1911,6 +1915,44 @@ class FirstRunWindow(CenteredDialog):
         label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         label.setWordWrap(True)
         return label
+
+    def _build_language_page(self) -> QWidget:
+        page, page_layout = self._new_page()
+        page_layout.addStretch(1)
+        page_layout.addWidget(
+            self._centered_label(
+                tr("first_run.language.title"), "firstRunTitle"
+            )
+        )
+        page_layout.addSpacing(8)
+        page_layout.addWidget(
+            self._centered_label(
+                tr("first_run.language.subtitle"), "firstRunSubtitle"
+            )
+        )
+        page_layout.addSpacing(26)
+
+        self.language_cards: dict[str, ChoiceCard] = {}
+        language_row = QHBoxLayout()
+        language_row.setSpacing(10)
+        for key, caption, hint_text in FIRST_RUN_LANGUAGE_OPTIONS:
+            card = ChoiceCard(
+                caption,
+                hint_text,
+                checked=key == self._language,
+                radio=True,
+                flag_icon=FIRST_RUN_LANGUAGE_FLAGS.get(key, ""),
+            )
+            card.checkbox.toggled.connect(
+                lambda checked, group="language", choice=key: (
+                    self._on_radio_toggled(group, choice, checked)
+                )
+            )
+            self.language_cards[key] = card
+            language_row.addWidget(card, 1)
+        page_layout.addLayout(language_row)
+        page_layout.addStretch(1)
+        return page
 
     def _build_welcome_page(self) -> QWidget:
         page, page_layout = self._new_page()
@@ -1992,31 +2034,6 @@ class FirstRunWindow(CenteredDialog):
         )
         page_layout.addSpacing(26)
 
-        language_title = QLabel(tr("first_run.appearance.language"))
-        language_title.setObjectName("firstRunSection")
-        page_layout.addWidget(language_title)
-        page_layout.addSpacing(8)
-        self.language_cards: dict[str, ChoiceCard] = {}
-        language_row = QHBoxLayout()
-        language_row.setSpacing(10)
-        for key, caption, _hint_text in FIRST_RUN_LANGUAGE_OPTIONS:
-            card = ChoiceCard(
-                caption,
-                "",
-                checked=key == self._language,
-                radio=True,
-                flag_icon=FIRST_RUN_LANGUAGE_FLAGS.get(key, ""),
-            )
-            card.checkbox.toggled.connect(
-                lambda checked, group="language", choice=key: (
-                    self._on_radio_toggled(group, choice, checked)
-                )
-            )
-            self.language_cards[key] = card
-            language_row.addWidget(card, 1)
-        page_layout.addLayout(language_row)
-        page_layout.addSpacing(20)
-
         theme_title = QLabel(tr("first_run.appearance.theme"))
         theme_title.setObjectName("firstRunSection")
         page_layout.addWidget(theme_title)
@@ -2097,13 +2114,54 @@ class FirstRunWindow(CenteredDialog):
         if not checked:
             return
         cards = self.language_cards if group == "language" else self.theme_cards
+        language_changed = False
         if group == "language":
+            language_changed = key != self._language
             self._language = key
         else:
             self._theme_choice = key
         for other_key, card in cards.items():
             if other_key != key and card.isChecked():
                 card.setChecked(False)
+        if language_changed:
+            # Язык применяется сразу: приветствие и остальные шаги
+            # перерисовываются на выбранном языке.
+            i18n.set_language(key)
+            refresh_texts()
+            self._rebuild_pages()
+
+    def _rebuild_pages(self) -> None:
+        """Пересобрать страницы мастера после смены языка."""
+
+        if hasattr(self, "source_checkboxes"):
+            self._pending_sources = self.sources()
+        for attr in (
+            "language_page",
+            "welcome_page",
+            "appearance_page",
+            "sources_page",
+        ):
+            page = getattr(self, attr, None)
+            if page is not None:
+                self.step_stack.removeWidget(page)
+                page.deleteLater()
+        self.setWindowTitle(tr("app.window_title"))
+        self.back_button.setText(tr("first_run.back"))
+        self.next_button.setText(tr("first_run.next"))
+        self.start_button.setText(tr("first_run.start"))
+        self.language_page = self._build_language_page()
+        self.welcome_page = self._build_welcome_page()
+        self.appearance_page = self._build_appearance_page()
+        self.sources_page = self._build_sources_page(self._pending_sources)
+        for page in (
+            self.language_page,
+            self.welcome_page,
+            self.appearance_page,
+            self.sources_page,
+        ):
+            self.step_stack.addWidget(page)
+        self._go_to_step(self.current_step, animate=False)
+        apply_pointing_cursors(self)
 
     def _go_to_step(self, index: int, *, animate: bool = True) -> None:
         index = max(0, min(FIRST_RUN_STEPS - 1, index))
@@ -11235,6 +11293,7 @@ def refresh_texts() -> None:
     FIRST_RUN_LANGUAGE_OPTIONS = (
         ("ru", tr("first_run.language.ru"), tr("first_run.language.ru.hint")),
         ("en", tr("first_run.language.en"), tr("first_run.language.en.hint")),
+        ("zh", tr("first_run.language.zh"), tr("first_run.language.zh.hint")),
     )
     FIRST_RUN_THEME_OPTIONS = (
         ("dark", tr("first_run.theme.dark"), tr("first_run.theme.dark.hint")),

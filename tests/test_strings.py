@@ -78,10 +78,12 @@ class LocalesCatalogTest(unittest.TestCase):
             cls.source_rows[columns[0]] = columns[4].strip() or columns[3]
         cls.ru = i18n._load_base_catalog("ru", ROOT / "locales")
         cls.en = i18n._load_base_catalog("en", ROOT / "locales")
+        cls.zh = i18n._load_base_catalog("zh", ROOT / "locales")
 
     def test_catalogs_have_same_keys_as_source(self) -> None:
         self.assertEqual(set(self.ru), set(self.source_rows))
         self.assertEqual(set(self.en), set(self.source_rows))
+        self.assertEqual(set(self.zh), set(self.source_rows))
 
     def test_russian_catalog_prefers_user_variant(self) -> None:
         for key, text in self.source_rows.items():
@@ -96,9 +98,20 @@ class LocalesCatalogTest(unittest.TestCase):
                 key,
             )
 
+    def test_english_and_chinese_placeholders_match_russian(self) -> None:
+        for language_name, catalog in (("en", self.en), ("zh", self.zh)):
+            for key, ru_text in self.ru.items():
+                text = catalog[key]
+                self.assertEqual(
+                    i18n._placeholders(text),
+                    i18n._placeholders(ru_text),
+                    f"{language_name}:{key}",
+                )
+
     def test_no_empty_translations(self) -> None:
-        for key, text in self.en.items():
-            self.assertTrue(text.strip(), key)
+        for language_name, catalog in (("en", self.en), ("zh", self.zh)):
+            for key, text in catalog.items():
+                self.assertTrue(text.strip(), f"{language_name}:{key}")
 
 
 class I18nRuntimeTest(unittest.TestCase):
@@ -159,11 +172,32 @@ class I18nRuntimeTest(unittest.TestCase):
         self.assertEqual(i18n.DEFAULT_LANGUAGE, "system")
         self.assertEqual(i18n.resolve_language("ru"), "ru")
         self.assertEqual(i18n.resolve_language("en"), "en")
+        self.assertEqual(i18n.resolve_language("zh"), "zh")
         self.assertEqual(i18n.resolve_language("de"), "en")
         with patch.object(i18n, "_system_language", return_value="en"):
             self.assertEqual(i18n.resolve_language("system"), "en")
         with patch.object(i18n, "_system_language", return_value="ru"):
             self.assertEqual(i18n.resolve_language("system"), "ru")
+        with patch.object(i18n, "_system_language", return_value="zh"):
+            self.assertEqual(i18n.resolve_language("system"), "zh")
+
+    def test_chinese_catalog_and_plurals(self) -> None:
+        import gui_qt
+
+        self.assertEqual(i18n.available_languages(), ("ru", "en", "zh"))
+        result = i18n.set_language("zh")
+        self.assertEqual(result, "zh")
+        self.assertEqual(i18n.tr("common.save"), "保存")
+        self.assertEqual(
+            i18n.trn("app.start.tooltip", 3), "启动：3 个应用程序"
+        )
+        old_language = i18n._active_language
+        try:
+            gui_qt.refresh_texts()
+            self.assertEqual(gui_qt.FIRST_RUN_LANGUAGE_OPTIONS[-1][0], "zh")
+        finally:
+            i18n.set_language(old_language)
+            gui_qt.refresh_texts()
 
     def test_override_applies_and_validates_placeholders(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

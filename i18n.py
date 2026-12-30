@@ -1,6 +1,6 @@
-"""Локализация AppDeck: каталоги ru/en, override-файл и плейсхолдеры.
+"""Локализация AppDeck: каталоги ru/en/zh, override-файл и плейсхолдеры.
 
-Каталоги лежат в ``locales/ru.tsv`` и ``locales/en.tsv`` (UTF-8, колонки
+Каталоги лежат в ``locales/ru.tsv``, ``locales/en.tsv`` и ``locales/zh.tsv`` (UTF-8, колонки
 ``key`` и ``text``). Пользовательский override читается из
 ``%APPDATA%\\AppDeck\\strings_override.tsv`` поверх активного языка.
 Язык по умолчанию — системный (``system``) с запасным английским.
@@ -22,7 +22,7 @@ LOG = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
 LOCALES_DIR = BASE_DIR / "locales"
-SUPPORTED_LANGUAGES: tuple[str, ...] = ("ru", "en")
+SUPPORTED_LANGUAGES: tuple[str, ...] = ("ru", "en", "zh")
 DEFAULT_LANGUAGE = "system"
 FALLBACK_LANGUAGE = "en"
 CATALOG_FALLBACK_LANGUAGE = "ru"
@@ -166,6 +166,8 @@ def _system_language() -> str:
         primary = int(lang_id) & 0x3FF
         if primary == 0x19:
             candidates.insert(0, "ru")
+        elif primary == 0x04:
+            candidates.insert(0, "zh")
         else:
             candidates.insert(0, "en")
     except Exception:
@@ -260,6 +262,8 @@ def trn(base_key: str, count: int, **kwargs: Any) -> str:
             suffix = "one"
         else:
             suffix = "few"
+    elif active_language() == "zh":
+        suffix = "many"
     else:
         if count % 10 == 1 and count % 100 != 11:
             suffix = "one"
