@@ -2585,6 +2585,28 @@ class GuiQtTest(QtTestCase):
         window.source_checkboxes["portable"].setChecked(False)
         self.assertFalse(window.sources()["portable"])
 
+    def test_first_run_only_checked_language_card_is_highlighted(self) -> None:
+        window = FirstRunWindow()
+        self.addCleanup(window.deleteLater)
+        window.show()
+        self.application.processEvents()
+        selected = [
+            key
+            for key, card in window.language_cards.items()
+            if card.property("selected")
+        ]
+        self.assertEqual(selected, [window.language()])
+        checked = [
+            key
+            for key, card in window.language_cards.items()
+            if card.isChecked()
+        ]
+        self.assertEqual(checked, [window.language()])
+        self.assertNotIn(
+            "QFrame#choiceCard:focus",
+            QApplication.instance().styleSheet(),
+        )
+
     def test_first_run_window_accepts_and_restores_saved_sources(self) -> None:
         window = FirstRunWindow(
             {"shortcuts": True, "registry": False, "uwp": True, "portable": False}

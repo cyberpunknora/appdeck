@@ -878,9 +878,6 @@ QSS = """
         background: %(accent_soft)s;
         border: 1px solid %(accent)s;
     }
-    QFrame#choiceCard:focus {
-        border-color: %(accent)s;
-    }
     QCheckBox#firstRunSource {
         color: %(text)s;
         font-size: 11pt;
