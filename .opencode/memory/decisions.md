@@ -461,6 +461,14 @@
 - Онбординг `FirstRunWindow` — 4 шага: 0) выбор языка RU/EN/ZH (сразу `i18n.set_language` + `refresh_texts` + пересборка страниц), 1) приветствие, 2) тема, 3) источники; `FIRST_RUN_STEPS=4`, выбор сохраняется в `ui.language`/`ui.theme`/`scan_sources`.
 - README на трёх языках (`README.md`, `README.en.md`, `README.zh-CN.md`) с переключателем; добавлены `docs/RELEASE.md` (правила релиза: Inno Setup установщик, portable zip, `SHA256SUMS.txt`, обязательная документация и GitHub-публикация), `docs/GITHUB.md` (памятка по файлам GitHub); план шага 22 — в `plan.md`.
 
+## 2026-12-30 — шаг 20: повторный perf-аудит
+- Замеры на 500 приложениях (offscreen); бюджеты 16.5 соблюдены (отчёт «до/после» — `docs/ARCHITECTURE.md` раздел 13).
+- `CheckableTable.fit_columns_to_contents()`: при сохранённых/умолчательных ширинах не вызывает `sizeHintForColumn()` по всем строкам (иначе пикер на 500 приложениях тратит ~100 мс впустую).
+- `storage.set_app_state_value()`: обновляет только запись приложения без полной нормализации `app_state` (иначе массовые статусы/undo/redo квадратичны: 400 вызовов × нормализация всего словаря).
+- `ui/theme.py::apply()`: `Fusion` и палитра применяются один раз на актуальный ключ; `App.eventFilter` — быстрый выход по одному `event.type()` для необрабатываемых событий. Остаточная смена темы ~145–172 мс — переполировка QSS ~249 виджетов в Qt (не оптимизируется без смены подхода к QSS; принято как редкое действие).
+- `AppInfo`: `process_names`/`target_dir`/`family_prefix` — `cached_property` (frozen dataclass); `running_ids_for_snapshot()`/`matches()` не пересчитывают пути и имена на каждый снимок.
+- `tests/test_perf.py`: новый тест `test_heavy_snapshot_and_history_budgets`; `StartupBudgetTest` ждёт событие `apps` циклом (тест был чувствителен к скорости старта).
+
 ## Устарело (не использовать)
 - Группы, `GroupHeader`, `collapsed_groups`, `group_apps`, `GROUP_ROLE` → плоский список и чипы (15.5a/b).
 - Правая колонка «Проверка/Журнал», `body_splitter`, `side_splitter`, `show_plan`, `show_log`, старые ключи сплиттеров → нижняя панель `detailsPanel` (15.5a).

@@ -397,10 +397,18 @@ def set_app_state_value(
     if not app_id:
         return False
 
-    state = get_app_state(settings, app_id)
-    state[key] = value
     raw_state = settings.get("app_state")
-    states = dict(raw_state) if isinstance(raw_state, dict) else {}
+    states = raw_state if isinstance(raw_state, dict) else {}
+    if states is not raw_state:
+        settings["app_state"] = states
+    saved = states.get(app_id)
+    state = dict(APP_STATE_DEFAULTS)
+    if isinstance(saved, dict):
+        for field, default in APP_STATE_DEFAULTS.items():
+            item = saved.get(field, default)
+            if type(item) is type(default):
+                state[field] = item
+    state[key] = value
     compact = {
         field: item
         for field, item in state.items()
@@ -410,7 +418,6 @@ def set_app_state_value(
         states[app_id] = compact
     else:
         states.pop(app_id, None)
-    settings["app_state"] = normalize_app_state(states)
     return True
 
 

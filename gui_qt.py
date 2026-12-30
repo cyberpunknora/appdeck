@@ -4359,33 +4359,36 @@ class CheckableTable(QTableView):
         self.schedule_icon_prewarm()
 
     def fit_columns_to_contents(self) -> None:
-        """Ширины всех колонок по самой длинной строке (заголовку)."""
+        """Ширины колонок: сохранённые/умолчания, иначе по содержимому."""
 
         header = self.horizontalHeader()
         if header.count() == 0 or self._fitting_columns:
             return
         self._fitting_columns = True
         try:
-            fit_columns_to_contents(self)
             # «Выбор» по умолчанию — единая узкая колонка под чекбокс
-            # в заголовке; остальные колонки подгоняются по содержимому.
+            # в заголовке; остальные колонки получают сохранённые ширины
+            # или умолчания малых таблиц без дорогого sizeHintForColumn
+            # по всем строкам (иначе открытие пикера на 500 приложениях
+            # тратит ~100 мс впустую).
             self.setColumnWidth(PROFILE_TABLE_CHECK, self.check_column_width)
             widths = self._saved_column_widths
             if not widths:
-                # Колонки ещё не двигали вручную: применяем стандартизованные
-                # умолчания малых таблиц (выбор/имя/путь/окно).
                 widths = {
                     key: value
                     for key, value in SMALL_COLUMN_WIDTH_DEFAULTS.items()
                 }
+            filler = self._filler_column()
             for column, key in self.sort_column_keys.items():
-                if column == self._filler_column():
+                if column == filler:
                     continue
                 value = widths.get(key)
                 if type(value) is int and not isinstance(value, bool):
                     self.setColumnWidth(
                         column, max(value, MIN_COLUMN_WIDTH)
                     )
+                else:
+                    fit_column_to_contents(self, column)
         finally:
             self._fitting_columns = False
         self._columns_user_resized = bool(self._saved_column_widths)
@@ -8351,19 +8354,37 @@ class App(QMainWindow):
             style.unpolish(search_field)
             style.polish(search_field)
 
+    _FILTERED_EVENT_TYPES = frozenset(
+        (
+            QEvent.Type.Paint,
+            QEvent.Type.Resize,
+            QEvent.Type.KeyPress,
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseMove,
+            QEvent.Type.Enter,
+            QEvent.Type.Leave,
+        )
+    )
+
     def eventFilter(self, watched: Any, event: Any) -> bool:
         """Esc в поиске, фокус по лупе, клик мимо поля и ресайз оверлеев."""
 
+        # Фильтр стоит на QApplication и получает все события всех виджетов
+        # (включая массовые Polish/StyleChange при смене темы): тип берём
+        # один раз и сразу выходим для неинтересных событий.
+        event_type = event.type()
+        if event_type not in self._FILTERED_EVENT_TYPES:
+            return super().eventFilter(watched, event)
         table = getattr(self, "table", None)
         if (
-            event.type() == QEvent.Type.Paint
+            event_type == QEvent.Type.Paint
             and table is not None
             and watched is table.viewport()
             and not getattr(self, "_first_frame_marked", True)
         ):
             self._first_frame_marked = True
             perf.mark("first_frame")
-        if event.type() == QEvent.Type.Resize and (
+        if event_type == QEvent.Type.Resize and (
             watched is table
             or (table is not None and watched is table.viewport())
             or watched is getattr(self, "bottom_bar", None)
@@ -8377,7 +8398,6 @@ class App(QMainWindow):
             and isinstance(watched, QWidget)
             and (watched is filter_host or filter_host.isAncestorOf(watched))
         ):
-            event_type = event.type()
             if event_type == QEvent.Type.MouseMove:
                 if isinstance(watched, QPushButton):
                     self.table.app_delegate.set_hover(-1, None)
@@ -8395,7 +8415,7 @@ class App(QMainWindow):
         search_edit = getattr(self, "search_edit", None)
         if search_edit is not None and watched is search_edit:
             if (
-                event.type() == QEvent.Type.KeyPress
+                event_type == QEvent.Type.KeyPress
                 and event.key() == Qt.Key.Key_Escape
             ):
                 if self.search_edit.text():
@@ -8404,7 +8424,7 @@ class App(QMainWindow):
                 return True
 
         if (
-            event.type() == QEvent.Type.MouseButtonPress
+            event_type == QEvent.Type.MouseButtonPress
             and isinstance(watched, QWidget)
             and self.isVisible()
             and self.search_edit.hasFocus()

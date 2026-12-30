@@ -15,11 +15,12 @@ if str(ROOT) not in sys.path:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from app_control import AppInfo, ProcessSnapshot  # noqa: E402
 from controller import AppController  # noqa: E402
-from gui_qt import App  # noqa: E402
+from gui_qt import App, ProfileAppPickerDialog  # noqa: E402
 
 REPORT = os.environ.get("APP_OPENER_PERF_REPORT") == "1"
 
@@ -208,6 +209,77 @@ class PerformanceBudgetTest(unittest.TestCase):
         self.assertLess(click_avg, 5.0)
         self.assertLess(click_max, 25.0)
 
+    def test_heavy_snapshot_and_history_budgets(self) -> None:
+        """Шаг 20: смена 150 запущенных и undo/redo массового статуса."""
+
+        window = self.window
+        controller = self.controller
+        window._icon_preload_timer.stop()
+        window._icon_preload_active = False
+        window.event_timer.stop()
+        window.snapshot_timer.stop()
+        window.age_timer.stop()
+        first = {f"perf{index:03d}.exe" for index in range(150)}
+        second = {f"perf{index:03d}.exe" for index in range(100, 250)}
+        window._on_snapshot(ProcessSnapshot(names=first))
+        timings: list[float] = []
+        for index in range(10):
+            names = first if index % 2 == 0 else second
+            started = time.perf_counter()
+            window._on_snapshot(ProcessSnapshot(names=names))
+            timings.append((time.perf_counter() - started) * 1000.0)
+        snapshot_avg = sum(timings) / len(timings)
+        snapshot_max = max(timings)
+        window._on_snapshot(ProcessSnapshot(names=set()))
+
+        window._active_filter = "all"
+        window._apply_filter(sync_chips=False, sort=False)
+        ids = [app.id for app in controller.apps[:100]]
+        started = time.perf_counter()
+        snapshot = controller.set_apps_status(ids, "favorite", True)
+        mass_ms = (time.perf_counter() - started) * 1000.0
+        self.assertIsNotNone(snapshot)
+        window._push_history(snapshot)
+        started = time.perf_counter()
+        window._on_history_back()
+        undo_ms = (time.perf_counter() - started) * 1000.0
+        started = time.perf_counter()
+        window._on_history_forward()
+        redo_ms = (time.perf_counter() - started) * 1000.0
+
+        picker = ProfileAppPickerDialog(
+            list(controller.apps),
+            title="Выбор",
+            checked_ids=ids[:5],
+            parent=window,
+            icon_cache=window._icon_cache,
+        )
+        started = time.perf_counter()
+        picker.show()
+        self.application.processEvents()
+        picker_open_ms = (time.perf_counter() - started) * 1000.0
+        picker.close()
+        picker.deleteLater()
+        self.application.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.application.processEvents()
+
+        for name, value in (
+            ("heavy_snapshot_avg", snapshot_avg),
+            ("heavy_snapshot_max", snapshot_max),
+            ("mass_status_100", mass_ms),
+            ("undo_100", undo_ms),
+            ("redo_100", redo_ms),
+            ("picker_open", picker_open_ms),
+        ):
+            self._report(name, value)
+
+        self.assertLess(snapshot_avg, 8.0)
+        self.assertLess(snapshot_max, 30.0)
+        self.assertLess(mass_ms, 40.0)
+        self.assertLess(undo_ms, 30.0)
+        self.assertLess(redo_ms, 30.0)
+        self.assertLess(picker_open_ms, 100.0)
+
 
 class StartupBudgetTest(unittest.TestCase):
     @classmethod
@@ -231,6 +303,16 @@ class StartupBudgetTest(unittest.TestCase):
             window.resize(1280, 720)
             window.show()
             self.application.processEvents()
+            # Список приходит событием из фоновой загрузки: без кэша
+            # (discover подменён) дожидаемся его детерминированно, а не
+            # надеемся на один тик processEvents.
+            deadline = time.perf_counter() + 2.0
+            while (
+                window.model.rowCount() == 0
+                and time.perf_counter() < deadline
+            ):
+                window._poll_events()
+                self.application.processEvents()
             elapsed_ms = (time.perf_counter() - started) * 1000.0
             try:
                 self.assertTrue(window._first_frame_marked)

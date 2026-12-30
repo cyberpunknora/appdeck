@@ -511,8 +511,16 @@ def apply(
     if getattr(app, "_opener_theme_signature", None) == signature:
         return
     app._opener_theme_signature = signature
-    app.setStyle("Fusion")
-    app.setPalette(build_palette())
+    # setStyle("Fusion") пересоздаёт стиль (~35 мс) — достаточно один раз.
+    if getattr(app, "_opener_style_ready", False) is not True:
+        app.setStyle("Fusion")
+        app._opener_style_ready = True
+    # Палитра от акцента и темы зависит так же, как QSS; не трогаем её,
+    # если ключ не изменился.
+    palette_key = (resolved, _current_accent)
+    if getattr(app, "_opener_palette_key", None) != palette_key:
+        app._opener_palette_key = palette_key
+        app.setPalette(build_palette())
     app.setStyleSheet(qss)
 
 

@@ -9,6 +9,7 @@ import os
 import subprocess
 import time
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -123,12 +124,27 @@ class AppInfo:
 
         return bool(self.system_protected or self.locked)
 
-    @property
-    def process_names(self) -> set[str]:
+    @cached_property
+    def process_names(self) -> frozenset[str]:
         names = {name.casefold() for name in self.processes if name}
         if not names:
             names = {Path(self.target).name.casefold()}
-        return names
+        return frozenset(names)
+
+    @cached_property
+    def target_dir(self) -> str:
+        """Нормализованная папка exe (для shell: — сам адрес)."""
+
+        target = str(self.target)
+        if target.casefold().startswith("shell:"):
+            return target.casefold()
+        return _norm_dir(os.path.dirname(target))
+
+    @cached_property
+    def family_prefix(self) -> str:
+        """Префикс имени для поиска родственных процессов."""
+
+        return Path(self.target).stem.casefold()[:FAMILY_PREFIX_LENGTH]
 
 
 # Сколько первых символов имени exe считаем «фамилией» приложения.
@@ -141,7 +157,7 @@ FAMILY_PREFIX_LENGTH = 8
 def app_family_prefix(app: AppInfo) -> str:
     """Общий префикс имени, по которому узнаём родственные процессы."""
 
-    return Path(app.target).stem.casefold()[:FAMILY_PREFIX_LENGTH]
+    return app.family_prefix
 
 
 def app_group_key(app: AppInfo) -> str:
@@ -281,7 +297,7 @@ def snapshot_query(apps: Iterable[AppInfo]) -> SnapshotQuery:
         prefix = app_family_prefix(app)
         if prefix:
             prefixes.add(prefix)
-        wanted_dirs.add(_norm_dir(Path(target).parent))
+        wanted_dirs.add(app.target_dir)
     return SnapshotQuery(
         argument_names=frozenset(argument_names),
         family_prefixes=tuple(sorted(prefixes)),
@@ -326,11 +342,11 @@ class ProcessSnapshot:
         if wanted & self.names:
             return True
 
-        dir_siblings = self.by_dir.get(_norm_dir(Path(app.target).parent))
+        dir_siblings = self.by_dir.get(app.target_dir)
         if not dir_siblings:
             return False
 
-        prefix = app_family_prefix(app)
+        prefix = app.family_prefix
         return any(name.startswith(prefix) for name in dir_siblings)
 
 
@@ -668,7 +684,7 @@ def running_ids_for_snapshot(
             names = app.process_names
             if names & changed_names:
                 affected = True
-            elif _norm_dir(Path(app.target).parent) in changed_dirs:
+            elif app.target_dir in changed_dirs:
                 affected = True
             elif names & changed_arguments:
                 affected = True
