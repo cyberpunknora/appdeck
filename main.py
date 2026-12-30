@@ -51,6 +51,19 @@ def configure_logging(path: Path | None = None) -> None:
     )
 
 
+def close_logging() -> None:
+    """Закрыть файловые обработчики журнала перед очисткой временной папки."""
+
+    logging.shutdown()
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        root.removeHandler(handler)
+        try:
+            handler.close()
+        except Exception:
+            pass
+
+
 def is_fresh_run(arguments: list[str]) -> bool:
     """Запуск как у нового пользователя: ``--fresh`` игнорирует данные."""
 
@@ -181,8 +194,13 @@ def _run_fresh(directory: Path) -> None:
         try:
             run_qt(controller, manage_system=False)
         finally:
-            controller.flush_settings()
-            controller.stop_settings_writer()
+            try:
+                controller.flush_settings()
+                controller.stop_settings_writer()
+            finally:
+                # app.log открыт FileHandler'ом: без закрытия Windows
+                # не даст TemporaryDirectory удалить папку --fresh.
+                close_logging()
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -223,8 +241,11 @@ def main(argv: list[str] | None = None) -> None:
         try:
             run_qt(controller)
         finally:
-            controller.flush_settings()
-            controller.stop_settings_writer()
+            try:
+                controller.flush_settings()
+                controller.stop_settings_writer()
+            finally:
+                close_logging()
     finally:
         window_activation.clear_instance_pid()
         instance.release()

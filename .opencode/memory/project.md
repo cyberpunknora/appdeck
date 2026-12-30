@@ -28,7 +28,7 @@ Python 3.14, PySide6-Essentials 6.12.1, psutil 7.2.2, pywin32 312. Зависи�
 ```powershell
 .\.venv\Scripts\python.exe -m py_compile main.py gui_qt.py paths.py version.py discovery.py app_control.py controller.py
 $env:QT_QPA_PLATFORM = "offscreen"
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v   # ~40 c, 997 тестов
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v   # ~40 c, 998 тестов
 .\.venv\Scripts\python.exe main.py
 .\.venv\Scripts\python.exe main.py --profile
 .\.venv\Scripts\python.exe main.py --fresh
@@ -47,6 +47,6 @@ $env:QT_QPA_PLATFORM = "offscreen"
 - Зависимости без подтверждения не добавлять. Tkinter удалён; новые функции только в Qt.
 
 ## Текущее состояние
-Шаги 15.5–18.5b, **19 (релиз)** и исправления после тестирования exe сделаны: AppDeck 1.0.0, Qt-only, тексты 579 строк RU/EN, `ui.language='system'` с fallback `en`, данные в `%APPDATA%\AppDeck` с миграцией, `%APPDATA%` override, иконка/версия, `AppDeck.spec` и `tools/build_exe.ps1`, `dist\AppDeck\AppDeck.exe` пересобран и запускается; полный `unittest discover` — 997 OK; py_compile OK. Исправления: иконка трея из мультиразмерного `assets/app.ico`; в «Настройки → Общие» карточка «Ярлык на рабочем столе» (`shortcut.py`, статус в диалоге и журнал); popup `StyledComboBox` открывается под/над полем по левому краю и ширине; выход из трея отложен (`QTimer.singleShot(0, ...)`) и защищён от ошибок. Следующая — **20 (повторный perf-аудит)**. Подробности — `plan.md`, `handoff.md`, `decisions.md`.
+Шаги 15.5–18.5b, **19 (релиз)** и исправления после тестирования exe сделаны: AppDeck 1.0.0, Qt-only, тексты 579 строк RU/EN, `ui.language='system'` с fallback `en`, данные в `%APPDATA%\AppDeck` с миграцией, `%APPDATA%` override, иконка/версия, `AppDeck.spec` и `tools/build_exe.ps1`, `dist\AppDeck\AppDeck.exe` пересобран и запускается; полный `unittest discover` — 998 OK; py_compile OK. Исправления: `main.close_logging()` перед очисткой `--fresh` и на выходе (устранён `PermissionError` на `app.log` при закрытии); иконка трея из мультиразмерного `assets/app.ico`; в «Настройки → Общие» карточка «Ярлык на рабочем столе» (`shortcut.py`, статус в диалоге и журнал); popup `StyledComboBox` открывается под/над полем по левому краю и ширине; выход из трея отложен (`QTimer.singleShot(0, ...)`) и защищён от ошибок. Следующая — **20 (повторный perf-аудит)**. Подробности — `plan.md`, `handoff.md`, `decisions.md`.
 
 Полные правила — `AGENTS.md`; протоколы и детали — `docs/ARCHITECTURE.md`, `docs/UI.md`.

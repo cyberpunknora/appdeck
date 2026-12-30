@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import sys
 import tempfile
 import unittest
@@ -180,6 +181,38 @@ class FreshEnvironmentTest(unittest.TestCase):
                     raise RuntimeError("boom")
         self.assertEqual(discovery.CACHE_PATH, old_cache)
         self.assertEqual(discovery.APPS_CONFIG_PATH, old_apps)
+
+    def test_main_fresh_closes_log_before_removing_temp_directory(self) -> None:
+        log_dirs: list[Path] = []
+        root = logging.getLogger()
+        saved_handlers = list(root.handlers)
+        for handler in saved_handlers:
+            root.removeHandler(handler)
+
+        def fake_run_qt(controller, *, manage_system: bool = True) -> None:
+            for handler in root.handlers:
+                filename = getattr(handler, "baseFilename", None)
+                if filename and Path(filename).name == "app.log":
+                    log_dirs.append(Path(filename).parent)
+                    logging.getLogger(__name__).warning("fresh log")
+        try:
+            with patch.object(
+                main_module, "run_qt", side_effect=fake_run_qt
+            ):
+                main_module.main(["--fresh"])
+            self.assertEqual(len(log_dirs), 1)
+            self.assertFalse(log_dirs[0].exists())
+            self.assertFalse(
+                [
+                    handler
+                    for handler in root.handlers
+                    if getattr(handler, "baseFilename", None)
+                ]
+            )
+        finally:
+            main_module.close_logging()
+            for handler in saved_handlers:
+                root.addHandler(handler)
 
     def test_main_fresh_starts_with_defaults_in_temp_directory(self) -> None:
         captured: dict[str, object] = {}

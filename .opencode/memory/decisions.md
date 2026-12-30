@@ -447,6 +447,9 @@
 - Popup `StyledComboBox` после `super().showPopup()` переставляется под поле (над полем, если снизу мало места), выравнивается по левому краю и ширине поля с зазором 4 px и пересчитывает маску; Fusion по умолчанию накрывал поле.
 - «Выход» из трея откладывается через `QTimer.singleShot(0, self._quit_application)`, чтобы меню закрылось до снятия трея/горячей клавиши; остановка таймеров, снятие лаунчера и `close()` обёрнуты в try/except с записью в журнал.
 
+## 2026-12-30 — закрытие журнала перед удалением --fresh
+- При выходе `--fresh` `TemporaryDirectory` не мог удалить временную папку из-за открытого `FileHandler` на `app.log` (`PermissionError WinError 32`), и исключение всплывало диалогом ошибки при закрытии. `main.close_logging()` вызывает `logging.shutdown()`, снимает и закрывает обработчики root-логгера в `finally` `_run_fresh` (до удаления temp) и в `finally` обычного `main`.
+
 ## Устарело (не использовать)
 - Группы, `GroupHeader`, `collapsed_groups`, `group_apps`, `GROUP_ROLE` → плоский список и чипы (15.5a/b).
 - Правая колонка «Проверка/Журнал», `body_splitter`, `side_splitter`, `show_plan`, `show_log`, старые ключи сплиттеров → нижняя панель `detailsPanel` (15.5a).
