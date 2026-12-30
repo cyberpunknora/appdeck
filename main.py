@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import perf
+import window_activation
 from elevation import elevated_close_main
 from single_instance import SingleInstance
 
@@ -210,6 +211,19 @@ def run_qt(controller: AppController, *, manage_system: bool = True) -> None:
     application.exec()
 
 
+def handle_second_instance() -> None:
+    """Повторный запуск: активировать окно первого экземпляра или уведомить."""
+
+    if window_activation.activate_running_instance(tr("app.window_title")):
+        LOG.info(tr("app.log.single_instance_activated"))
+        return
+    LOG.info(tr("app.log.single_instance"))
+    window_activation.notify_already_running(
+        tr("dialog.single_instance.title"),
+        tr("dialog.single_instance.message"),
+    )
+
+
 def main(argv: list[str] | None = None) -> None:
     arguments = list(sys.argv[1:] if argv is None else argv)
 
@@ -229,8 +243,9 @@ def main(argv: list[str] | None = None) -> None:
     if not fresh:
         instance = SingleInstance()
         if not instance.acquire():
-            LOG.info(tr("app.log.single_instance"))
+            handle_second_instance()
             return
+        window_activation.write_instance_pid()
 
     try:
         started = perf.now()
@@ -271,6 +286,7 @@ def main(argv: list[str] | None = None) -> None:
             controller.stop_settings_writer()
     finally:
         if instance is not None:
+            window_activation.clear_instance_pid()
             instance.release()
 
 

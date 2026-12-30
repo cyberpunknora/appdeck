@@ -62,29 +62,104 @@ class UiArgumentTest(unittest.TestCase):
 
 
 class SingleInstanceMainTest(unittest.TestCase):
-    def test_second_instance_exits_without_starting_controller(self) -> None:
-        class RejectedInstance:
-            def __init__(self) -> None:
-                self.acquire_calls = 0
-                self.release_calls = 0
+    class RejectedInstance:
+        def __init__(self) -> None:
+            self.acquire_calls = 0
+            self.release_calls = 0
 
-            def acquire(self) -> bool:
-                self.acquire_calls += 1
-                return False
+        def acquire(self) -> bool:
+            self.acquire_calls += 1
+            return False
 
-            def release(self) -> None:
-                self.release_calls += 1
+        def release(self) -> None:
+            self.release_calls += 1
 
-        instance = RejectedInstance()
+    def test_second_instance_activates_running_window(self) -> None:
+        instance = self.RejectedInstance()
         with (
             patch.object(main_module, "configure_logging"),
             patch.object(
                 main_module, "SingleInstance", return_value=instance
             ),
+            patch.object(
+                main_module.window_activation,
+                "activate_running_instance",
+                return_value=True,
+            ) as activate,
+            patch.object(
+                main_module.window_activation, "notify_already_running"
+            ) as notify,
         ):
             main_module.main(["--ui", "qt"])
+        activate.assert_called_once_with(main_module.tr("app.window_title"))
+        notify.assert_not_called()
         self.assertEqual(instance.acquire_calls, 1)
         self.assertEqual(instance.release_calls, 0)
+
+    def test_second_instance_notifies_when_window_not_found(self) -> None:
+        instance = self.RejectedInstance()
+        with (
+            patch.object(main_module, "configure_logging"),
+            patch.object(
+                main_module, "SingleInstance", return_value=instance
+            ),
+            patch.object(
+                main_module.window_activation,
+                "activate_running_instance",
+                return_value=False,
+            ),
+            patch.object(
+                main_module.window_activation, "notify_already_running"
+            ) as notify,
+        ):
+            main_module.main(["--ui", "qt"])
+        notify.assert_called_once_with(
+            main_module.tr("dialog.single_instance.title"),
+            main_module.tr("dialog.single_instance.message"),
+        )
+        self.assertEqual(instance.acquire_calls, 1)
+        self.assertEqual(instance.release_calls, 0)
+
+    def test_first_instance_writes_and_clears_pid_file(self) -> None:
+        class AcceptedInstance:
+            def __init__(self) -> None:
+                self.release_calls = 0
+
+            def acquire(self) -> bool:
+                return True
+
+            def release(self) -> None:
+                self.release_calls += 1
+
+        class FakeController:
+            def __init__(self, **kwargs: object) -> None:
+                self.kwargs = kwargs
+
+            def flush_settings(self) -> bool:
+                return True
+
+            def stop_settings_writer(self) -> None:
+                return None
+
+        instance = AcceptedInstance()
+        with (
+            patch.object(main_module, "configure_logging"),
+            patch.object(
+                main_module, "SingleInstance", return_value=instance
+            ),
+            patch.object(
+                main_module.window_activation, "write_instance_pid"
+            ) as write_pid,
+            patch.object(
+                main_module.window_activation, "clear_instance_pid"
+            ) as clear_pid,
+            patch("controller.AppController", FakeController),
+            patch.object(main_module, "run_qt"),
+        ):
+            main_module.main(["--ui", "qt"])
+        write_pid.assert_called_once_with()
+        clear_pid.assert_called_once_with()
+        self.assertEqual(instance.release_calls, 1)
 
 
 class FreshEnvironmentTest(unittest.TestCase):

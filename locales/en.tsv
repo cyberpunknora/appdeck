@@ -638,3 +638,6 @@ tray.message.hidden.body	The app keeps running. Click the tray icon or press Ctr
 app.log.error.autostart	Could not change autostart
 app.log.error.global_hotkey	Could not register the global hotkey Ctrl+Alt+Space
 app.log.single_instance	App Opener is already running
+app.log.single_instance_activated	Repeated launch: activated the running app window
+dialog.single_instance.title	App Opener is already running
+dialog.single_instance.message	The running app window was not found. Open it from the tray icon or press Ctrl+Alt+Space.

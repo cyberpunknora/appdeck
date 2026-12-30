@@ -638,3 +638,6 @@ tray.message.hidden.body	Приложение продолжает работа�
 app.log.error.autostart	Не удалось изменить автозагрузку
 app.log.error.global_hotkey	Не удалось зарегистрировать глобальную клавишу Ctrl+Alt+Space
 app.log.single_instance	App Opener уже запущен
+app.log.single_instance_activated	Повторный запуск: активировано окно работающего приложения
+dialog.single_instance.title	App Opener уже запущен
+dialog.single_instance.message	Окно работающего приложения не найдено. Откройте его из значка в трее или клавишей Ctrl+Alt+Space.
