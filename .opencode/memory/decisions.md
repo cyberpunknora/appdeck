@@ -453,6 +453,9 @@
 ## 2026-12-30 — курсор IBeam во всех таблицах
 - `AppTableView` и `CheckableTable` (главная таблица, пикер профиля, «Из запущенных») держат `IBeamCursor` на viewport постоянно; динамическая смена на `PointingHandCursor`/`ArrowCursor` в `mouseMoveEvent`, `leaveEvent`, `set_hover_blocked` убрана. Кнопки/капсулы/комбобоксы по-прежнему с курсором-пальцем.
 
+## 2026-12-30 — защита сборки от запущенного AppDeck
+- `tools/build_exe.ps1` проверяет процессы `AppDeck.exe` из папки проекта и падает до `-Clean`/PyInstaller, если приложение запущено: иначе `Remove-Item dist` удалял `_internal/assets/icons/*` и `locales` у работающего exe, и оно сыпало `FileNotFoundError`/`IconError` при наведении и открытии диалогов. Старые временные папки `%TEMP%\appdeck-fresh-*` от прежних запусков остаются (не трогать без разрешения).
+
 ## Устарело (не использовать)
 - Группы, `GroupHeader`, `collapsed_groups`, `group_apps`, `GROUP_ROLE` → плоский список и чипы (15.5a/b).
 - Правая колонка «Проверка/Журнал», `body_splitter`, `side_splitter`, `show_plan`, `show_log`, старые ключи сплиттеров → нижняя панель `detailsPanel` (15.5a).
