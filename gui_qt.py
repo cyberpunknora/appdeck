@@ -46,6 +46,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QAction,
     QCloseEvent,
     QColor,
     QDesktopServices,
@@ -91,6 +92,7 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem,
     QSizePolicy,
     QTableView,
+    QSystemTrayIcon,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -102,6 +104,8 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
+import autostart
+import hotkey
 import perf
 from app_control import (
     AppInfo,
@@ -118,6 +122,7 @@ from controller import (
     ControllerEvent,
     DEFAULT_PROFILE_CLOSE_MODE,
     DIALOG_SIZE_DEFAULTS,
+    LAUNCHER_DEFAULTS,
     MAIN_WINDOW_HEIGHT,
     MAIN_WINDOW_MIN_HEIGHT,
     MAIN_WINDOW_MIN_WIDTH,
@@ -552,6 +557,7 @@ HOTKEY_ENTRIES: tuple[tuple[str, str], ...] = (
     ("Ctrl+A", tr("hotkeys.select_all")),
     ("F1", tr("hotkeys.help")),
     ("Ctrl+,", tr("hotkeys.settings")),
+    ("Ctrl+Alt+Space", tr("hotkeys.global_toggle")),
     ("Ctrl+L", tr("hotkeys.locked")),
     ("Ctrl+H", tr("hotkeys.hidden")),
     ("Ctrl+Shift+A", tr("hotkeys.admin")),
@@ -1209,6 +1215,45 @@ def set_dialog_tab_order(*widgets: QWidget) -> None:
     ordered = [widget for widget in widgets if widget is not None]
     for first, second in zip(ordered, ordered[1:]):
         QWidget.setTabOrder(first, second)
+
+
+def tray_icon() -> QIcon:
+    """Значок трея: скруглённый акцентный квадрат с глифом приложения."""
+
+    size = 32
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(theme.ACCENT))
+        painter.drawRoundedRect(QRectF(2, 2, size - 4, size - 4), 8, 8)
+        icons.icon("app", theme.ON_ACCENT, 18).paint(
+            painter, QRect(7, 7, 18, 18)
+        )
+    finally:
+        painter.end()
+    return QIcon(pixmap)
+
+
+def profile_dot_icon(color: str, size: int = 14) -> QIcon:
+    """Цветная точка профиля для пункта меню трея."""
+
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color))
+        inset = 2.0
+        painter.drawEllipse(
+            QRectF(inset, inset, size - 2 * inset, size - 2 * inset)
+        )
+    finally:
+        painter.end()
+    return QIcon(pixmap)
 
 
 def style_popup_menu(menu: QMenu) -> QMenu:
@@ -2986,6 +3031,7 @@ class SettingsDialog(CenteredDialog):
 
     setting_changed = Signal(str, bool)
     security_setting_changed = Signal(str, bool)
+    launcher_setting_changed = Signal(str, bool)
     scan_source_changed = Signal(str, bool)
     language_changed = Signal(str)
     theme_changed = Signal(str)
@@ -2999,9 +3045,11 @@ class SettingsDialog(CenteredDialog):
         *,
         security: dict[str, Any] | None = None,
         scan_sources: dict[str, Any] | None = None,
+        launcher: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(parent)
         self._suppress_security_toggle = False
+        launcher_values = launcher or {}
         self.setWindowTitle(tr("app.settings.tooltip"))
         self.setModal(True)
         width, height = DIALOG_SIZE_DEFAULTS[DIALOG_SETTINGS]
@@ -3248,6 +3296,38 @@ class SettingsDialog(CenteredDialog):
         tray_hint.setObjectName("settingsHint")
         tray_hint.setWordWrap(True)
         tray_card_layout.addWidget(tray_hint)
+        self.close_to_tray_checkbox = ToggleSwitch(
+            checked=bool(launcher_values.get("close_to_tray", False))
+        )
+        self.start_minimized_checkbox = ToggleSwitch(
+            checked=bool(launcher_values.get("start_minimized", False))
+        )
+        self.autostart_checkbox = ToggleSwitch(
+            checked=bool(launcher_values.get("autostart", False))
+        )
+        self.global_hotkey_checkbox = ToggleSwitch(
+            checked=bool(launcher_values.get("global_hotkey", True))
+        )
+        for key, checkbox in (
+            ("close_to_tray", self.close_to_tray_checkbox),
+            ("start_minimized", self.start_minimized_checkbox),
+            ("autostart", self.autostart_checkbox),
+            ("global_hotkey", self.global_hotkey_checkbox),
+        ):
+            checkbox.setAccessibleName(tr(f"dialog.settings.{key}"))
+            checkbox.toggled.connect(
+                lambda checked, setting=key: self._on_launcher_toggled(
+                    setting, checked
+                )
+            )
+            tray_card_layout.addWidget(
+                make_switch_row(
+                    tr(f"dialog.settings.{key}"),
+                    checkbox,
+                    hint_text=tr(f"dialog.settings.{key}.hint"),
+                    tooltip=tr(f"dialog.settings.{key}.hint"),
+                )
+            )
         tray_layout.addStretch(1)
 
         # ---------------------------------------------------- О программе
@@ -3284,6 +3364,10 @@ class SettingsDialog(CenteredDialog):
             self.show_path_checkbox,
             self.show_checkboxes_checkbox,
             self.allow_protected_close_checkbox,
+            self.close_to_tray_checkbox,
+            self.start_minimized_checkbox,
+            self.autostart_checkbox,
+            self.global_hotkey_checkbox,
             self.reset_ui_button,
             self.close_button,
         )
@@ -3388,6 +3472,21 @@ class SettingsDialog(CenteredDialog):
 
     def _on_show_checkboxes_toggled(self, checked: bool) -> None:
         self.setting_changed.emit("show_checkboxes", checked)
+
+    def _on_launcher_toggled(self, key: str, checked: bool) -> None:
+        self.launcher_setting_changed.emit(key, checked)
+
+    def set_launcher_switch(self, key: str, checked: bool) -> None:
+        """Вернуть переключатель лаунчера без повторного сигнала."""
+
+        checkbox = getattr(self, f"{key}_checkbox", None)
+        if checkbox is None:
+            return
+        checkbox.blockSignals(True)
+        try:
+            checkbox.setChecked(checked)
+        finally:
+            checkbox.blockSignals(False)
 
     def _on_allow_protected_close_toggled(self, checked: bool) -> None:
         if self._suppress_security_toggle:
@@ -6954,9 +7053,20 @@ class AppTableView(QTableView):
 class App(QMainWindow):
     """Основное окно Qt: поиск, таблица, СТАРТ и нижняя панель."""
 
-    def __init__(self, controller: AppController) -> None:
+    def __init__(
+        self, controller: AppController, *, manage_system: bool = False
+    ) -> None:
         super().__init__()
         self.controller = controller
+        self._manage_system = manage_system
+        self._quitting = False
+        self.tray_icon: QSystemTrayIcon | None = None
+        self._tray_menu: QMenu | None = None
+        self._tray_open_action: QAction | None = None
+        self._tray_profiles_menu: QMenu | None = None
+        self._tray_hint_shown = False
+        self._hotkey_filter: hotkey.GlobalHotkey | None = None
+        self._hotkey_failed_logged = False
         self.visible_ids: list[str] = []
         self._details_open = False
         self._details_tab = "log"
@@ -7042,6 +7152,7 @@ class App(QMainWindow):
         self._restore_geometry()
         self._apply_theme()
         self._apply_ui_settings()
+        self._setup_launcher()
         self._prefill_from_cache()
         self._update_counts()
         self._update_summary()
@@ -7732,6 +7843,7 @@ class App(QMainWindow):
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
         self._update_snapshot_interval()
+        self._update_tray_open_action()
         if getattr(self, "popup_host", None) is None:
             return
         self._on_overlay_resize()
@@ -7755,11 +7867,13 @@ class App(QMainWindow):
         super().hideEvent(event)
         self._update_snapshot_interval()
         self._stop_plan_icons()
+        self._update_tray_open_action()
 
     def changeEvent(self, event: Any) -> None:
         super().changeEvent(event)
         if event.type() == QEvent.Type.WindowStateChange:
             self._update_snapshot_interval()
+            self._update_tray_open_action()
 
     def _stop_popup_animation(self) -> None:
         animation = self._popup_animation
@@ -8322,7 +8436,307 @@ class App(QMainWindow):
             card.update()
         if hasattr(self, "log_text") and hasattr(self, "_log_entries"):
             self._render_log()
+        if getattr(self, "tray_icon", None) is not None:
+            self.tray_icon.setIcon(tray_icon())
+            self._rebuild_tray_menu()
         self.update()
+
+    # ------------------------------------------------------- режим лаунчера
+
+    @property
+    def starts_minimized(self) -> bool:
+        """Запускать окно скрытым в трее (если трей доступен)."""
+
+        if self.tray_icon is None:
+            return False
+        return bool(self._launcher_settings().get("start_minimized", False))
+
+    def _launcher_settings(self) -> dict[str, bool]:
+        values = dict(LAUNCHER_DEFAULTS)
+        getter = getattr(self.controller, "launcher_settings", None)
+        if callable(getter):
+            try:
+                raw = getter()
+            except Exception:
+                raw = None
+            if isinstance(raw, dict):
+                for key, default in LAUNCHER_DEFAULTS.items():
+                    item = raw.get(key, default)
+                    if type(item) is bool:
+                        values[key] = item
+        return values
+
+    def _setup_launcher(self) -> None:
+        self._setup_tray()
+        if self._manage_system:
+            desired = bool(
+                self._launcher_settings().get("autostart", False)
+            )
+            if desired and autostart.is_startup_disabled():
+                # Пользователь выключил автозагрузку в Task Manager:
+                # уважаем его выбор и снимаем настройку приложения.
+                self.controller.set_launcher_setting("autostart", False)
+                desired = False
+            if not autostart.sync_registered(desired):
+                self._log(tr("app.log.error.autostart"))
+        self._apply_global_hotkey()
+
+    def _refresh_autostart_from_system(self) -> None:
+        """Привести переключатель автозагрузки к состоянию Windows."""
+
+        if not self._manage_system:
+            return
+        stored = bool(self._launcher_settings().get("autostart", False))
+        actual = autostart.is_enabled()
+        if actual != stored:
+            self.controller.set_launcher_setting("autostart", actual)
+
+    def _setup_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        tray = QSystemTrayIcon(self)
+        tray.setToolTip(tr("app.window_title"))
+        tray.setIcon(tray_icon())
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+        self.tray_icon = tray
+        self._rebuild_tray_menu()
+
+    def _rebuild_tray_menu(self) -> None:
+        if self.tray_icon is None:
+            return
+        old_menu = self._tray_menu
+        menu = style_popup_menu(QMenu(self))
+
+        open_action = QAction(icons.icon("app", ICON_TEXT, 16), "", menu)
+        open_action.triggered.connect(
+            lambda _checked=False: self._on_tray_open_hide()
+        )
+        menu.addAction(open_action)
+        self._tray_open_action = open_action
+        menu.addSeparator()
+
+        profiles_menu = menu.addMenu(tr("tray.menu.profiles"))
+        self._tray_profiles_menu = profiles_menu
+        self._populate_tray_profiles(profiles_menu)
+        menu.addSeparator()
+
+        settings_action = QAction(
+            icons.icon("settings", ICON_TEXT, 16),
+            tr("tray.menu.settings"),
+            menu,
+        )
+        settings_action.triggered.connect(
+            lambda _checked=False: self._open_from_tray(self._on_settings)
+        )
+        menu.addAction(settings_action)
+        menu.addSeparator()
+
+        help_action = QAction(
+            icons.icon("help", ICON_TEXT, 16),
+            tr("tray.menu.help"),
+            menu,
+        )
+        help_action.triggered.connect(
+            lambda _checked=False: self._open_from_tray(self._on_help)
+        )
+        menu.addAction(help_action)
+
+        report_action = QAction(
+            icons.icon("bug", ICON_TEXT, 16),
+            tr("tray.menu.report"),
+            menu,
+        )
+        report_action.triggered.connect(
+            lambda _checked=False: self._open_from_tray(self._on_bug_report)
+        )
+        menu.addAction(report_action)
+        menu.addSeparator()
+
+        exit_action = QAction(
+            icons.icon("x", ICON_DANGER, 16),
+            tr("tray.menu.exit"),
+            menu,
+        )
+        exit_action.triggered.connect(
+            lambda _checked=False: self._quit_application()
+        )
+        menu.addAction(exit_action)
+
+        self._tray_menu = menu
+        self.tray_icon.setContextMenu(menu)
+        self._update_tray_open_action()
+        if old_menu is not None:
+            old_menu.deleteLater()
+
+    def _populate_tray_profiles(self, menu: QMenu) -> None:
+        menu.clear()
+        profiles = self.controller.get_profiles()
+        if not profiles:
+            empty = menu.addAction(tr("tray.menu.profiles_empty"))
+            empty.setEnabled(False)
+            return
+        for position, profile in enumerate(profiles):
+            color = (
+                profile.color
+                or PROFILE_COLORS[position % len(PROFILE_COLORS)]
+            )
+            action = QAction(profile_dot_icon(color), profile.name, menu)
+            action.triggered.connect(
+                lambda _checked=False, profile_id=profile.id: (
+                    self._run_profile_from_tray(profile_id)
+                )
+            )
+            menu.addAction(action)
+
+    def _update_tray_open_action(self) -> None:
+        action = getattr(self, "_tray_open_action", None)
+        if action is None:
+            return
+        if self.isVisible() and not self.isMinimized():
+            action.setText(tr("tray.menu.hide"))
+        else:
+            action.setText(tr("tray.menu.open"))
+
+    def _on_tray_activated(self, reason: Any) -> None:
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self._on_tray_open_hide()
+
+    def _on_tray_open_hide(self) -> None:
+        if self.isVisible() and not self.isMinimized():
+            self._hide_to_tray()
+        else:
+            self._show_window()
+
+    def _open_from_tray(self, handler: Callable[[], None]) -> None:
+        self._show_window()
+        handler()
+
+    def _run_profile_from_tray(self, profile_id: str) -> None:
+        self._on_run_profile(profile_id)
+
+    def _show_window(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _hide_to_tray(self, *, show_message: bool = False) -> None:
+        if self.tray_icon is None:
+            return
+        self._flush_pending_ui_state()
+        self.hide()
+        self._update_tray_open_action()
+        if (
+            show_message
+            and not self._tray_hint_shown
+            and not self._launcher_settings().get("tray_hint_shown", False)
+        ):
+            self._tray_hint_shown = True
+            self.controller.set_launcher_setting("tray_hint_shown", True)
+            self.tray_icon.showMessage(
+                tr("tray.message.hidden.title"),
+                tr("tray.message.hidden.body"),
+                QSystemTrayIcon.MessageIcon.Information,
+                4000,
+            )
+
+    def _toggle_from_hotkey(self) -> None:
+        if (
+            self.isVisible()
+            and not self.isMinimized()
+            and self.isActiveWindow()
+        ):
+            self._hide_to_tray()
+        else:
+            self._show_window()
+
+    def _should_hide_instead_of_close(self) -> bool:
+        if self._quitting or self.tray_icon is None:
+            return False
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return False
+        return bool(self._launcher_settings().get("close_to_tray", False))
+
+    def _apply_global_hotkey(self) -> bool:
+        want = bool(self._launcher_settings().get("global_hotkey", True))
+        if not self._manage_system or not want:
+            self._unregister_hotkey()
+            return True
+        if self._hotkey_filter is not None and self._hotkey_filter.registered:
+            return True
+        application = QApplication.instance()
+        if application is None:
+            return False
+        filter_ = hotkey.GlobalHotkey(self._toggle_from_hotkey)
+        application.installNativeEventFilter(filter_)
+        if filter_.register():
+            self._hotkey_filter = filter_
+            return True
+        application.removeNativeEventFilter(filter_)
+        if not self._hotkey_failed_logged:
+            self._hotkey_failed_logged = True
+            self._log(tr("app.log.error.global_hotkey"))
+        return False
+
+    def _unregister_hotkey(self) -> None:
+        filter_ = self._hotkey_filter
+        if filter_ is None:
+            return
+        application = QApplication.instance()
+        if application is not None:
+            try:
+                application.removeNativeEventFilter(filter_)
+            except Exception:
+                pass
+        filter_.unregister()
+        self._hotkey_filter = None
+
+    def _shutdown_launcher(self) -> None:
+        self._unregister_hotkey()
+        if self.tray_icon is not None:
+            self.tray_icon.hide()
+
+    def _quit_application(self) -> None:
+        self._quitting = True
+        self._shutdown_launcher()
+        self.close()
+        application = QApplication.instance()
+        if application is not None:
+            application.quit()
+
+    def _on_launcher_setting_changed(
+        self,
+        key: str,
+        value: bool,
+        dialog: SettingsDialog | None = None,
+    ) -> None:
+        previous = bool(
+            self._launcher_settings().get(
+                key, LAUNCHER_DEFAULTS.get(key, False)
+            )
+        )
+        if not self.controller.set_launcher_setting(key, value):
+            self._log(tr("app.log.error.save_setting", key=key))
+            if dialog is not None:
+                dialog.set_launcher_switch(key, previous)
+            return
+        if key == "global_hotkey":
+            if self._manage_system and value:
+                if not self._apply_global_hotkey():
+                    self.controller.set_launcher_setting(key, previous)
+                    if dialog is not None:
+                        dialog.set_launcher_switch(key, previous)
+            else:
+                self._apply_global_hotkey()
+        elif key == "autostart" and self._manage_system:
+            if not autostart.set_registered(value):
+                self.controller.set_launcher_setting(key, previous)
+                if dialog is not None:
+                    dialog.set_launcher_switch(key, previous)
+                self._log(tr("app.log.error.autostart"))
 
     # ---------------------------------------------------- события контроллера
 
@@ -8500,6 +8914,8 @@ class App(QMainWindow):
             self.profile_add_button = add_button
         apply_pointing_cursors(self.profiles_plaque)
         self.profiles_plaque.updateGeometry()
+        if getattr(self, "tray_icon", None) is not None:
+            self._rebuild_tray_menu()
 
     def _on_create_profile(self) -> None:
         self._open_profile_editor(None)
@@ -10080,15 +10496,22 @@ class App(QMainWindow):
         dialog.exec()
 
     def _on_settings(self) -> None:
+        self._refresh_autostart_from_system()
         dialog = SettingsDialog(
             self.controller.ui_settings(),
             self,
             security=self.controller.security_settings(),
             scan_sources=self._scan_sources(),
+            launcher=self._launcher_settings(),
         )
         dialog.setting_changed.connect(self._on_setting_changed)
         dialog.security_setting_changed.connect(
             self._on_security_setting_changed
+        )
+        dialog.launcher_setting_changed.connect(
+            lambda key, value, d=dialog: self._on_launcher_setting_changed(
+                key, value, d
+            )
         )
         dialog.scan_source_changed.connect(
             lambda key, value, d=dialog: self._on_scan_source_changed(
@@ -10468,10 +10891,7 @@ class App(QMainWindow):
         if not self.controller.set_ui_setting("geometry", geometry):
             LOG.warning(tr("app.log.error.geometry"))
 
-    def closeEvent(self, event: QCloseEvent) -> None:
-        application = QApplication.instance()
-        if application is not None:
-            application.removeEventFilter(self)
+    def _flush_pending_ui_state(self) -> None:
         if self._column_save_timer.isActive():
             self._column_save_timer.stop()
             self._save_column_widths()
@@ -10491,6 +10911,18 @@ class App(QMainWindow):
             flush()
         else:
             self.controller.save_settings()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._should_hide_instead_of_close():
+            event.ignore()
+            self._hide_to_tray(show_message=True)
+            return
+        self._quitting = True
+        self._shutdown_launcher()
+        application = QApplication.instance()
+        if application is not None:
+            application.removeEventFilter(self)
+        self._flush_pending_ui_state()
         super().closeEvent(event)
 
 
@@ -10682,6 +11114,7 @@ def refresh_texts() -> None:
         ("Ctrl+A", tr("hotkeys.select_all")),
         ("F1", tr("hotkeys.help")),
         ("Ctrl+,", tr("hotkeys.settings")),
+        ("Ctrl+Alt+Space", tr("hotkeys.global_toggle")),
         ("Ctrl+L", tr("hotkeys.locked")),
         ("Ctrl+H", tr("hotkeys.hidden")),
         ("Ctrl+Shift+A", tr("hotkeys.admin")),

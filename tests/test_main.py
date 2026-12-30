@@ -61,6 +61,32 @@ class UiArgumentTest(unittest.TestCase):
         self.assertFalse(is_profile_run(["--profiles"]))
 
 
+class SingleInstanceMainTest(unittest.TestCase):
+    def test_second_instance_exits_without_starting_controller(self) -> None:
+        class RejectedInstance:
+            def __init__(self) -> None:
+                self.acquire_calls = 0
+                self.release_calls = 0
+
+            def acquire(self) -> bool:
+                self.acquire_calls += 1
+                return False
+
+            def release(self) -> None:
+                self.release_calls += 1
+
+        instance = RejectedInstance()
+        with (
+            patch.object(main_module, "configure_logging"),
+            patch.object(
+                main_module, "SingleInstance", return_value=instance
+            ),
+        ):
+            main_module.main(["--ui", "qt"])
+        self.assertEqual(instance.acquire_calls, 1)
+        self.assertEqual(instance.release_calls, 0)
+
+
 class FreshEnvironmentTest(unittest.TestCase):
     def test_fresh_paths_are_isolated_and_restored(self) -> None:
         import i18n
@@ -103,7 +129,8 @@ class FreshEnvironmentTest(unittest.TestCase):
     def test_main_fresh_starts_with_defaults_in_temp_directory(self) -> None:
         captured: dict[str, object] = {}
 
-        def fake_run_qt(controller) -> None:
+        def fake_run_qt(controller, *, manage_system: bool = True) -> None:
+            captured["manage_system"] = manage_system
             captured["settings_path"] = controller.settings_path
             captured["apps_path"] = controller.apps_path
             captured["cache_path"] = discovery.CACHE_PATH
@@ -138,6 +165,7 @@ class FreshEnvironmentTest(unittest.TestCase):
         self.assertEqual(captured["profiles"], [])
         self.assertEqual(captured["selected"], set())
         self.assertTrue(captured["first_run"])
+        self.assertFalse(captured["manage_system"])
         self.assertEqual(
             captured["scan_sources"],
             {
@@ -149,7 +177,7 @@ class FreshEnvironmentTest(unittest.TestCase):
         )
         default_ui = captured["ui"]
         assert isinstance(default_ui, dict)
-        self.assertFalse(default_ui["show_path"])
+        self.assertTrue(default_ui["show_path"])
         self.assertTrue(default_ui["show_checkboxes"])
         self.assertTrue(default_ui["column_widths_custom"])
         self.assertEqual(

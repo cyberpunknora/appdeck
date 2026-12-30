@@ -73,6 +73,7 @@ DEFAULT_PROFILE_CLOSE_MODE = storage.DEFAULT_PROFILE_CLOSE_MODE
 # (gui_qt) берёт их отсюда, не импортируя storage напрямую.
 COLUMN_WIDTH_DEFAULTS = storage.COLUMN_WIDTH_DEFAULTS
 DIALOG_SIZE_DEFAULTS = storage.DIALOG_SIZE_DEFAULTS
+LAUNCHER_DEFAULTS = storage.LAUNCHER_DEFAULTS
 LANGUAGE_KEYS = storage.LANGUAGE_KEYS
 SCAN_SOURCE_DEFAULTS = storage.SCAN_SOURCE_DEFAULTS
 THEME_KEYS = storage.THEME_KEYS
@@ -2259,6 +2260,26 @@ class AppController:
                 )
             self._emit("log", message)
         return saved
+
+    def launcher_settings(self) -> dict[str, bool]:
+        """Настройки режима лаунчера (трей, автозапуск, горячая клавиша)."""
+
+        with self._lock:
+            return storage.normalize_launcher(self.settings.get("launcher"))
+
+    def set_launcher_setting(self, key: str, value: Any) -> bool:
+        """Изменить настройку лаунчера и сохранить settings.json."""
+
+        if key not in storage.LAUNCHER_DEFAULTS:
+            return False
+        if type(value) is not bool:
+            return False
+        with self._lock:
+            raw = self.settings.get("launcher")
+            launcher = dict(raw) if isinstance(raw, dict) else {}
+            launcher[key] = value
+            self.settings["launcher"] = launcher
+        return self._persist_settings()
 
     def needs_warning(self) -> bool:
         """Показывать ли предупреждение о закрытии невыбранных приложений."""

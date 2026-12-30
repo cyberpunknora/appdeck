@@ -20,7 +20,7 @@ BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = BASE_DIR / "settings.json"
 APPS_CONFIG_PATH = BASE_DIR / "apps.json"
 
-SETTINGS_SCHEMA_VERSION = 10
+SETTINGS_SCHEMA_VERSION = 11
 
 # Ширины колонок: стандартизированные значения (кратны 10 px), снятые с
 # ручной настройки; пользователь может менять каждую
@@ -115,6 +115,17 @@ ACCENT_KEYS: tuple[str, ...] = ("mono", "copper", "brass", "plum", "sage")
 # PROTECTED_PROCESSES).
 SECURITY_DEFAULTS: dict[str, Any] = {
     "allow_close_system_protected": False,
+}
+
+# Режим лаунчера (шаг 18.5a): трей, свёрнутый старт, автозагрузка и
+# глобальная клавиша. Закрытие в трей по умолчанию выключено: обычный
+# крестик закрывает приложение, пока пользователь не включит настройку.
+LAUNCHER_DEFAULTS: dict[str, bool] = {
+    "close_to_tray": False,
+    "start_minimized": False,
+    "autostart": False,
+    "global_hotkey": True,
+    "tray_hint_shown": False,
 }
 
 # Источники автопоиска приложений. Ключи совпадают с
@@ -561,6 +572,18 @@ def normalize_security(value: Any) -> dict[str, Any]:
     return result
 
 
+def normalize_launcher(value: Any) -> dict[str, bool]:
+    """Настройки лаунчера: известные булевы ключи, иначе умолчания."""
+
+    result = dict(LAUNCHER_DEFAULTS)
+    if not isinstance(value, dict):
+        return result
+    for key, default in LAUNCHER_DEFAULTS.items():
+        item = value.get(key, default)
+        result[key] = item if type(item) is bool else default
+    return result
+
+
 def normalize_scan_sources(value: Any) -> dict[str, bool]:
     """Источники сканирования: известные булевы ключи, по умолчанию всё включено."""
 
@@ -669,6 +692,7 @@ def normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     )
     normalized["profiles"] = normalize_profiles(normalized.get("profiles"))
     normalized["security"] = normalize_security(normalized.get("security"))
+    normalized["launcher"] = normalize_launcher(normalized.get("launcher"))
     normalized["scan_sources"] = normalize_scan_sources(
         normalized.get("scan_sources")
     )

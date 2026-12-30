@@ -204,6 +204,13 @@ class FakeController:
         self.profile_runs: list[str] = []
         self.profile_plan: PlanOverview | None = None
         self._profile_counter = 0
+        self.launcher: dict[str, bool] = {
+            "close_to_tray": False,
+            "start_minimized": False,
+            "autostart": False,
+            "global_hotkey": True,
+            "tray_hint_shown": False,
+        }
         self.prefill_result = False
         self.load_calls: list[bool] = []
         self.busy_reason = ""
@@ -593,6 +600,16 @@ class FakeController:
         if key not in self.security or type(value) is not bool:
             return False
         self.security[key] = value
+        self.saved += 1
+        return True
+
+    def launcher_settings(self) -> dict[str, bool]:
+        return dict(self.launcher)
+
+    def set_launcher_setting(self, key: str, value: Any) -> bool:
+        if key not in self.launcher or type(value) is not bool:
+            return False
+        self.launcher[key] = value
         self.saved += 1
         return True
 
@@ -9453,6 +9470,270 @@ class HotkeysTest(QtTestCase):
             )
         help_exec.assert_not_called()
         settings_exec.assert_not_called()
+
+
+class LauncherTrayTest(QtTestCase):
+    """18.5a: трей, его меню, закрытие в трей и настройки лаунчера."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.application = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.controller = FakeController(APPS)
+        self.window: App | None = None
+
+    def tearDown(self) -> None:
+        if self.window is not None:
+            self.window._quitting = True
+            self.window.close()
+            self.window.deleteLater()
+        self.application.processEvents()
+
+    def _create_window(
+        self, *, tray: bool = True, manage_system: bool = False
+    ) -> App:
+        with patch(
+            "gui_qt.QSystemTrayIcon.isSystemTrayAvailable",
+            return_value=tray,
+        ):
+            window = App(self.controller, manage_system=manage_system)
+        self.window = window
+        return window
+
+    def test_tray_menu_matches_requested_layout_and_runs_profile(self) -> None:
+        profile = self.controller.save_profile("Игры", ["one"])
+        assert profile is not None
+        window = self._create_window()
+        self.assertIsNotNone(window.tray_icon)
+        assert window.tray_icon is not None
+        self.assertFalse(window.tray_icon.icon().isNull())
+
+        menu = window._tray_menu
+        assert menu is not None
+        texts = [
+            action.text()
+            for action in menu.actions()
+            if not action.isSeparator()
+        ]
+        self.assertEqual(
+            texts,
+            [
+                "Открыть",
+                "Профили",
+                "Настройки",
+                "Справка",
+                "Сообщить об ошибке",
+                "Выход",
+            ],
+        )
+        separators = [
+            index
+            for index, action in enumerate(menu.actions())
+            if action.isSeparator()
+        ]
+        self.assertEqual(separators, [1, 3, 5, 8])
+
+        profiles_menu = window._tray_profiles_menu
+        assert profiles_menu is not None
+        profile_actions = [
+            action
+            for action in profiles_menu.actions()
+            if not action.isSeparator()
+        ]
+        self.assertEqual([action.text() for action in profile_actions], ["Игры"])
+        self.assertFalse(profile_actions[0].icon().isNull())
+        profile_actions[0].trigger()
+        self.application.processEvents()
+        self.assertEqual(self.controller.profile_runs, [profile.id])
+
+        self.controller.profiles = []
+        window._populate_tray_profiles(profiles_menu)
+        empty = profiles_menu.actions()[0]
+        self.assertEqual(empty.text(), "Нет профилей")
+        self.assertFalse(empty.isEnabled())
+
+    def test_open_hide_action_toggles_window(self) -> None:
+        window = self._create_window()
+        window.show()
+        self.application.processEvents()
+        action = window._tray_open_action
+        assert action is not None
+        self.assertEqual(action.text(), "Свернуть")
+
+        action.trigger()
+        self.application.processEvents()
+        self.assertFalse(window.isVisible())
+        self.assertEqual(action.text(), "Открыть")
+
+        action.trigger()
+        self.application.processEvents()
+        self.assertTrue(window.isVisible())
+        self.assertEqual(action.text(), "Свернуть")
+
+    def test_close_to_tray_hides_window_and_shows_hint_once(self) -> None:
+        self.controller.launcher["close_to_tray"] = True
+        with patch(
+            "gui_qt.QSystemTrayIcon.isSystemTrayAvailable",
+            return_value=True,
+        ):
+            window = self._create_window()
+            window.show()
+            self.application.processEvents()
+            assert window.tray_icon is not None
+            with patch.object(window.tray_icon, "showMessage") as message:
+                window.close()
+                self.application.processEvents()
+                self.assertFalse(window.isVisible())
+                self.assertTrue(window._tray_hint_shown)
+                self.assertTrue(self.controller.launcher["tray_hint_shown"])
+                message.assert_called_once()
+                window._show_window()
+                self.application.processEvents()
+                self.assertTrue(window.isVisible())
+                self.assertFalse(window.isMinimized())
+                window.close()
+                self.application.processEvents()
+                self.assertFalse(window.isVisible())
+                message.assert_called_once()
+
+    def test_tray_hint_is_not_shown_in_next_session(self) -> None:
+        self.controller.launcher["close_to_tray"] = True
+        self.controller.launcher["tray_hint_shown"] = True
+        with patch(
+            "gui_qt.QSystemTrayIcon.isSystemTrayAvailable",
+            return_value=True,
+        ):
+            window = self._create_window()
+            window.show()
+            self.application.processEvents()
+            assert window.tray_icon is not None
+            with patch.object(window.tray_icon, "showMessage") as message:
+                window.close()
+                self.application.processEvents()
+                self.assertFalse(window.isVisible())
+                message.assert_not_called()
+
+    def test_without_tray_close_works_and_start_minimized_is_off(self) -> None:
+        self.controller.launcher["close_to_tray"] = True
+        self.controller.launcher["start_minimized"] = True
+        window = self._create_window(tray=False)
+        self.assertIsNone(window.tray_icon)
+        self.assertFalse(window.starts_minimized)
+        window.show()
+        self.application.processEvents()
+        window.close()
+        self.application.processEvents()
+        self.assertTrue(window._quitting)
+        self.assertFalse(window.isVisible())
+
+    def test_start_minimized_requires_tray(self) -> None:
+        self.controller.launcher["start_minimized"] = True
+        window = self._create_window()
+        self.assertTrue(window.starts_minimized)
+
+    def test_settings_launcher_switches_emit_and_revert_on_failure(self) -> None:
+        self.controller.launcher["close_to_tray"] = True
+        self.controller.launcher["global_hotkey"] = False
+        with patch(
+            "gui_qt.autostart.sync_registered", return_value=True
+        ):
+            window = self._create_window(tray=False, manage_system=True)
+        dialog = SettingsDialog(
+            self.controller.ui_settings(),
+            window,
+            launcher=self.controller.launcher_settings(),
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.assertTrue(dialog.close_to_tray_checkbox.isChecked())
+        self.assertFalse(dialog.global_hotkey_checkbox.isChecked())
+
+        events: list[tuple[str, bool]] = []
+        dialog.launcher_setting_changed.connect(
+            lambda key, value: events.append((key, value))
+        )
+        dialog.close_to_tray_checkbox.setChecked(False)
+        self.assertEqual(events, [("close_to_tray", False)])
+
+        window._on_launcher_setting_changed(
+            "start_minimized", True, dialog
+        )
+        self.assertTrue(self.controller.launcher["start_minimized"])
+        self.assertEqual(self.controller.saved, 1)
+
+        with patch(
+            "gui_qt.autostart.set_registered", return_value=False
+        ) as setter:
+            window._on_launcher_setting_changed("autostart", True, dialog)
+        setter.assert_called_once_with(True)
+        self.assertFalse(self.controller.launcher["autostart"])
+        with patch(
+            "gui_qt.autostart.set_registered", return_value=True
+        ) as setter:
+            dialog.autostart_checkbox.setChecked(True)
+            window._on_launcher_setting_changed(
+                "autostart", True, dialog
+            )
+        setter.assert_called_once_with(True)
+        self.assertTrue(self.controller.launcher["autostart"])
+
+        with (
+            patch(
+                "hotkey.register_global_hotkey", return_value=False
+            ),
+            patch("hotkey.unregister_global_hotkey", return_value=True),
+        ):
+            window._on_launcher_setting_changed(
+                "global_hotkey", True, dialog
+            )
+        self.assertFalse(self.controller.launcher["global_hotkey"])
+        self.assertFalse(dialog.global_hotkey_checkbox.isChecked())
+
+        with (
+            patch("hotkey.register_global_hotkey", return_value=True),
+            patch("hotkey.unregister_global_hotkey", return_value=True),
+        ):
+            window._on_launcher_setting_changed(
+                "global_hotkey", True, dialog
+            )
+            self.assertTrue(self.controller.launcher["global_hotkey"])
+            self.assertIsNotNone(window._hotkey_filter)
+            window._on_launcher_setting_changed(
+                "global_hotkey", False, dialog
+            )
+        self.assertFalse(self.controller.launcher["global_hotkey"])
+        self.assertIsNone(window._hotkey_filter)
+
+    def test_startup_respects_task_manager_disabled_autostart(self) -> None:
+        self.controller.launcher["autostart"] = True
+        self.controller.launcher["global_hotkey"] = False
+        with (
+            patch("gui_qt.autostart.is_startup_disabled", return_value=True),
+            patch(
+                "gui_qt.autostart.sync_registered", return_value=True
+            ) as sync,
+        ):
+            self._create_window(tray=False, manage_system=True)
+        self.assertFalse(self.controller.launcher["autostart"])
+        sync.assert_called_once_with(False)
+
+    def test_opening_settings_syncs_autostart_with_task_manager(self) -> None:
+        self.controller.launcher["global_hotkey"] = False
+        with patch(
+            "gui_qt.autostart.sync_registered", return_value=True
+        ):
+            window = self._create_window(tray=False, manage_system=True)
+        with (
+            patch("gui_qt.autostart.is_enabled", return_value=True),
+            patch("gui_qt.SettingsDialog") as dialog_class,
+        ):
+            dialog_class.return_value.exec.return_value = 0
+            window._on_settings()
+        self.assertTrue(self.controller.launcher["autostart"])
+
+        with patch("gui_qt.autostart.is_enabled", return_value=False):
+            window._refresh_autostart_from_system()
+        self.assertFalse(self.controller.launcher["autostart"])
 
 
 class LocalizationTest(QtTestCase):

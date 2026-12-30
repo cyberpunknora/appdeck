@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import perf
 from elevation import elevated_close_main
+from single_instance import SingleInstance
 
 if TYPE_CHECKING:
     from controller import AppController
@@ -171,7 +172,7 @@ def first_run_sources(
     }
 
 
-def run_qt(controller: AppController) -> None:
+def run_qt(controller: AppController, *, manage_system: bool = True) -> None:
     started = perf.now()
     from PySide6.QtWidgets import QApplication
 
@@ -200,10 +201,11 @@ def run_qt(controller: AppController) -> None:
         configure_language(controller)
         gui_qt.refresh_texts()
     started = perf.now()
-    window = gui_qt.App(controller)
+    window = gui_qt.App(controller, manage_system=manage_system)
     perf.measure("window_init", started)
     started = perf.now()
-    window.show()
+    if not window.starts_minimized:
+        window.show()
     perf.measure("window_show", started)
     application.exec()
 
@@ -222,43 +224,54 @@ def main(argv: list[str] | None = None) -> None:
         perf.enable()
         perf.mark("start")
 
-    started = perf.now()
-    from controller import AppController
-
-    perf.measure("import_controller", started)
     configure_logging()
-    if fresh:
-        # Временный профиль: пустые settings.json и apps.json, без кэша —
-        # первый запуск с чистого листа, реальные файлы пользователя не
-        # читаются и не меняются.
-        with tempfile.TemporaryDirectory(
-            prefix="app-opener-fresh-"
-        ) as directory:
-            with fresh_environment(Path(directory)) as fresh_dir:
-                controller = AppController(
-                    settings_path=fresh_dir / "settings.json",
-                    apps_path=fresh_dir / "apps.json",
-                    deferred_saves=ui == "qt",
-                )
-                try:
-                    if ui == "qt":
-                        run_qt(controller)
-                    else:
-                        run_tk(controller)
-                finally:
-                    controller.flush_settings()
-                    controller.stop_settings_writer()
-        return
+    instance: SingleInstance | None = None
+    if not fresh:
+        instance = SingleInstance()
+        if not instance.acquire():
+            LOG.info(tr("app.log.single_instance"))
+            return
 
-    controller = AppController(deferred_saves=ui == "qt")
     try:
-        if ui == "qt":
-            run_qt(controller)
-        else:
-            run_tk(controller)
+        started = perf.now()
+        from controller import AppController
+
+        perf.measure("import_controller", started)
+        if fresh:
+            # Временный профиль: пустые settings.json и apps.json, без кэша —
+            # первый запуск с чистого листа, реальные файлы пользователя не
+            # читаются и не меняются.
+            with tempfile.TemporaryDirectory(
+                prefix="app-opener-fresh-"
+            ) as directory:
+                with fresh_environment(Path(directory)) as fresh_dir:
+                    controller = AppController(
+                        settings_path=fresh_dir / "settings.json",
+                        apps_path=fresh_dir / "apps.json",
+                        deferred_saves=ui == "qt",
+                    )
+                    try:
+                        if ui == "qt":
+                            run_qt(controller, manage_system=False)
+                        else:
+                            run_tk(controller)
+                    finally:
+                        controller.flush_settings()
+                        controller.stop_settings_writer()
+            return
+
+        controller = AppController(deferred_saves=ui == "qt")
+        try:
+            if ui == "qt":
+                run_qt(controller)
+            else:
+                run_tk(controller)
+        finally:
+            controller.flush_settings()
+            controller.stop_settings_writer()
     finally:
-        controller.flush_settings()
-        controller.stop_settings_writer()
+        if instance is not None:
+            instance.release()
 
 
 if __name__ == "__main__":

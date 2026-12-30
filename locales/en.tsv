@@ -562,7 +562,7 @@ dialog.settings.tab.hotkeys	Keyboard shortcuts
 dialog.settings.tab.tray	Tray and notifications
 dialog.settings.tab.about	About
 dialog.settings.tray.heading	Tray and notifications
-dialog.settings.tray.hint	Minimizing to the tray and notifications are coming soon.
+dialog.settings.tray.hint	Close to tray, start minimized, autostart, and the global hotkey Ctrl+Alt+Space.
 dialog.settings.about.heading	App Opener
 dialog.settings.about.version	Version 1.0
 dialog.settings.about.description	Shows installed applications, launches and closes only selected ones, and supports profiles and app protection.
@@ -577,7 +577,7 @@ dialog.help.topic.profiles.body	A profile is a set of applications to launch plu
 dialog.help.topic.security.title	Process protection
 dialog.help.topic.security.body	App Opener closes only applications from its own list. The app itself and critical system processes are always protected.\n\nRow protection\nThe Protect from closing item prevents closing an application in the main table; toggle it in the menu or with Ctrl+L. Profiles ignore this protection.\n\nSystem protection\nCommand Prompt, PowerShell, Windows Terminal, system tools and some service programs are not closed by default, but they remain visible in the list and can be launched.\n\nRemoving protection\nIn settings, on the Protection tab, you can allow closing system tools and consoles — confirmation is required. App Opener itself always stays protected.\n\nHidden applications\nHidden applications do not take part in bulk START and STOP until selected explicitly, for example by a profile.
 dialog.help.topic.settings.title	Settings and appearance
-dialog.help.topic.settings.body	Settings open with the gear button or Ctrl+, and are split into tabs.\n\nTabs\n• General — language, Path and Selection columns.\n• Appearance — theme and accent.\n• Finding apps — where to look for applications.\n• Protection — system tools and console protection.\n• Tray and notifications — coming soon.\n• About — application info.\n\nAppearance\nTheme and accent apply immediately. Five accents: Mono, Copper, Brass, Plum, Sage; the light theme is warm, the dark theme is almost black.\n\nFinding apps\nApplications are searched in the Start menu, desktop and taskbar, among installed programs, in Microsoft Store and in portable folders. Manually added applications always stay in the list; source changes apply on the next list refresh.\n\nReset appearance\nThe Reset appearance button returns column widths, window size, filter panel state and dialog sizes to defaults; applications, profiles and statuses stay unchanged.
+dialog.help.topic.settings.body	Settings open with the gear button or Ctrl+, and are split into tabs.\n\nTabs\n• General — language, Path and Selection columns.\n• Appearance — theme and accent.\n• Finding apps — where to look for applications.\n• Protection — system tools and console protection.\n• Tray and notifications — tray mode, start with Windows, and the global Ctrl+Alt+Space hotkey.\n• About — application info.\n\nAppearance\nTheme and accent apply immediately. Five accents: Mono, Copper, Brass, Plum, Sage; the light theme is warm, the dark theme is almost black.\n\nFinding apps\nApplications are searched in the Start menu, desktop and taskbar, among installed programs, in Microsoft Store and in portable folders. Manually added applications always stay in the list; source changes apply on the next list refresh.\n\nReset appearance\nThe Reset appearance button returns column widths, window size, filter panel state and dialog sizes to defaults; applications, profiles and statuses stay unchanged.
 dialog.help.topic.hotkeys.title	Keyboard shortcuts
 app.details.log.clear	Clear
 app.bug.tooltip	Report a bug
@@ -616,3 +616,25 @@ dialog.report.freeform.label	Your message
 dialog.report.freeform.placeholder.feature	Describe your idea…
 dialog.report.freeform.placeholder.other	Describe what you want to share…
 dialog.report.error.message	Enter a message.
+hotkeys.global_toggle	Show or hide the window from anywhere
+dialog.settings.close_to_tray	Close the window to the tray
+dialog.settings.close_to_tray.hint	The close button hides the window to the tray while the app keeps running. Use the tray menu to exit.
+dialog.settings.start_minimized	Start minimized to tray
+dialog.settings.start_minimized.hint	The window stays hidden at startup; open it from the tray or with Ctrl+Alt+Space.
+dialog.settings.autostart	Start with Windows
+dialog.settings.autostart.hint	Adds App Opener to the current user's startup items (HKCU registry).
+dialog.settings.global_hotkey	Global hotkey Ctrl+Alt+Space
+dialog.settings.global_hotkey.hint	Shows or hides the window from any application. If another program uses the combination, it will not be registered.
+tray.menu.open	Open
+tray.menu.hide	Hide
+tray.menu.profiles	Profiles
+tray.menu.profiles_empty	No profiles
+tray.menu.settings	Settings
+tray.menu.help	Help
+tray.menu.report	Report a bug
+tray.menu.exit	Exit
+tray.message.hidden.title	App Opener is minimized to the tray
+tray.message.hidden.body	The app keeps running. Click the tray icon or press Ctrl+Alt+Space to open the window.
+app.log.error.autostart	Could not change autostart
+app.log.error.global_hotkey	Could not register the global hotkey Ctrl+Alt+Space
+app.log.single_instance	App Opener is already running
