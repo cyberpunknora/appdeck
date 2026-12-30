@@ -4159,7 +4159,7 @@ class CheckableTable(QTableView):
         self._column_save_timer.timeout.connect(self._save_column_widths)
         self.setObjectName(self.object_name)
         self.setMouseTracking(True)
-        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+        self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setAlternatingRowColors(False)
@@ -4534,11 +4534,6 @@ class CheckableTable(QTableView):
         position = event.position().toPoint()
         index = self.indexAt(position)
         self.app_delegate.set_hover(index.row() if index.isValid() else -1)
-        self.viewport().setCursor(
-            Qt.CursorShape.PointingHandCursor
-            if index.isValid()
-            else Qt.CursorShape.ArrowCursor
-        )
         if (
             self._drag_active
             and event.buttons() & Qt.MouseButton.LeftButton
@@ -4622,7 +4617,6 @@ class CheckableTable(QTableView):
 
     def leaveEvent(self, event: Any) -> None:
         self.app_delegate.set_hover(-1)
-        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
         super().leaveEvent(event)
 
     def mousePressEvent(self, event: Any) -> None:
@@ -6703,7 +6697,7 @@ class AppTableView(QTableView):
         super().__init__(parent)
         self.setMouseTracking(True)
         self._hover_blocked = False
-        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+        self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
         header = CenteredCheckHeader(Qt.Orientation.Horizontal, self)
         header.check_column = COLUMN_CHECK
         self.setHorizontalHeader(header)
@@ -6828,7 +6822,6 @@ class AppTableView(QTableView):
         self._hover_blocked = blocked
         if blocked:
             self.app_delegate.set_hover(-1, None)
-            self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
             QToolTip.hideText()
 
     def update_hover_at(self, position: QPoint) -> None:
@@ -6836,7 +6829,6 @@ class AppTableView(QTableView):
 
         if self._hover_blocked:
             self.app_delegate.set_hover(-1, None)
-            self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
             return
         index, action = self._index_action(position)
         self.app_delegate.set_hover(
@@ -6850,11 +6842,6 @@ class AppTableView(QTableView):
             return
         position = event.position().toPoint()
         self.update_hover_at(position)
-        self.viewport().setCursor(
-            Qt.CursorShape.PointingHandCursor
-            if self.indexAt(position).isValid()
-            else Qt.CursorShape.ArrowCursor
-        )
         if (
             self._drag_active
             and event.buttons() & Qt.MouseButton.LeftButton
@@ -6956,7 +6943,6 @@ class AppTableView(QTableView):
 
     def leaveEvent(self, event: Any) -> None:
         self.app_delegate.set_hover(-1, None)
-        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
         super().leaveEvent(event)
 
     def _on_context_menu(self, position: QPoint) -> None:

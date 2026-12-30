@@ -8780,7 +8780,7 @@ class S4aComponentsTest(QtTestCase):
                 dialog.close()
                 dialog.deleteLater()
 
-    def test_pointing_cursor_on_rows_capsules_and_buttons(self) -> None:
+    def test_ibeam_cursor_in_tables_and_pointing_cursor_on_controls(self) -> None:
         window = self.make_window()
         picker = self.make_picker()
         editor = ProfileEditorDialog(APPS)
@@ -8800,17 +8800,16 @@ class S4aComponentsTest(QtTestCase):
             window.show()
             self.application.processEvents()
             pointer = Qt.CursorShape.PointingHandCursor
-            arrow = Qt.CursorShape.ArrowCursor
             ibeam = Qt.CursorShape.IBeamCursor
 
             def check_table_cursor(table: Any, column: int) -> None:
                 self.assertEqual(
-                    table.viewport().cursor().shape(), arrow
+                    table.viewport().cursor().shape(), ibeam
                 )
                 rect = table.visualRect(table.model().index(0, column))
                 move_over(table, rect.center())
                 self.assertEqual(
-                    table.viewport().cursor().shape(), pointer
+                    table.viewport().cursor().shape(), ibeam
                 )
                 empty = QPoint(
                     table.viewport().width() // 2,
@@ -8818,7 +8817,7 @@ class S4aComponentsTest(QtTestCase):
                 )
                 move_over(table, empty)
                 self.assertEqual(
-                    table.viewport().cursor().shape(), arrow
+                    table.viewport().cursor().shape(), ibeam
                 )
 
             check_table_cursor(window.table, COLUMN_NAME)

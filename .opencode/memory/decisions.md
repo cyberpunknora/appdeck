@@ -450,6 +450,9 @@
 ## 2026-12-30 — закрытие журнала перед удалением --fresh
 - При выходе `--fresh` `TemporaryDirectory` не мог удалить временную папку из-за открытого `FileHandler` на `app.log` (`PermissionError WinError 32`), и исключение всплывало диалогом ошибки при закрытии. `main.close_logging()` вызывает `logging.shutdown()`, снимает и закрывает обработчики root-логгера в `finally` `_run_fresh` (до удаления temp) и в `finally` обычного `main`.
 
+## 2026-12-30 — курсор IBeam во всех таблицах
+- `AppTableView` и `CheckableTable` (главная таблица, пикер профиля, «Из запущенных») держат `IBeamCursor` на viewport постоянно; динамическая смена на `PointingHandCursor`/`ArrowCursor` в `mouseMoveEvent`, `leaveEvent`, `set_hover_blocked` убрана. Кнопки/капсулы/комбобоксы по-прежнему с курсором-пальцем.
+
 ## Устарело (не использовать)
 - Группы, `GroupHeader`, `collapsed_groups`, `group_apps`, `GROUP_ROLE` → плоский список и чипы (15.5a/b).
 - Правая колонка «Проверка/Журнал», `body_splitter`, `side_splitter`, `show_plan`, `show_log`, старые ключи сплиттеров → нижняя панель `detailsPanel` (15.5a).
