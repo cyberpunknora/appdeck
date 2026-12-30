@@ -1,0 +1,41 @@
+name: Предложить идею
+description: Новая возможность или улучшение
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу это решает?
+      description: Опишите ситуацию, в которой текущего поведения не хватает.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Альтернативы
+      description: Какие ещё варианты вы рассматривали?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Область
+      options:
+        - Интерфейс и дизайн
+        - Поиск и фильтры
+        - Профили
+        - Защита процессов
+        - Трей, автозагрузка, горячие клавиши
+        - Локализация
+        - Другое
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверки
+      options:
+        - label: Я искал похожие предложения и не нашёл совпадений
+          required: true

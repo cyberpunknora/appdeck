@@ -9,6 +9,18 @@ applications.
 
 Interface in Russian, English and Chinese, dark and light themes, five accents.
 
+## Screenshots
+
+| Dark theme | Light theme |
+| --- | --- |
+| ![Main window, dark theme](docs/screenshots/main-dark.png) | ![Main window, light theme](docs/screenshots/main-light.png) |
+
+![Settings](docs/screenshots/settings.png)
+
+![Profile editor](docs/screenshots/profile-editor.png)
+
+![Tray menu](docs/screenshots/tray-menu.png)
+
 ## Features
 
 - **Application list.** Automatic search across Start menu, desktop and
@@ -157,8 +169,11 @@ The icon and exe are built into `dist\AppDeck` (`--onedir`):
 ```
 
 The script rebuilds locales, the icon from `tools/build_icon.py`, then runs
-PyInstaller with `AppDeck.spec`. Release artifacts and checklist are described
-in [docs/RELEASE.md](docs/RELEASE.md).
+PyInstaller with `AppDeck.spec`. The full release set (exe, Inno Setup installer,
+portable zip and `SHA256SUMS.txt` in `dist\release`) is built by
+`.\tools\build_release.ps1 -Clean`; the installer requires Inno Setup 6.
+Release artifacts and checklist are described in
+[docs/RELEASE.md](docs/RELEASE.md).
 
 ## Development and tests
 

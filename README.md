@@ -9,6 +9,18 @@ Windows-утилита на Python, которая собирает устано
 
 Интерфейс на русском, английском и китайском, тёмная и светлая темы, пять акцентов.
 
+## Скриншоты
+
+| Тёмная тема | Светлая тема |
+| --- | --- |
+| ![Главное окно, тёмная тема](docs/screenshots/main-dark.png) | ![Главное окно, светлая тема](docs/screenshots/main-light.png) |
+
+![Настройки](docs/screenshots/settings.png)
+
+![Редактор профиля](docs/screenshots/profile-editor.png)
+
+![Меню трея](docs/screenshots/tray-menu.png)
+
 ## Возможности
 
 - **Список приложений.** Автопоиск по ярлыкам меню «Пуск», рабочего стола и
@@ -158,8 +170,11 @@ py -m venv .venv
 ```
 
 Скрипт пересобирает локали, иконку из `tools/build_icon.py`, затем запускает
-PyInstaller со спеком `AppDeck.spec`. Правила и checklist релиза (установщик,
-портативный zip, документация, GitHub Release) — в
+PyInstaller со спеком `AppDeck.spec`. Полный релиз (exe, установщик Inno Setup,
+портативный zip и `SHA256SUMS.txt` в `dist\release`) собирается командой
+`.\tools\build_release.ps1 -Clean`; для установщика нужен Inno Setup 6.
+Правила и checklist релиза (установщик, портативный zip, документация,
+GitHub Release) — в
 [docs/RELEASE.md](docs/RELEASE.md); памятка по GitHub-документации — в
 [docs/GITHUB.md](docs/GITHUB.md).
 

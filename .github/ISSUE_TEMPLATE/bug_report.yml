@@ -1,0 +1,73 @@
+name: Сообщить об ошибке
+description: Что-то работает не так, как ожидалось
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо, что помогаете улучшить AppDeck! Не прикладывайте личные данные
+        (пути с именем пользователя, содержимое `settings.json`).
+        Уязвимости — не через публичный Issue, см. SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Версия AppDeck
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Версия Windows
+      placeholder: "Windows 11 24H2 (10.0.26100), x64"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Способ запуска
+      options:
+        - Установщик AppDeck-Setup
+        - Портативный zip
+        - Из исходников (python main.py)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      description: Что вы сделали перед тем, как появилась ошибка?
+      placeholder: |
+        1. Запустить AppDeck
+        2. Отметить приложение X
+        3. Нажать СТАРТ
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+      description: При возможности приложите скриншот без личных данных.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Журнал
+      description: Фрагмент `%APPDATA%\AppDeck\app.log` (без личных путей).
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверки
+      options:
+        - label: Я искал похожие Issue и не нашёл совпадений
+          required: true
+        - label: Это не уязвимость безопасности (для них — SECURITY.md)
+          required: true

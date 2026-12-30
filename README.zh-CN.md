@@ -6,6 +6,18 @@
 
 支持俄语、英语和中文界面，提供深色与浅色主题以及五种强调色。
 
+## 截图
+
+| 深色主题 | 浅色主题 |
+| --- | --- |
+| ![主窗口，深色主题](docs/screenshots/main-dark.png) | ![主窗口，浅色主题](docs/screenshots/main-light.png) |
+
+![设置](docs/screenshots/settings.png)
+
+![配置编辑器](docs/screenshots/profile-editor.png)
+
+![托盘菜单](docs/screenshots/tray-menu.png)
+
 ## 功能
 
 - **应用程序列表。** 自动扫描开始菜单、桌面和任务栏快捷方式、已安装程序注册表、Microsoft Store (UWP) 以及便携式文件夹。支持手动添加 `.exe`，并可从正在运行的进程和打开的窗口导入。
@@ -120,7 +132,7 @@ py -m venv .venv
 .\tools\build_exe.ps1
 ```
 
-脚本会重新构建语言目录、通过 `tools/build_icon.py` 生成图标，然后使用 `AppDeck.spec` 运行 PyInstaller。发布产物和检查清单见 [docs/RELEASE.md](docs/RELEASE.md)。
+脚本会重新构建语言目录、通过 `tools/build_icon.py` 生成图标，然后使用 `AppDeck.spec` 运行 PyInstaller。完整发布产物（exe、Inno Setup 安装程序、便携式压缩包和 `SHA256SUMS.txt`，位于 `dist\release`）由 `.\tools\build_release.ps1 -Clean` 构建；生成安装程序需要 Inno Setup 6。发布产物和检查清单见 [docs/RELEASE.md](docs/RELEASE.md)。
 
 ## 开发和测试
 
