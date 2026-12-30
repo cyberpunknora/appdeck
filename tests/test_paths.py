@@ -70,6 +70,25 @@ class MigrateLegacyDataTest(unittest.TestCase):
             ):
                 self.assertEqual(paths.migrate_legacy_data(), [])
 
+    def test_frozen_uses_executable_dir_not_source_base_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            exe_dir = root / "dist" / "AppDeck"
+            base_dir = root / "repo"
+            appdata = root / "appdata"
+            with (
+                patch.object(paths.sys, "frozen", True, create=True),
+                patch.object(
+                    paths, "executable_dir", return_value=exe_dir
+                ),
+                patch.object(paths, "BASE_DIR", base_dir),
+                patch.object(paths, "_appdata_root", return_value=appdata),
+            ):
+                dirs = paths.legacy_dirs()
+            self.assertIn(exe_dir, dirs)
+            self.assertNotIn(base_dir, dirs)
+            self.assertIn(appdata / "apps-opener", dirs)
+
     def test_missing_legacy_directories_are_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

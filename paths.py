@@ -52,12 +52,13 @@ def legacy_dirs() -> tuple[Path, ...]:
     """Где могли лежать данные до перехода на ``%APPDATA%\\AppDeck``."""
 
     root = _appdata_root()
-    return (
-        executable_dir(),
-        BASE_DIR,
-        root / "apps-opener",
-        root / "App Opener",
-    )
+    dirs: list[Path] = [executable_dir()]
+    # В собранной версии __file__ может указывать на исходную папку сборки:
+    # не переносим из неё случайные settings.json/apps.json разработчика.
+    if not getattr(sys, "frozen", False) and BASE_DIR not in dirs:
+        dirs.append(BASE_DIR)
+    dirs.extend((root / "apps-opener", root / "App Opener"))
+    return tuple(dirs)
 
 
 def migrate_legacy_data() -> list[Path]:
