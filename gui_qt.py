@@ -4217,7 +4217,7 @@ class CheckableTable(QTableView):
         self._column_save_timer.timeout.connect(self._save_column_widths)
         self.setObjectName(self.object_name)
         self.setMouseTracking(True)
-        self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setAlternatingRowColors(False)
@@ -6758,7 +6758,7 @@ class AppTableView(QTableView):
         super().__init__(parent)
         self.setMouseTracking(True)
         self._hover_blocked = False
-        self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
         header = CenteredCheckHeader(Qt.Orientation.Horizontal, self)
         header.check_column = COLUMN_CHECK
         self.setHorizontalHeader(header)

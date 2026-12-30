@@ -8652,11 +8652,8 @@ class S4aComponentsTest(QtTestCase):
             dialog.show()
             self.application.processEvents()
             self.assertFalse(dialog.name_edit.hasFocus())
-            pointer = Qt.CursorShape.PointingHandCursor
             ibeam = Qt.CursorShape.IBeamCursor
-            self.assertEqual(
-                dialog.name_edit.cursor().shape(), pointer
-            )
+            self.assertEqual(dialog.name_edit.cursor().shape(), ibeam)
             dialog.name_edit.setFocus()
             self.application.processEvents()
             self.assertTrue(dialog.name_edit.hasFocus())
@@ -8668,9 +8665,7 @@ class S4aComponentsTest(QtTestCase):
             )
             self.application.processEvents()
             self.assertFalse(dialog.name_edit.hasFocus())
-            self.assertEqual(
-                dialog.name_edit.cursor().shape(), pointer
-            )
+            self.assertEqual(dialog.name_edit.cursor().shape(), ibeam)
         finally:
             dialog.close()
             dialog.deleteLater()
@@ -8813,7 +8808,7 @@ class S4aComponentsTest(QtTestCase):
                 dialog.close()
                 dialog.deleteLater()
 
-    def test_ibeam_cursor_in_tables_and_pointing_cursor_on_controls(self) -> None:
+    def test_pointing_cursor_in_tables_and_ibeam_in_fields(self) -> None:
         window = self.make_window()
         picker = self.make_picker()
         editor = ProfileEditorDialog(APPS)
@@ -8837,12 +8832,12 @@ class S4aComponentsTest(QtTestCase):
 
             def check_table_cursor(table: Any, column: int) -> None:
                 self.assertEqual(
-                    table.viewport().cursor().shape(), ibeam
+                    table.viewport().cursor().shape(), pointer
                 )
                 rect = table.visualRect(table.model().index(0, column))
                 move_over(table, rect.center())
                 self.assertEqual(
-                    table.viewport().cursor().shape(), ibeam
+                    table.viewport().cursor().shape(), pointer
                 )
                 empty = QPoint(
                     table.viewport().width() // 2,
@@ -8850,18 +8845,18 @@ class S4aComponentsTest(QtTestCase):
                 )
                 move_over(table, empty)
                 self.assertEqual(
-                    table.viewport().cursor().shape(), ibeam
+                    table.viewport().cursor().shape(), pointer
                 )
 
             check_table_cursor(window.table, COLUMN_NAME)
-            self.assertEqual(window.search_field.cursor().shape(), pointer)
-            self.assertEqual(window.search_edit.cursor().shape(), pointer)
+            self.assertEqual(window.search_field.cursor().shape(), ibeam)
+            self.assertEqual(window.search_edit.cursor().shape(), ibeam)
             window.search_edit.setFocus()
             self.application.processEvents()
             self.assertEqual(window.search_edit.cursor().shape(), ibeam)
             window.table.setFocus()
             self.application.processEvents()
-            self.assertEqual(window.search_edit.cursor().shape(), pointer)
+            self.assertEqual(window.search_edit.cursor().shape(), ibeam)
             for button in (
                 window.start_button,
                 window.stop_button,
@@ -8872,11 +8867,12 @@ class S4aComponentsTest(QtTestCase):
             ):
                 self.assertEqual(button.cursor().shape(), pointer)
             self.assertEqual(picker.cancel_button.cursor().shape(), pointer)
-            self.assertEqual(picker.search_edit.cursor().shape(), pointer)
-            self.assertEqual(editor.name_edit.cursor().shape(), pointer)
+            self.assertEqual(picker.search_edit.cursor().shape(), ibeam)
+            self.assertEqual(picker.search_field.cursor().shape(), ibeam)
+            self.assertEqual(editor.name_edit.cursor().shape(), ibeam)
             editor.show()
             self.application.processEvents()
-            self.assertEqual(editor.name_edit.cursor().shape(), pointer)
+            self.assertEqual(editor.name_edit.cursor().shape(), ibeam)
             editor.name_edit.setFocus()
             self.application.processEvents()
             self.assertEqual(editor.name_edit.cursor().shape(), ibeam)

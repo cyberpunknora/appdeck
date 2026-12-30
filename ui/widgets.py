@@ -740,20 +740,11 @@ SEARCH_CLEAR_BUTTON_SIZE = 24
 
 
 class FocusCursorLineEdit(QLineEdit):
-    """Поле ввода: при наведении палец, ``IBeam`` — только в активном поле."""
+    """Поле ввода: курсор ``IBeam`` при наведении и в фокусе."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.installEventFilter(self)
-
-    def eventFilter(self, watched: Any, event: Any) -> bool:
-        if watched is self:
-            if event.type() == QEvent.Type.FocusIn:
-                self.setCursor(Qt.CursorShape.IBeamCursor)
-            elif event.type() == QEvent.Type.FocusOut:
-                self.setCursor(Qt.CursorShape.PointingHandCursor)
-        return super().eventFilter(watched, event)
+        self.setCursor(Qt.CursorShape.IBeamCursor)
 
 
 class SearchField(QFrame):
@@ -762,7 +753,7 @@ class SearchField(QFrame):
     Крестик — иконка ``x`` из ``assets/icons``, а не системный
     ``setClearButtonEnabled``: так он одинаково выглядит на всех таблицах
     и в диалогах. Капсула показывает фокус и переводит его в поле по клику
-    в любом месте; само поле ввода оставляет курсор ``IBeam``.
+    в любом месте; курсор на капсуле и поле ввода — ``IBeam``.
     """
 
     def __init__(
@@ -780,7 +771,7 @@ class SearchField(QFrame):
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setCursor(Qt.CursorShape.IBeamCursor)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 0, 4, 0)
