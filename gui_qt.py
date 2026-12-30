@@ -1,4 +1,4 @@
-"""Qt-представление App Opener.
+"""Qt-представление AppDeck.
 
 Здесь только виджеты, модель таблицы и реакция на события контроллера.
 Бизнес-логика (что запускать и что закрывать) живёт в controller.py.
@@ -8,6 +8,7 @@
 """
 
 from __future__ import annotations
+import i18n
 from i18n import tr, trn
 
 import logging
@@ -26,6 +27,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 import PySide6
+
+import version
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -107,6 +110,7 @@ from PySide6.QtWidgets import (
 import autostart
 import hotkey
 import perf
+import shortcut
 from app_control import (
     AppInfo,
     OperationResult,
@@ -179,6 +183,7 @@ COLUMN_FILLER = 4
 
 HEADERS = (tr("common.table.header.check"), tr("app.table.header.status"), tr("common.table.header.name"), tr("common.table.header.path"), "")
 ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
+APP_ICON_PATH = ASSETS_DIR.parent / "app.ico"
 SEARCH_FIELD_WIDTH = 380
 COMMAND_BUTTON_HEIGHT = 34
 COMMAND_PLAQUE_HEIGHT = COMMAND_BUTTON_HEIGHT + 6
@@ -256,7 +261,7 @@ DIALOG_PROFILE_EDITOR = "profile_editor"
 DIALOG_PROFILE_PICKER = "profile_picker"
 DIALOG_RUNNING_APPS = "running_apps"
 DIALOG_HELP = "help"
-BUG_REPORT_URL = ""
+BUG_REPORT_URL = version.ISSUES_URL
 BUG_REPORT_LOG_LINES = 50
 COLUMN_WIDTH_SAVE_DELAY_MS = 500
 SORT_SAVE_DELAY_MS = 200
@@ -1218,8 +1223,12 @@ def set_dialog_tab_order(*widgets: QWidget) -> None:
 
 
 def tray_icon() -> QIcon:
-    """Значок трея: скруглённый акцентный квадрат с глифом приложения."""
+    """Значок трея: мультиразмерный app.ico, иначе рисованный акцентный."""
 
+    if APP_ICON_PATH.is_file():
+        app_icon = QIcon(str(APP_ICON_PATH))
+        if not app_icon.isNull():
+            return app_icon
     size = 32
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
@@ -1796,17 +1805,20 @@ class FirstRunWindow(CenteredDialog):
                 ui_values.get("accent", "mono"),
             )
             refresh_theme()
-        self.setWindowTitle("App Opener")
+        self.setWindowTitle(tr("app.window_title"))
         self.setObjectName("firstRunWindow")
         self.setModal(True)
         self.resize(*FIRST_RUN_SIZE)
         self.setMinimumSize(*FIRST_RUN_MIN_SIZE)
+        resolved_language = i18n.resolve_language(
+            ui_values.get("language", "system")
+        )
         self._language = (
-            ui_values.get("language")
-            if ui_values.get("language") in dict(
+            resolved_language
+            if resolved_language in dict(
                 (key, True) for key, _cap, _hint in FIRST_RUN_LANGUAGE_OPTIONS
             )
-            else "ru"
+            else resolved_language
         )
         self._theme_choice = (
             ui_values.get("theme")
@@ -2699,7 +2711,10 @@ class ReportDialog(CenteredDialog):
                     app=(
                         tr("dialog.settings.about.heading")
                         + " · "
-                        + tr("dialog.settings.about.version")
+                        + tr(
+                            "dialog.settings.about.version",
+                            version=version.APP_VERSION,
+                        )
                     ),
                     os=platform.platform(),
                     python=sys.version.split()[0],
@@ -3037,6 +3052,7 @@ class SettingsDialog(CenteredDialog):
     theme_changed = Signal(str)
     accent_changed = Signal(str)
     reset_ui_requested = Signal()
+    create_shortcut_requested = Signal()
 
     def __init__(
         self,
@@ -3098,9 +3114,12 @@ class SettingsDialog(CenteredDialog):
         self.language_label = QLabel(tr("dialog.settings.language"))
         language_row.addWidget(self.language_label)
         self.language_combo = StyledComboBox()
+        self.language_combo.addItem(
+            tr("dialog.settings.language.system"), "system"
+        )
         for code, caption, _hint in FIRST_RUN_LANGUAGE_OPTIONS:
             self.language_combo.addItem(caption, code)
-        current_language = settings.get("language", "ru")
+        current_language = settings.get("language", "system")
         current_index = self.language_combo.findData(current_language)
         if current_index >= 0:
             self.language_combo.setCurrentIndex(current_index)
@@ -3148,6 +3167,30 @@ class SettingsDialog(CenteredDialog):
         hint.setObjectName("settingsHint")
         hint.setWordWrap(True)
         interface_layout.addWidget(hint)
+
+        shortcut_card, shortcut_card_layout = make_dialog_card()
+        general_layout.addWidget(shortcut_card)
+        shortcut_heading = QLabel(tr("dialog.settings.shortcut.heading"))
+        shortcut_heading.setObjectName("settingsHeading")
+        shortcut_card_layout.addWidget(shortcut_heading)
+        shortcut_hint = QLabel(tr("dialog.settings.shortcut.hint"))
+        shortcut_hint.setObjectName("settingsHint")
+        shortcut_hint.setWordWrap(True)
+        shortcut_card_layout.addWidget(shortcut_hint)
+        self.create_shortcut_button = dialog_button(
+            tr("dialog.settings.shortcut.button")
+        )
+        self.create_shortcut_button.clicked.connect(
+            self.create_shortcut_requested.emit
+        )
+        shortcut_card_layout.addWidget(
+            self.create_shortcut_button, 0, Qt.AlignmentFlag.AlignLeft
+        )
+        self.shortcut_status = QLabel("")
+        self.shortcut_status.setObjectName("settingsStatus")
+        self.shortcut_status.setWordWrap(True)
+        self.shortcut_status.setVisible(False)
+        shortcut_card_layout.addWidget(self.shortcut_status)
         general_layout.addStretch(1)
 
         # ---------------------------------------------------- Внешний вид
@@ -3337,7 +3380,12 @@ class SettingsDialog(CenteredDialog):
         about_title = QLabel(tr("dialog.settings.about.heading"))
         about_title.setObjectName("dialogTitle")
         about_card_layout.addWidget(about_title)
-        about_version = QLabel(tr("dialog.settings.about.version"))
+        about_version = QLabel(
+            tr(
+                "dialog.settings.about.version",
+                version=version.APP_VERSION,
+            )
+        )
         about_version.setObjectName("settingsHint")
         about_card_layout.addWidget(about_version)
         about_description = QLabel(
@@ -3368,6 +3416,7 @@ class SettingsDialog(CenteredDialog):
             self.start_minimized_checkbox,
             self.autostart_checkbox,
             self.global_hotkey_checkbox,
+            self.create_shortcut_button,
             self.reset_ui_button,
             self.close_button,
         )
@@ -3444,7 +3493,7 @@ class SettingsDialog(CenteredDialog):
             self.language_combo.blockSignals(True)
             try:
                 index = self.language_combo.findData(
-                    settings.get("language", "ru")
+                    settings.get("language", "system")
                 )
                 if index >= 0:
                     self.language_combo.setCurrentIndex(index)
@@ -3455,6 +3504,19 @@ class SettingsDialog(CenteredDialog):
         code = self.language_combo.itemData(index)
         if isinstance(code, str) and code:
             self.language_changed.emit(code)
+
+    def set_shortcut_status(self, text: str, *, error: bool) -> None:
+        """Показать результат создания ярлыка на рабочем столе."""
+
+        self.shortcut_status.setText(text)
+        self.shortcut_status.setProperty(
+            "severity", "error" if error else "success"
+        )
+        style = self.shortcut_status.style()
+        if style is not None:
+            style.unpolish(self.shortcut_status)
+            style.polish(self.shortcut_status)
+        self.shortcut_status.setVisible(bool(text))
 
     def _on_reset_ui_clicked(self) -> None:
         answer = QMessageBox.question(
@@ -7122,7 +7184,7 @@ class App(QMainWindow):
         self._plan_signature: Any = None
         self._empty_text_current: str | None = None
 
-        self.setWindowTitle("App Opener")
+        self.setWindowTitle(tr("app.window_title"))
         self.resize(MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT)
         self.setMinimumSize(MAIN_WINDOW_MIN_WIDTH, MAIN_WINDOW_MIN_HEIGHT)
 
@@ -8559,7 +8621,7 @@ class App(QMainWindow):
             menu,
         )
         exit_action.triggered.connect(
-            lambda _checked=False: self._quit_application()
+            lambda _checked=False: self._request_quit_from_tray()
         )
         menu.addAction(exit_action)
 
@@ -8699,10 +8761,25 @@ class App(QMainWindow):
         if self.tray_icon is not None:
             self.tray_icon.hide()
 
+    def _request_quit_from_tray(self) -> None:
+        """Отложить выход из трея, чтобы контекстное меню успело закрыться."""
+
+        QTimer.singleShot(0, self._quit_application)
+
     def _quit_application(self) -> None:
         self._quitting = True
-        self._shutdown_launcher()
-        self.close()
+        for name in ("snapshot_timer", "event_timer", "age_timer"):
+            timer = getattr(self, name, None)
+            if timer is not None:
+                timer.stop()
+        try:
+            self._shutdown_launcher()
+        except Exception:
+            LOG.exception(tr("app.log.error.quit"))
+        try:
+            self.close()
+        except Exception:
+            LOG.exception(tr("app.log.error.quit"))
         application = QApplication.instance()
         if application is not None:
             application.quit()
@@ -9079,11 +9156,6 @@ class App(QMainWindow):
             icons.icon("copy", ICON_TEXT), tr("common.duplicate")
         )
         duplicate.setData("duplicate")
-        shortcut = menu.addAction(
-            icons.icon("shortcut", ICON_TEXT),
-            tr("app.profile.action.shortcut"),
-        )
-        shortcut.setData("shortcut")
         menu.addSeparator()
         delete = menu.addAction(icons.icon("trash", ICON_DANGER), tr("common.delete"))
         delete.setData("delete")
@@ -9095,25 +9167,10 @@ class App(QMainWindow):
                 self._on_profile_duplicate(pid)
             )
         )
-        shortcut.triggered.connect(
-            lambda _checked=False, pid=profile.id: (
-                self._on_profile_create_shortcut(pid)
-            )
-        )
         delete.triggered.connect(
             lambda _checked=False, pid=profile.id: self._on_profile_delete(pid)
         )
         return menu
-
-    def _on_profile_create_shortcut(self, profile_id: str) -> None:
-        """Заглушка: создание ярлыка профиля на рабочем столе."""
-
-        profile = self._find_profile(profile_id)
-        if profile is None:
-            return
-        self.info_bar.show_message(
-            tr("app.profile.shortcut.stub", name=profile.name), "info"
-        )
 
     def _on_profile_duplicate(self, profile_id: str) -> Profile | None:
         profile = self.controller.duplicate_profile(profile_id)
@@ -10524,6 +10581,9 @@ class App(QMainWindow):
         dialog.reset_ui_requested.connect(
             lambda: self._on_reset_ui_settings(dialog)
         )
+        dialog.create_shortcut_requested.connect(
+            lambda d=dialog: self._on_create_shortcut(d)
+        )
         apply_dialog_size(
             dialog, self._ui_dialog_sizes(), DIALOG_SETTINGS
         )
@@ -10557,6 +10617,24 @@ class App(QMainWindow):
     def _remember_dialog_size(self, dialog: QDialog, key: str) -> None:
         width, height = dialog_normal_size(dialog)
         self._save_dialog_size(key, width, height)
+
+    def _on_create_shortcut(self, dialog: SettingsDialog) -> None:
+        """Создать ярлык на рабочем столе и показать результат в диалоге."""
+
+        try:
+            path = shortcut.create_desktop_shortcut()
+        except shortcut.ShortcutError as error:
+            self._log(tr("app.log.error.shortcut", error=str(error)))
+            dialog.set_shortcut_status(
+                tr("dialog.settings.shortcut.error", error=str(error)),
+                error=True,
+            )
+            return
+        self._log(tr("app.log.shortcut_created", path=str(path)))
+        dialog.set_shortcut_status(
+            tr("dialog.settings.shortcut.done", path=str(path)),
+            error=False,
+        )
 
     def _on_reset_ui_settings(self, dialog: SettingsDialog) -> None:
         """Сбросить оформление к умолчаниям."""

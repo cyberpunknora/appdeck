@@ -30,7 +30,7 @@ import psutil
 from storage import write_json_atomic
 
 BASE_DIR = Path(__file__).resolve().parent
-TEMP_DIR_NAME = "apps-opener"
+TEMP_DIR_NAME = "appdeck"
 
 RESULT_TIMEOUT = 20.0
 CREATE_TIME_TOLERANCE = 0.01

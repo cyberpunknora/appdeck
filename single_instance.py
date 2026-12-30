@@ -12,7 +12,7 @@ import ctypes
 import sys
 
 ERROR_ALREADY_EXISTS = 183
-DEFAULT_MUTEX_NAME = "Local\\AppOpenerSingleInstance"
+DEFAULT_MUTEX_NAME = "Local\\AppDeckSingleInstance"
 
 
 class SingleInstance:

@@ -10,6 +10,10 @@ import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import i18n  # noqa: E402
+
+i18n.set_language("ru")
+
 from app_control import (
     ALREADY_RUNNING,
     PLAN_CLOSE,
@@ -2006,7 +2010,9 @@ class EscalationTest(unittest.TestCase):
             outcome = close_app(REVO)
 
         self.assertEqual(len(outcome.errors), 1)
-        self.assertIn("нет прав", outcome.errors[0])
+        self.assertIn(
+            "запустите AppDeck от имени администратора", outcome.errors[0]
+        )
 
     def test_all_denied_apps_share_one_uac_request(self) -> None:
         identities = [

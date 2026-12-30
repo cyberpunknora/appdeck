@@ -22,6 +22,7 @@ try:
 except ImportError:  # не Windows — реестр просто пропускается
     winreg = None
 
+import paths
 from app_control import (
     PROTECTED_PROCESSES,
     SYSTEM_PROTECTED_EXECUTABLES,
@@ -38,8 +39,8 @@ except ImportError:  # pywin32 ещё не установлен
 
 
 BASE_DIR = Path(__file__).resolve().parent
-APPS_CONFIG_PATH = BASE_DIR / "apps.json"
-CACHE_PATH = BASE_DIR / "apps_cache.json"
+APPS_CONFIG_PATH = paths.DATA_DIR / "apps.json"
+CACHE_PATH = paths.DATA_DIR / "apps_cache.json"
 CACHE_VERSION = 14
 
 # Группы источников автопоиска (ключи должны совпадать со
@@ -1363,6 +1364,7 @@ def save_cache(apps: list[AppInfo]) -> None:
         "discovered_at": datetime.now(timezone.utc).isoformat(),
         "apps": [asdict(app) for app in apps],
     }
+    CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
     CACHE_PATH.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2),
         encoding="utf-8",

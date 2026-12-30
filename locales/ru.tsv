@@ -22,7 +22,7 @@ common.sort_hint	Сортировать
 common.file.read_failed	Не удалось прочитать {path}: {error}
 common.file.read_not_object	Не удалось прочитать {path}: файл повреждён
 common.file.save_failed	Не удалось сохранить {path}: {error}
-app.window_title	App Opener
+app.window_title	AppDeck
 app.table.header.status	Состояние
 app.table.header.check.tooltip	Сортировать
 app.table.header.status.tooltip	Сортировать
@@ -37,8 +37,8 @@ app.empty.loading	Обновление списка приложений…
 app.empty.list_empty	Список приложений пуст.\nНажмите «Обновить список».
 app.top.undo	Отменить (Ctrl+Z)
 app.top.redo	Повторить (Ctrl+Y)
-app.search.placeholder	Поиск: имя, путь, процесс…
-app.search.tooltip	Поиск (Ctrl+F): название, путь, процесс.\nМожно уточнить: is:running, is:favorite, is:hidden, is:system.\nОчистить (Esc).
+app.search.placeholder	Поиск: название, путь, процессы…
+app.search.tooltip	Поиск (Ctrl+F): название, путь, процессы.\nУточнить: is:running, is:favorite, is:hidden, is:system.\nОчистить: Esc.
 app.add.tooltip	Добавить приложение
 app.add.menu.manual	Вручную…
 app.add.menu.running	Из запущенных…
@@ -57,7 +57,7 @@ app.filters.chip.protected	Защищённые
 app.filters.chip.admin	От администратора
 app.filters.chip.hidden	Скрытые
 app.profiles.create	Создать профиль
-app.profiles.chip.tooltip	Профиль «{name}»: запустить; ПКМ — редактировать, дублировать, создать ярлык, удалить
+app.profiles.chip.tooltip	Профиль «{name}»: запустить; ПКМ — редактировать, дублировать, удалить
 app.profiles.chip.accessible	Профиль «{name}»
 app.selection.caption	Выбрано:
 app.selection.count_tooltip	Выбрано: {count}
@@ -114,7 +114,7 @@ app.log.profile_deleted	Профиль удалён: {name}
 app.log.profile_saved	Профиль сохранён: {name} (запуск: {launch}, закрытие: {closing})
 app.log.profile_created	Профиль создан: {name} (запуск: {launch}, закрытие: {closing})
 app.log.profile_closing_all_others	все остальные
-app.log.profile_closing_all_except	всё, кроме {count}
+app.log.profile_closing_all_except	всё, кроме выбранных ({count})
 app.log.profile_closing_none	нет
 app.action.mass.launch	Запустить выбранные ({count})
 app.action.mass.close	Закрыть выбранные ({count})
@@ -125,7 +125,7 @@ app.mass.log.few	{label}: {count} приложения
 app.mass.log.many	{label}: {count} приложений
 app.log.error.prefill	Не удалось подготовить список приложений
 app.log.error.preview	Не удалось обновить сводку профиля
-app.log.error.icons_warm	Не удалось загрузить значки
+app.log.error.icons_warm	Не удалось загрузить иконки
 app.log.error.live_plan	Не удалось обновить сводку
 app.log.error.running_read	Не удалось получить список запущенных приложений и окон
 app.log.error.unhandled	Непредвиденная ошибка
@@ -138,7 +138,7 @@ app.log.ui_reset	Оформление сброшено
 app.log.error.save_security	Не удалось сохранить настройку защиты
 app.log.error.save_setting	Не удалось сохранить настройку
 app.dialog.remove_title	Удалить из списка
-app.dialog.remove_question	Удалить «{name}» из списка?\n\nПриложение исчезнет из списка, а запущенное — закроется. Автоматический поиск не вернёт его: добавить снова можно только вручную.
+app.dialog.remove_question	Удалить «{name}» из списка?\n\nПриложение исчезнет из списка; если оно запущено, процесс будет закрыт. Автоматический поиск его не вернёт — добавить снова можно только вручную.
 app.dialog.add_title	Добавить приложение
 app.dialog.add_file_filter	Программы (*.exe)
 app.dialog.add_exists	«{name}» уже есть в списке.
@@ -227,7 +227,7 @@ app.refresh_short.days.one	{days} день назад
 app.refresh_short.days.few	{days} дня назад
 app.refresh_short.days.many	{days} дней назад
 app.refresh.tooltip.unknown	Время обновления неизвестно
-app.refresh.tooltip.updated	Обновлено: {date}
+app.refresh.tooltip.updated	Точное время: {date}
 dialog.running.title	Добавить из запущенных и окон
 dialog.running.hint	Приложения, которые сейчас запущены или открыли окно. Отметьте нужные галочками или протяжкой мышью. Уже добавленные недоступны для выбора.
 dialog.running.search_placeholder	Поиск запущенных приложений…
@@ -239,21 +239,21 @@ dialog.settings.heading	Интерфейс
 dialog.settings.show_path	Показывать колонку «Путь»
 dialog.settings.show_checkboxes	Показывать колонку «Выбор»
 dialog.settings.allow_protected	Разрешить закрывать системные утилиты и консоли
-dialog.settings.allow_protected.tooltip	По умолчанию системные утилиты, командные строки и некоторые служебные программы защищены от закрытия. Настройка снимает эту защиту; само приложение App Opener остаётся защищённым.
-dialog.settings.hint	Журнал и сводка — в нижней панели. Действия — по правому клику. Ширина колонки меняется двойным щелчком по её границе.
+dialog.settings.allow_protected.tooltip	По умолчанию системные утилиты, консоли и некоторые служебные программы защищены от закрытия. Настройка снимает эту защиту; само приложение AppDeck остаётся защищённым.
+dialog.settings.hint	Журнал и сводка — в нижней панели. Действия — в контекстном меню (правый щелчок). Ширина колонки меняется двойным щелчком по её границе.
 dialog.settings.reset_ui	Сбросить оформление
-dialog.settings.reset_ui.tooltip	Вернуть стандартные ширины колонок, размер окна, панель фильтров и размеры диалогов
+dialog.settings.reset_ui.tooltip	Вернуть стандартные ширины колонок, размер окна, состояние панели фильтров и размеры диалогов
 dialog.settings.reset_ui.title	Сбросить оформление
-dialog.settings.reset_ui.question	Сбросить оформление?\n\nШирины колонок, размер окна, панель фильтров и размеры диалогов вернутся к стандартным. Список приложений, профили и скрытые приложения не изменятся.
+dialog.settings.reset_ui.question	Сбросить оформление?\n\nШирины колонок, размер окна, состояние панели фильтров и размеры диалогов вернутся к стандартным. Список приложений, профили и скрытые приложения не изменятся.
 dialog.settings.security.title	Безопасность
-dialog.settings.security.question	Разрешить закрывать системные утилиты и консоли (командную строку, PowerShell и другие)?\n\nИх можно будет закрыть кнопкой СТОП, профилем или через меню строки. Само приложение App Opener остаётся защищённым.
+dialog.settings.security.question	Разрешить закрывать системные утилиты и консоли (командную строку, PowerShell и другие)?\n\nИх можно будет закрыть кнопкой СТОП, профилем или через меню строки. Само приложение AppDeck остаётся защищённым.
 dialog.profile.edit.title	Редактирование профиля
 dialog.profile.edit.title_new	Новый профиль
 dialog.profile.edit.color_tooltip	Выбрать цвет профиля
 dialog.profile.edit.color_accessible	Цвет профиля
 dialog.profile.edit.color_swatch.tooltip	Цвет профиля: {color}
 dialog.profile.edit.name_placeholder	Название профиля
-dialog.profile.edit.launch_title	Открыть при запуске профиля
+dialog.profile.edit.launch_title	Запустить при запуске профиля
 dialog.profile.edit.pick_launch	Выбрать приложения
 dialog.profile.edit.close_title	Закрыть при запуске профиля
 dialog.profile.edit.close_all_badge	все
@@ -269,7 +269,7 @@ dialog.profile.edit.close_title_selected	Закрыть эти приложен�
 dialog.profile.edit.close_title_except	Не закрывать эти приложения:
 dialog.profile.edit.no_exceptions	Исключений нет — закроются все запущенные
 dialog.profile.edit.all_others_hint	Закроются все запущенные, кроме отмеченных для запуска. Системная защита сохраняется.
-dialog.profile.edit.none_hint	Приложения не закрываются.
+dialog.profile.edit.none_hint	Ничего не закроется.
 dialog.profile.edit.preview.more	 и ещё {count}
 dialog.profile.edit.preview.open	Откроется: {names}
 dialog.profile.edit.preview.open_tooltip	Откроется:\n{names}
@@ -312,7 +312,7 @@ controller.log.snapshot_failed	Ошибка проверки запущенны�
 controller.log.status_mass_save_failed	Не удалось сохранить новые статусы
 controller.log.status_restore_failed	Не удалось сохранить восстановленные статусы
 controller.error.name_required	Укажите название приложения.
-controller.error.not_exe	Файл {path} не является .exe.
+controller.error.not_exe	Файл {path} должен быть .exe.
 controller.error.file_not_found	Файл не найден: {path}.
 controller.error.protected	{file_name} — защищённый процесс, добавить нельзя.
 controller.error.busy	Дождитесь завершения текущей операции.
@@ -344,11 +344,11 @@ app_control.shell_error.dde_busy	приложение занято другим 
 app_control.shell_error.no_default_app	для файла не выбрано приложение по умолчанию
 app_control.shell_error.dll_missing	не найден системный компонент приложения
 app_control.shell_error.cancelled	запуск отменён (нет прав администратора)
-app_control.shell_error.code	Windows не смогла запустить приложение (код {code})
+app_control.shell_error.code	Не удалось запустить приложение (код {code})
 app_control.launch.protected	защищённый процесс
 app_control.launch.file_not_found	файл не найден: {target}
 app_control.launch.admin_requested	запрошены права администратора
-app_control.force.no_rights	{name}: не удалось закрыть — запустите App Opener от имени администратора
+app_control.force.no_rights	{name}: не удалось закрыть — запустите AppDeck от имени администратора
 app_control.force.failed	{name}: не удалось завершить работу приложения
 app_control.close.protected_list	{name}: защищённый процесс
 app_control.close.protected	{name}: защищено от закрытия
@@ -362,7 +362,7 @@ storage.save_settings_failed	Не удалось сохранить настро
 storage.profile_default_name	Профиль
 discovery.error.pywin32	Не удалось запустить поиск приложений: не хватает системного компонента. Переустановите приложение.
 discovery.log.shortcut_failed	Не удалось прочитать ярлык {path}: {error}
-discovery.log.apps_folder_failed	Не удалось прочитать shell:AppsFolder: {error}
+discovery.log.apps_folder_failed	Не удалось прочитать shell:AppsFolder — {error}
 discovery.log.packages_failed	Не удалось получить список пакетов: {error}
 discovery.log.packages_code	Get-AppxPackage вернул код {code}
 discovery.log.packages_parse	Не удалось разобрать список пакетов: {error}
@@ -379,7 +379,7 @@ elevation.error.no_processes	нет списка processes
 elevation.error.invalid_result	помощник вернул некорректный результат
 elevation.error.close_failed	не удалось закрыть
 elevation.error.pid_reused	PID переиспользован, процесс не трогаем
-elevation.error.no_rights_terminate	нет прав даже от администратора
+elevation.error.no_rights_terminate	недостаточно прав даже у администратора
 elevation.error.force_failed	не удалось завершить процесс
 elevation.error.shell_no_rights	нет прав запустить помощник (UAC отменён?)
 elevation.error.shell_cancelled	запуск отменён в окне UAC
@@ -389,81 +389,9 @@ elevation.error.share_dir_failed	не удалось создать папку �
 elevation.error.request_prepare_failed	не удалось подготовить запрос: {error}
 elevation.error.request_read_failed	не удалось прочитать запрос: {error}
 elevation.error.no_admin	нет прав администратора
-cli.error.unhandled	Непредвиденная ошибка
-cli.error.title	Ошибка
-cli.ui_argument_required	--ui требует значение: qt или tk
-cli.ui_argument_unknown	Неизвестный интерфейс: {ui}. Доступно: qt, tk
 icons.error.missing	Нет иконки {name}: {error}
 icons.error.not_svg	Файл {path} не является SVG.
-tk.status.running_locked	запущено 🔒
-tk.status.protected	🔒 защищено
-tk.status.running	запущено
-tk.running.title	Добавить из запущенных и окон
-tk.running.hint	Процессы и приложения с открытыми окнами. Выберите одно или несколько (Ctrl или Shift). Записи, которые уже есть в списке, отмечены.
-tk.running.column.name	Имя
-tk.running.column.path	Путь
-tk.running.column.window	Окно
-tk.running.column.status	Статус
-tk.running.cancel	Отмена
-tk.running.add	Добавить
-tk.running.refresh	Обновить список
-tk.running.error_read	Ошибка чтения запущенных приложений и окон
-tk.running.error_title	Из запущенных и окон
-tk.running.existing_status	уже в списке
-tk.running.counts	Запущено и открыто: {open} | Уже в списке: {listed}
-tk.running.no_selection	Выберите приложение.
-tk.running.all_existing	Все выбранные приложения уже есть в списке.
-tk.running.already_exists	Это приложение уже есть в списке.
-tk.app.loading	Загрузка списка приложений...
-tk.app.search_label	Поиск:
-tk.app.refresh	Обновить список
-tk.app.start_button	ПУСК
-tk.app.check_button	Проверить
-tk.app.select_all	Выбрать все
-tk.app.clear_all	Снять все
-tk.app.add_title	Добавить приложение
-tk.app.add_manual	Вручную…
-tk.app.add_running	Из запущенных…
-tk.app.column.name	Приложение
-tk.app.column.status	Статус
-tk.app.log_title	Журнал
-tk.app.counts	Найдено: {found} | Показано: {shown} | Выбрано: {selected}
-tk.app.add_file_filter	Программы
-tk.app.add_exists	«{name}» уже есть в списке.
-tk.app.added	Добавлено: {name}
-tk.app.running_error_title	Из запущенных и окон
-tk.app.running_none	Подходящих запущенных приложений и окон не найдено.
-tk.app.running_added	Добавлено из запущенных и окон: {names}
-tk.app.refreshing	Обновление списка приложений...
-tk.app.check_title	Проверка
-tk.app.check_empty	Список приложений пока пуст.
-tk.app.check_error	Ошибка пробного прогона
-tk.app.error_title	Ошибка
-tk.app.check.will_launch	Будет запущено:\n{names}
-tk.app.check.will_close	Будет закрыто:\n{names}
-tk.app.check.already_running	Уже запущено (останется):\n{names}
-tk.app.check.protected	Защищено от закрытия (останется):\n{names}
-tk.app.check.no_changes	Изменений нет.
-tk.app.start_title	ПУСК
-tk.app.start_empty	Список приложений пока пуст.
-tk.app.start_nothing_selected	Ничего не выбрано
-tk.app.start_close_all_question	Закрыть все приложения из списка?
-tk.app.start_warning_title	Внимание
-tk.app.start_warning_text	ПУСК закрывает невыбранные приложения из списка без дополнительного подтверждения.\n\nНесохранённые данные могут быть потеряны. Используйте «Проверить», чтобы сначала увидеть план действий.
-tk.app.starting	Выполняется...
-tk.app.result.launched	Запущено: {names}
-tk.app.result.closed	Закрыто: {names}
-tk.app.result.forced_closed	Закрыто принудительно: {names}
-tk.app.result.awaiting	Ожидает подтверждения: {names}
-tk.app.result.already_running	Уже запущено: {names}
-tk.app.result.protected_skipped	Защищено, не закрываем: {names}
-tk.app.error_prefix	Ошибка: {message}
-tk.app.result.errors_title	Ошибки
-tk.app.result.awaiting_title	Ожидают подтверждения
-tk.app.result.awaiting_text	Эти приложения не закрыты: они показывают диалог сохранения или закрытие приложений в трее отключено в настройках (close_tray_apps).\n\n{names}
-tk.app.result.no_changes	Изменений нет.
-tk.app.result.error_prefix	Ошибка: {message}
-first_run.title	Добро пожаловать в App Opener
+first_run.title	Добро пожаловать в AppDeck
 first_run.subtitle	Выберите, где искать установленные приложения. Это можно изменить позже в настройках.
 first_run.source.shortcuts	Ярлыки и меню «Пуск»
 first_run.source.shortcuts.hint	программы в меню «Пуск», на рабочем столе и панели задач
@@ -538,7 +466,7 @@ hotkeys.toggle	Отметить или снять отметку текущей 
 hotkeys.select_all	Отметить все видимые приложения
 hotkeys.help	Открыть справку
 hotkeys.settings	Открыть настройки
-hotkeys.locked	Переключить замок текущей строки
+hotkeys.locked	Переключить защиту от закрытия текущей строки
 hotkeys.hidden	Скрыть или показать текущую строку
 hotkeys.admin	Переключить запуск от администратора
 hotkeys.remove	Удалить добавленное вручную приложение
@@ -563,33 +491,33 @@ dialog.settings.tab.tray	Трей и уведомления
 dialog.settings.tab.about	О программе
 dialog.settings.tray.heading	Трей и уведомления
 dialog.settings.tray.hint	Закрытие в трей, свёрнутый запуск, автозагрузка и глобальная горячая клавиша Ctrl+Alt+Space.
-dialog.settings.about.heading	App Opener
-dialog.settings.about.version	Версия 1.0
-dialog.settings.about.description	Показывает установленные приложения, запускает и закрывает только отмеченные, поддерживает профили и защиту приложений.
-dialog.settings.about.stack	Работает в Windows 10 и 11
+dialog.settings.about.heading	AppDeck
+dialog.settings.about.version	Версия {version}
+dialog.settings.about.description	Список установленных приложений: запуск и закрытие отмеченных, профили и защита.
+dialog.settings.about.stack	Для Windows 10 и 11
 dialog.settings.security.heading	Защита приложений
 dialog.help.topic.getting_started.title	Начало работы
-dialog.help.topic.getting_started.body	App Opener показывает установленные приложения списком. Отметьте нужные и нажмите СТАРТ — запустятся только отмеченные приложения. Кнопка СТОП закрывает только отмеченные запущенные приложения.\n\nПервый запуск\nПри первом запуске можно выбрать язык, тему и где искать приложения. Всё это можно изменить позже в настройках.\n\nВыбор приложений\n• Клик по строке или квадрату слева переключает отметку.\n• Протяжка мышью отмечает или снимает группу строк.\n• Счётчик «Выбрано» и кнопки СТАРТ/СТОП обновляются сразу.\n\nЗапуск и закрытие\nСТАРТ неактивен, пока ничего не отмечено. СТОП трогает только отмеченные запущенные приложения; системные утилиты и консоли по умолчанию не закрываются.
+dialog.help.topic.getting_started.body	AppDeck показывает установленные приложения списком. Отметьте нужные и нажмите СТАРТ — запустятся только отмеченные приложения. Кнопка СТОП закрывает только отмеченные запущенные приложения.\n\nПервый запуск\nНа первом запуске выберите язык, тему и источники приложений. Всё это можно изменить позже в настройках.\n\nВыбор приложений\n• Клик по строке или квадрату слева переключает отметку.\n• Протяжка мышью отмечает или снимает группу строк.\n• Счётчик «Выбрано» и кнопки СТАРТ/СТОП обновляются сразу.\n\nЗапуск и закрытие\nСТАРТ неактивен, пока ничего не отмечено. СТОП закрывает только отмеченные запущенные приложения; системные утилиты и консоли по умолчанию не закрываются.
 dialog.help.topic.main.title	Главное окно
-dialog.help.topic.main.body	Главное окно состоит из верхней панели поиска и действий, таблицы приложений и нижней панели журнала и сводки.\n\nПоиск и фильтры\n• Поиск идёт по названию, исходному имени, пути и процессам.\n• Запросы is:running, is:favorite, is:hidden, is:system сужают список.\n• Чипы фильтров переключают быстрые категории; кнопка «Фильтры» показывает или скрывает полосу чипов.\n\nСортировка и колонки\n• Клик по заголовку сортирует по колонке, повторный клик меняет направление.\n• Двойной клик по границе заголовка подгоняет ширину колонки под содержимое.\n• Колонки «Путь» и «Выбор» можно скрыть в настройках.\n\nСтрока и меню\nКнопка «•••» у строки под курсором открывает действия только для неё; правый клик по отмеченной строке применяет действия ко всем отмеченным. В меню — запуск и закрытие, избранное, скрытие, защита от закрытия, запуск от администратора, переименование, открытие папки, удаление добавленного вручную приложения и снятие выбора.\n\nЖурнал и сводка\nНижняя панель открывает вкладки «Журнал» и «Сводка»: журнал хранит события текущего сеанса, сводка показывает, что откроется и закроется перед действием.
+dialog.help.topic.main.body	Главное окно состоит из верхней панели поиска и действий, таблицы приложений и нижней панели журнала и сводки.\n\nПоиск и фильтры\n• Поиск идёт по названию, исходному имени, пути и процессам.\n• Запросы is:running, is:favorite, is:hidden, is:system сужают список.\n• Чипы фильтров переключают быстрые категории; кнопка «Фильтры» показывает или скрывает панель фильтров.\n\nСортировка и колонки\n• Клик по заголовку сортирует по колонке, повторный клик меняет направление.\n• Двойной клик по границе заголовка подгоняет ширину колонки под содержимое.\n• Колонки «Путь» и «Выбор» можно скрыть в настройках.\n\nСтрока и меню\nКнопка «•••» у строки под курсором открывает действия только для неё; правый щелчок по отмеченной строке применяет действия ко всем отмеченным. В меню — запуск и закрытие, избранное, скрытие, защита от закрытия, запуск от администратора, переименование, открытие папки, удаление добавленного вручную приложения и снятие выбора.\n\nЖурнал и сводка\nНижняя панель открывает вкладки «Журнал» и «Сводка»: журнал хранит события текущего сеанса, сводка показывает, что откроется и закроется перед действием.
 dialog.help.topic.profiles.title	Профили
-dialog.help.topic.profiles.body	Профиль — набор приложений для запуска и правило закрытия. Профили находятся во второй строке окна и запускаются кликом по капсуле.\n\nСоздание и изменение\nКнопка «Создать профиль» открывает редактор: название, цвет, список запуска и список закрытия. Приложение не может одновременно быть в запуске и закрытии.\n\nРежимы закрытия\n• «Ничего не закрывать» — только запуск.\n• «Закрыть выбранные» — закрыть указанные приложения.\n• «Все остальные» — закрыть всё запущенное, кроме приложений профиля.\n• «Всё, кроме выбранных» — закрыть всё, кроме списка исключений.\n\nСистемная защита действует всегда и профилем не отключается. Правый клик по капсуле — редактировать, дублировать, создать ярлык на рабочем столе или удалить; удаление требует подтверждения.
+dialog.help.topic.profiles.body	Профиль — набор приложений для запуска и правило закрытия. Профили находятся во второй строке окна и запускаются кликом по капсуле.\n\nСоздание и изменение\nКнопка «Создать профиль» открывает редактор: название, цвет, список запуска и список закрытия. Приложение не может одновременно быть и в запуске, и в закрытии.\n\nРежимы закрытия\n• «Ничего не закрывать» — только запуск.\n• «Только выбранные приложения» — закрыть указанные приложения.\n• «Все остальные приложения» — закрыть всё запущенное, кроме приложений профиля.\n• «Всё, кроме выбранных приложений» — закрыть всё, кроме списка исключений.\n\nСистемная защита действует всегда и профилем не отключается. Правый щелчок по капсуле — редактировать, дублировать или удалить; удаление требует подтверждения.
 dialog.help.topic.security.title	Защита процессов
-dialog.help.topic.security.body	App Opener закрывает только приложения из своего списка. Само приложение и критически важные системные процессы защищены всегда.\n\nЗащита строки\nПункт «Защитить от закрытия» запрещает закрывать приложение в главной таблице; переключается в меню или сочетанием Ctrl+L. Профили эту защиту не учитывают.\n\nСистемная защита\nКомандная строка, PowerShell, Windows Terminal, системные утилиты и некоторые служебные программы по умолчанию не закрываются, но их можно видеть в списке и запускать.\n\nСнятие защиты\nВ настройках на вкладке «Защита» можно разрешить закрывать системные утилиты и консоли — понадобится подтверждение. Само приложение App Opener остаётся защищённым всегда.\n\nСкрытые приложения\nСкрытые приложения не участвуют в общих действиях СТАРТ и СТОП, пока не выбраны явно, например профилем.
+dialog.help.topic.security.body	AppDeck закрывает только приложения из своего списка. Само приложение и критически важные системные процессы защищены всегда.\n\nЗащита строки\nПункт «Защитить от закрытия» запрещает закрывать приложение в главной таблице; переключается в меню или сочетанием Ctrl+L. Профили игнорируют пользовательскую защиту, но уважают системную.\n\nСистемная защита\nКомандная строка, PowerShell, Windows Terminal, системные утилиты и некоторые служебные программы по умолчанию не закрываются, но их можно видеть в списке и запускать.\n\nСнятие защиты\nВ настройках на вкладке «Защита» можно разрешить закрывать системные утилиты и консоли — понадобится подтверждение. Само приложение AppDeck и критические системные процессы защищены всегда.\n\nСкрытые приложения\nСкрытые приложения не участвуют в общих действиях СТАРТ и СТОП, пока не выбраны явно, например профилем.
 dialog.help.topic.settings.title	Настройки и оформление
-dialog.help.topic.settings.body	Настройки открываются шестерёнкой или сочетанием Ctrl+, и разделены на вкладки.\n\nВкладки\n• «Общие» — язык, колонки «Путь» и «Выбор».\n• «Внешний вид» — тема и акцент.\n• «Поиск приложений» — где искать приложения.\n• «Защита» — защита системных утилит и консолей.\n• «Трей и уведомления» — работа в трее, запуск с Windows и глобальная клавиша Ctrl+Alt+Space.\n• «О программе» — сведения о приложении.\n\nВнешний вид\nТема и акцент применяются сразу. Пять акцентов: Моно, Медь, Латунь, Слива, Шалфей; светлая тема тёплая, тёмная — почти чёрная.\n\nПоиск приложений\nПриложения ищутся в меню «Пуск», на рабочем столе и панели задач, среди установленных программ, в Microsoft Store и в портативных папках. Приложения, добавленные вручную, остаются в списке всегда; изменения применятся при следующем обновлении списка.\n\nСброс оформления\nКнопка «Сбросить оформление» возвращает ширины колонок, размер окна, раскрытие фильтров и размеры диалогов к стандартным; список приложений, профили и статусы не меняются.
+dialog.help.topic.settings.body	Настройки открываются шестерёнкой или сочетанием Ctrl+, и разделены на вкладки.\n\nВкладки\n• «Общие» — язык, колонки «Путь» и «Выбор».\n• «Внешний вид» — тема и акцент.\n• «Поиск приложений» — где искать приложения.\n• «Горячие клавиши» — список сочетаний клавиш.\n• «Защита» — защита системных утилит и консолей.\n• «Трей и уведомления» — работа в трее, запуск с Windows и глобальная клавиша Ctrl+Alt+Space.\n• «О программе» — сведения о приложении.\n\nВнешний вид\nТема и акцент применяются сразу. Пять акцентов: Моно, Медь, Латунь, Слива, Шалфей; светлая тема тёплая, тёмная — почти чёрная.\n\nПоиск приложений\nПриложения ищутся в меню «Пуск», на рабочем столе и панели задач, среди установленных программ, в Microsoft Store и в портативных папках. Приложения, добавленные вручную, остаются в списке всегда; изменения применятся при следующем обновлении списка.\n\nСброс оформления\nКнопка «Сбросить оформление» возвращает ширины колонок, размер окна, состояние панели фильтров и размеры диалогов к стандартным; список приложений, профили и статусы не меняются.
 dialog.help.topic.hotkeys.title	Горячие клавиши
 app.details.log.clear	Очистить
 app.bug.tooltip	Сообщить об ошибке
 dialog.report.title	Сообщить об ошибке
 dialog.report.type.label	Тип обращения
 dialog.report.type.bug	Ошибка
-dialog.report.type.feature	Идея
+dialog.report.type.feature	Предложение
 dialog.report.type.other	Другое
 dialog.report.description.label	Описание
 dialog.report.description.placeholder	Что пошло не так?
 dialog.report.steps.label	Шаги воспроизведения
-dialog.report.steps.placeholder	1. Открыть...\n2. Нажать...
+dialog.report.steps.placeholder	1. Открыть…\n2. Нажать…
 dialog.report.include_log	Добавить последние строки журнала
 dialog.report.include_system	Добавить версию приложения и ОС
 dialog.report.includes_none	В отчёт войдут только тип, описание и шаги.
@@ -598,7 +526,7 @@ dialog.report.includes_system	Добавятся версия приложени
 dialog.report.includes_both	Добавятся последние {count} строк журнала, версия приложения и сведения о системе.
 dialog.report.copy	Скопировать отчёт
 dialog.report.github	Открыть на GitHub
-dialog.report.github.unavailable	Ссылка на страницу проекта пока не указана
+dialog.report.github.unavailable	Ссылка на репозиторий не настроена
 dialog.report.copied	Отчёт скопирован в буфер обмена
 dialog.report.error.description	Опишите проблему.
 report.text.type	Тип: {value}
@@ -609,8 +537,6 @@ report.text.log	Журнал (последние {count} строк):\n{value}
 report.text.log_empty	Журнал пуст
 app.details.log.empty	Журнал пуст
 app.details.log.cleared	Журнал очищен
-app.profile.action.shortcut	Создать ярлык на рабочем столе
-app.profile.shortcut.stub	Ярлык профиля «{name}» на рабочем столе скоро появится.
 dialog.running.loading	Загрузка списка приложений…
 dialog.report.freeform.label	Ваше сообщение
 dialog.report.freeform.placeholder.feature	Опишите вашу идею…
@@ -622,7 +548,7 @@ dialog.settings.close_to_tray.hint	Крестик скрывает окно в �
 dialog.settings.start_minimized	Запускать свёрнутым в трей
 dialog.settings.start_minimized.hint	При запуске окно не показывается; открыть его можно из трея или клавишей Ctrl+Alt+Space.
 dialog.settings.autostart	Запускать вместе с Windows
-dialog.settings.autostart.hint	Добавляет App Opener в автозагрузку текущего пользователя (реестр HKCU).
+dialog.settings.autostart.hint	Добавляет AppDeck в автозагрузку текущего пользователя (реестр HKCU).
 dialog.settings.global_hotkey	Глобальная горячая клавиша Ctrl+Alt+Space
 dialog.settings.global_hotkey.hint	Показывает или прячет окно из любого приложения. Если сочетание занято другой программой, оно не зарегистрируется.
 tray.menu.open	Открыть
@@ -633,11 +559,22 @@ tray.menu.settings	Настройки
 tray.menu.help	Справка
 tray.menu.report	Сообщить об ошибке
 tray.menu.exit	Выход
-tray.message.hidden.title	App Opener свёрнут в трей
+tray.message.hidden.title	AppDeck свёрнут в трей
 tray.message.hidden.body	Приложение продолжает работать. Открыть окно — клик по значку в трее или Ctrl+Alt+Space.
 app.log.error.autostart	Не удалось изменить автозагрузку
 app.log.error.global_hotkey	Не удалось зарегистрировать глобальную клавишу Ctrl+Alt+Space
-app.log.single_instance	App Opener уже запущен
+app.log.single_instance	AppDeck уже запущен
 app.log.single_instance_activated	Повторный запуск: активировано окно работающего приложения
-dialog.single_instance.title	App Opener уже запущен
+dialog.single_instance.title	AppDeck уже запущен
 dialog.single_instance.message	Окно работающего приложения не найдено. Откройте его из значка в трее или клавишей Ctrl+Alt+Space.
+dialog.settings.language.system	Системный (язык Windows)
+dialog.settings.shortcut.heading	Ярлык на рабочем столе
+dialog.settings.shortcut.hint	Создать ярлык AppDeck на рабочем столе, чтобы запускать приложение прямо с рабочего стола.
+dialog.settings.shortcut.button	Создать ярлык на рабочем столе
+dialog.settings.shortcut.done	Ярлык создан: {path}
+dialog.settings.shortcut.error	Не удалось создать ярлык: {error}
+app.log.shortcut_created	Ярлык на рабочем столе создан: {path}
+app.log.error.shortcut	Не удалось создать ярлык на рабочем столе: {error}
+app.log.error.quit	Ошибка при завершении приложения
+shortcut.error.desktop	Папка рабочего стола не найдена: {path}
+shortcut.error.missing	Ярлык не был создан: {path}

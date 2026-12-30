@@ -9,6 +9,8 @@ icons_cache/
 settings.json
 *.log
 Thumbs.db
+build/
+dist/
 .opencode/memory/handoff.md
 .opencode/memory/plan.md
 .opencode/memory/handoff-archive.md

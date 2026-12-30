@@ -1,4 +1,4 @@
-key	text
+﻿key	text
 common.cancel	Cancel
 common.save	Save
 common.close	Close
@@ -22,7 +22,7 @@ common.sort_hint	Sort
 common.file.read_failed	Failed to read {path}: {error}
 common.file.read_not_object	Could not read {path}: the file is damaged
 common.file.save_failed	Failed to save {path}: {error}
-app.window_title	App Opener
+app.window_title	AppDeck
 app.table.header.status	Status
 app.table.header.check.tooltip	Sort
 app.table.header.status.tooltip	Sort
@@ -37,8 +37,8 @@ app.empty.loading	Refreshing the application list…
 app.empty.list_empty	The application list is empty.\nClick “Refresh list”.
 app.top.undo	Undo (Ctrl+Z)
 app.top.redo	Redo (Ctrl+Y)
-app.search.placeholder	Search: name, path, process…
-app.search.tooltip	Search (Ctrl+F): name, path, process.\nNarrow results: is:running, is:favorite, is:hidden, is:system.\nClear (Esc).
+app.search.placeholder	Search: name, path, processes…
+app.search.tooltip	Search (Ctrl+F): name, path, processes.\nNarrow: is:running, is:favorite, is:hidden, is:system.\nClear: Esc.
 app.add.tooltip	Add application
 app.add.menu.manual	Manually…
 app.add.menu.running	From running…
@@ -57,7 +57,7 @@ app.filters.chip.protected	Protected
 app.filters.chip.admin	Administrator
 app.filters.chip.hidden	Hidden
 app.profiles.create	Create profile
-app.profiles.chip.tooltip	Profile “{name}”: launch; right-click to edit, duplicate, create a shortcut or delete
+app.profiles.chip.tooltip	Profile “{name}”: launch; right-click to edit, duplicate or delete
 app.profiles.chip.accessible	Profile “{name}”
 app.selection.caption	Selected:
 app.selection.count_tooltip	Selected: {count}
@@ -114,7 +114,7 @@ app.log.profile_deleted	Profile deleted: {name}
 app.log.profile_saved	Profile saved: {name} (launch: {launch}, close: {closing})
 app.log.profile_created	Profile created: {name} (launch: {launch}, close: {closing})
 app.log.profile_closing_all_others	all others
-app.log.profile_closing_all_except	everything except {count}
+app.log.profile_closing_all_except	everything except selected ({count})
 app.log.profile_closing_none	none
 app.action.mass.launch	Launch selected ({count})
 app.action.mass.close	Close selected ({count})
@@ -138,7 +138,7 @@ app.log.ui_reset	Appearance reset
 app.log.error.save_security	Could not save the protection setting
 app.log.error.save_setting	Could not save the setting
 app.dialog.remove_title	Remove from list
-app.dialog.remove_question	Remove “{name}” from the list?\n\nThe application will disappear from the list and will be closed if running. Automatic search will not bring it back: you can only add it manually again.
+app.dialog.remove_question	Remove “{name}” from the list?\n\nThe application will disappear from the list; if it is running, its process will be closed. Automatic search will not bring it back — you can only add it manually again.
 app.dialog.add_title	Add application
 app.dialog.add_file_filter	Programs (*.exe)
 app.dialog.add_exists	“{name}” is already in the list.
@@ -227,7 +227,7 @@ app.refresh_short.days.one	{days} day ago
 app.refresh_short.days.few	{days} days ago
 app.refresh_short.days.many	{days} days ago
 app.refresh.tooltip.unknown	Last update time is unknown
-app.refresh.tooltip.updated	Updated: {date}
+app.refresh.tooltip.updated	Exact time: {date}
 dialog.running.title	Add from running and windows
 dialog.running.hint	Applications that are running or have an open window. Tick the ones you need or drag across rows. Already added items are disabled.
 dialog.running.search_placeholder	Search running applications…
@@ -239,23 +239,23 @@ dialog.settings.heading	Interface
 dialog.settings.show_path	Show “Path” column
 dialog.settings.show_checkboxes	Show “Select” column
 dialog.settings.allow_protected	Allow closing system tools and consoles
-dialog.settings.allow_protected.tooltip	System tools, command lines and some service programs are protected from closing by default. This option removes that protection; App Opener itself stays protected.
+dialog.settings.allow_protected.tooltip	System tools, consoles and some service programs are protected from closing by default. This option removes that protection; AppDeck itself stays protected.
 dialog.settings.hint	Log and summary are in the bottom panel. Actions are in the right-click menu. Double-click a column border to fit its width.
 dialog.settings.reset_ui	Reset appearance
-dialog.settings.reset_ui.tooltip	Restore default column widths, window size, filter bar and dialog sizes
+dialog.settings.reset_ui.tooltip	Restore default column widths, window size, filter panel state and dialog sizes
 dialog.settings.reset_ui.title	Reset appearance
-dialog.settings.reset_ui.question	Reset the appearance?\n\nColumn widths, window size, the filter bar and dialog sizes will return to defaults. Applications, profiles and hidden items will stay as they are.
+dialog.settings.reset_ui.question	Reset the appearance?\n\nColumn widths, window size, filter panel state and dialog sizes will return to defaults. Applications, profiles and hidden items will stay as they are.
 dialog.settings.security.title	Security
-dialog.settings.security.question	Allow closing system tools and consoles (Command Prompt, PowerShell and others)?\n\nThey can be closed with STOP, a profile or the row menu. App Opener itself stays protected.
+dialog.settings.security.question	Allow closing system tools and consoles (Command Prompt, PowerShell and others)?\n\nThey can be closed with STOP, a profile or the row menu. AppDeck itself stays protected.
 dialog.profile.edit.title	Edit profile
 dialog.profile.edit.title_new	New profile
 dialog.profile.edit.color_tooltip	Choose profile color
 dialog.profile.edit.color_accessible	Profile color
 dialog.profile.edit.color_swatch.tooltip	Profile color: {color}
 dialog.profile.edit.name_placeholder	Profile name
-dialog.profile.edit.launch_title	Open when launching the profile
+dialog.profile.edit.launch_title	Launch when the profile starts
 dialog.profile.edit.pick_launch	Choose applications
-dialog.profile.edit.close_title	Close when launching the profile
+dialog.profile.edit.close_title	Close when the profile starts
 dialog.profile.edit.close_all_badge	all
 dialog.profile.edit.mode_accessible	Close mode when launching the profile
 dialog.profile.edit.mode.all_others	All other applications
@@ -269,7 +269,7 @@ dialog.profile.edit.close_title_selected	Close these applications:
 dialog.profile.edit.close_title_except	Do not close these applications:
 dialog.profile.edit.no_exceptions	No exceptions — all running applications will be closed
 dialog.profile.edit.all_others_hint	All running applications will be closed except those selected to launch. System protection is preserved.
-dialog.profile.edit.none_hint	Applications are not closed.
+dialog.profile.edit.none_hint	No applications will be closed.
 dialog.profile.edit.preview.more	 and {count} more
 dialog.profile.edit.preview.open	Will open: {names}
 dialog.profile.edit.preview.open_tooltip	Will open:\n{names}
@@ -289,15 +289,15 @@ dialog.profile.edit.picker.hidden_tooltip	Hidden application: explicitly added t
 dialog.profile.picker.search_placeholder	Search applications…
 dialog.profile.picker.count	Selected: {count}
 summary.open.title	Will open
-summary.open.subtitle	By START button
+summary.open.subtitle	By the START button
 summary.open.empty	Nothing selected
 summary.close.title	Will close
-summary.close.subtitle	By STOP button
+summary.close.subtitle	By the STOP button
 summary.close.empty	None of the selected applications are running
 summary.empty_selection	Nothing selected: nothing to launch.
 summary.security_notice	Protection of system tools and consoles is off — they can be closed.
 controller.log.security_enabled	Protection of system tools and consoles is off — they can be closed
-controller.log.security_disabled	System protection is back on: system tools and consoles are not closed
+controller.log.security_disabled	System protection is back on: system tools and consoles will not be closed
 controller.profile.copy_suffix	 (copy)
 controller.profile.copy_suffix_number	 (copy {counter})
 controller.log.close_not_running	{name}: no longer running
@@ -312,7 +312,7 @@ controller.log.snapshot_failed	Failed to check running applications
 controller.log.status_mass_save_failed	Failed to save new statuses
 controller.log.status_restore_failed	Failed to save restored statuses
 controller.error.name_required	Enter an application name.
-controller.error.not_exe	File {path} is not an .exe.
+controller.error.not_exe	File {path} must be an .exe.
 controller.error.file_not_found	File not found: {path}.
 controller.error.protected	{file_name} — protected process, cannot be added.
 controller.error.busy	Wait for the current operation to finish.
@@ -344,11 +344,11 @@ app_control.shell_error.dde_busy	the application is busy with another request
 app_control.shell_error.no_default_app	no default application for this file
 app_control.shell_error.dll_missing	a required system component is missing
 app_control.shell_error.cancelled	launch cancelled (no administrator rights)
-app_control.shell_error.code	Windows could not launch the application (code {code})
+app_control.shell_error.code	Could not launch the application (code {code})
 app_control.launch.protected	protected process
 app_control.launch.file_not_found	file not found: {target}
 app_control.launch.admin_requested	administrator rights requested
-app_control.force.no_rights	{name}: could not close — run App Opener as administrator
+app_control.force.no_rights	{name}: could not close — run AppDeck as administrator
 app_control.force.failed	{name}: could not terminate the application
 app_control.close.protected_list	{name}: protected process
 app_control.close.protected	{name}: protected from closing
@@ -362,7 +362,7 @@ storage.save_settings_failed	Failed to save settings: {error}
 storage.profile_default_name	Profile
 discovery.error.pywin32	Could not start app search: a system component is missing. Please reinstall the application.
 discovery.log.shortcut_failed	Failed to read shortcut {path}: {error}
-discovery.log.apps_folder_failed	Failed to read shell:AppsFolder: {error}
+discovery.log.apps_folder_failed	Failed to read shell:AppsFolder — {error}
 discovery.log.packages_failed	Failed to get the package list: {error}
 discovery.log.packages_code	Get-AppxPackage returned code {code}
 discovery.log.packages_parse	Failed to parse the package list: {error}
@@ -379,7 +379,7 @@ elevation.error.no_processes	no processes list
 elevation.error.invalid_result	helper returned an invalid result
 elevation.error.close_failed	failed to close
 elevation.error.pid_reused	PID reused, process left untouched
-elevation.error.no_rights_terminate	no rights even as administrator
+elevation.error.no_rights_terminate	insufficient rights even as administrator
 elevation.error.force_failed	failed to terminate process
 elevation.error.shell_no_rights	no rights to start the helper (UAC cancelled?)
 elevation.error.shell_cancelled	launch cancelled in the UAC dialog
@@ -389,81 +389,9 @@ elevation.error.share_dir_failed	failed to create exchange folder: {error}
 elevation.error.request_prepare_failed	failed to prepare the request: {error}
 elevation.error.request_read_failed	failed to read the request: {error}
 elevation.error.no_admin	no administrator rights
-cli.error.unhandled	Unexpected error
-cli.error.title	Error
-cli.ui_argument_required	--ui requires a value: qt or tk
-cli.ui_argument_unknown	Unknown interface: {ui}. Available: qt, tk
 icons.error.missing	Missing icon {name}: {error}
 icons.error.not_svg	File {path} is not an SVG.
-tk.status.running_locked	running 🔒
-tk.status.protected	🔒 protected
-tk.status.running	running
-tk.running.title	Add from running and windows
-tk.running.hint	Processes and applications with open windows. Select one or more (Ctrl or Shift). Entries already in the list are marked.
-tk.running.column.name	Name
-tk.running.column.path	Path
-tk.running.column.window	Window
-tk.running.column.status	Status
-tk.running.cancel	Cancel
-tk.running.add	Add
-tk.running.refresh	Refresh list
-tk.running.error_read	Failed to read running applications and windows
-tk.running.error_title	From running and windows
-tk.running.existing_status	already in list
-tk.running.counts	Running and open: {open} | Already in list: {listed}
-tk.running.no_selection	Select an application.
-tk.running.all_existing	All selected applications are already in the list.
-tk.running.already_exists	This application is already in the list.
-tk.app.loading	Loading application list...
-tk.app.search_label	Search:
-tk.app.refresh	Refresh list
-tk.app.start_button	START
-tk.app.check_button	Preview
-tk.app.select_all	Select all
-tk.app.clear_all	Clear all
-tk.app.add_title	Add application
-tk.app.add_manual	Manually…
-tk.app.add_running	From running…
-tk.app.column.name	Application
-tk.app.column.status	Status
-tk.app.log_title	Log
-tk.app.counts	Found: {found} | Shown: {shown} | Selected: {selected}
-tk.app.add_file_filter	Programs
-tk.app.add_exists	“{name}” is already in the list.
-tk.app.added	Added: {name}
-tk.app.running_error_title	From running and windows
-tk.app.running_none	No matching running applications or windows found.
-tk.app.running_added	Added from running and windows: {names}
-tk.app.refreshing	Refreshing the application list...
-tk.app.check_title	Preview
-tk.app.check_empty	The application list is empty.
-tk.app.check_error	Preview run error
-tk.app.error_title	Error
-tk.app.check.will_launch	Will launch:\n{names}
-tk.app.check.will_close	Will close:\n{names}
-tk.app.check.already_running	Already running (will stay):\n{names}
-tk.app.check.protected	Protected from closing (will stay):\n{names}
-tk.app.check.no_changes	No changes.
-tk.app.start_title	START
-tk.app.start_empty	The application list is empty.
-tk.app.start_nothing_selected	Nothing selected
-tk.app.start_close_all_question	Close all applications from the list?
-tk.app.start_warning_title	Warning
-tk.app.start_warning_text	START closes unselected applications from the list without additional confirmation.\n\nUnsaved data may be lost. Use “Preview” to see the action plan first.
-tk.app.starting	Running...
-tk.app.result.launched	Launched: {names}
-tk.app.result.closed	Closed: {names}
-tk.app.result.forced_closed	Force-closed: {names}
-tk.app.result.awaiting	Awaiting confirmation: {names}
-tk.app.result.already_running	Already running: {names}
-tk.app.result.protected_skipped	Protected, not closing: {names}
-tk.app.error_prefix	Error: {message}
-tk.app.result.errors_title	Errors
-tk.app.result.awaiting_title	Awaiting confirmation
-tk.app.result.awaiting_text	Not closed: they show a save dialog or closing tray applications is disabled in settings (close_tray_apps).\n\n{names}
-tk.app.result.no_changes	No changes.
-tk.app.result.error_prefix	Error: {message}
-first_run.title	Welcome to App Opener
+first_run.title	Welcome to AppDeck
 first_run.subtitle	Choose where to look for installed applications. You can change this later in settings.
 first_run.source.shortcuts	Shortcuts and Start menu
 first_run.source.shortcuts.hint	programs in the Start menu, on the desktop and taskbar
@@ -538,7 +466,7 @@ hotkeys.toggle	Check or uncheck the current row
 hotkeys.select_all	Check all visible applications
 hotkeys.help	Open help
 hotkeys.settings	Open settings
-hotkeys.locked	Toggle the current row's lock
+hotkeys.locked	Toggle close protection for the current row
 hotkeys.hidden	Hide or show the current row
 hotkeys.admin	Toggle running as administrator
 hotkeys.remove	Remove the manually added application
@@ -563,33 +491,33 @@ dialog.settings.tab.tray	Tray and notifications
 dialog.settings.tab.about	About
 dialog.settings.tray.heading	Tray and notifications
 dialog.settings.tray.hint	Close to tray, start minimized, autostart, and the global hotkey Ctrl+Alt+Space.
-dialog.settings.about.heading	App Opener
-dialog.settings.about.version	Version 1.0
-dialog.settings.about.description	Shows installed applications, launches and closes only selected ones, and supports profiles and app protection.
-dialog.settings.about.stack	Works on Windows 10 and 11
+dialog.settings.about.heading	AppDeck
+dialog.settings.about.version	Version {version}
+dialog.settings.about.description	Installed applications in one list: launch and close selected ones, with profiles and protection.
+dialog.settings.about.stack	For Windows 10 and 11
 dialog.settings.security.heading	App protection
 dialog.help.topic.getting_started.title	Getting started
-dialog.help.topic.getting_started.body	App Opener shows installed applications as a list. Tick the ones you need and press START — only selected applications will launch. STOP closes only selected running applications.\n\nFirst run\nOn first launch you can choose the language, theme and where to look for applications. You can change all of this later in settings.\n\nSelecting applications\n• Click a row or the box on the left to toggle the mark.\n• Drag across rows to select or clear a group.\n• The “Selected” counter and START/STOP buttons update instantly.\n\nStarting and closing\nSTART is inactive while nothing is selected. STOP only affects selected running applications; system tools and consoles are not closed by default.
+dialog.help.topic.getting_started.body	AppDeck shows installed applications as a list. Tick the ones you need and press START — only selected applications will launch. STOP closes only selected running applications.\n\nFirst run\nOn first launch, choose the language, theme and application sources. You can change all of this later in settings.\n\nSelecting applications\n• Click a row or the box on the left to toggle the mark.\n• Drag across rows to select or clear a group.\n• The “Selected” counter and START/STOP buttons update instantly.\n\nLaunching and closing\nSTART is inactive while nothing is selected. STOP closes only selected running applications; system tools and consoles are not closed by default.
 dialog.help.topic.main.title	Main window
-dialog.help.topic.main.body	The main window consists of a top search and action bar, the application table and a bottom log and summary panel.\n\nSearch and filters\n• Search covers name, original name, path and processes.\n• Queries is:running, is:favorite, is:hidden, is:system narrow the list.\n• Filter chips switch quick categories; the Filters button shows or hides the chip bar.\n\nSorting and columns\n• Click a header to sort by that column; click again to reverse.\n• Double-click a header border to fit the column width to its contents.\n• The Path and Selection columns can be hidden in settings.\n\nRow and menu\nThe “•••” button on the hovered row opens actions for that row only; right-clicking a selected row applies actions to all selected rows. The menu contains launch and close, favorites, hiding, close protection, run as administrator, rename, open folder, removal of manually added applications and clearing the selection.\n\nLog and summary\nThe bottom panel opens the Log and Summary tabs: the log keeps events of the current session, and the summary shows what will open and close before an action.
+dialog.help.topic.main.body	The main window consists of a top search and action bar, the application table and a bottom log and summary panel.\n\nSearch and filters\n• Search covers name, original name, path and processes.\n• Queries is:running, is:favorite, is:hidden, is:system narrow the list.\n• Filter chips switch quick categories; the Filters button shows or hides the filter bar.\n\nSorting and columns\n• Click a header to sort by that column; click again to reverse.\n• Double-click a header border to fit the column width to its contents.\n• The Path and Select columns can be hidden in settings.\n\nRow and menu\nThe “•••” button on the hovered row opens actions for that row only; right-clicking a selected row applies actions to all selected rows. The menu contains launch and close, favorites, hiding, close protection, run as administrator, rename, open folder, removal of manually added applications and clearing the selection.\n\nLog and summary\nThe bottom panel opens the Log and Summary tabs: the log keeps events of the current session, and the summary shows what will open and close before an action.
 dialog.help.topic.profiles.title	Profiles
-dialog.help.topic.profiles.body	A profile is a set of applications to launch plus a closing rule. Profiles live in the second row of the window and launch with a click on the capsule.\n\nCreating and editing\nThe Create profile button opens the editor: name, color, launch list and close list. An application cannot be in both lists at once.\n\nClosing modes\n• Do not close anything — launch only.\n• Close selected — close the listed applications.\n• All others — close everything running except profile applications.\n• All except selected — close everything except the exceptions list.\n\nSystem protection always applies and is not disabled by profiles. Right-click a capsule to edit, duplicate, create a desktop shortcut or delete; deletion requires confirmation.
+dialog.help.topic.profiles.body	A profile is a set of applications to launch plus a closing rule. Profiles live in the second row of the window and launch with a click on the capsule.\n\nCreating and editing\nThe Create profile button opens the editor: name, color, launch list and close list. An application cannot be in both the launch and close lists at once.\n\nClosing modes\n• Close nothing — launch only.\n• Only selected applications — close the listed applications.\n• All other applications — close everything running except profile applications.\n• Everything except selected applications — close everything except the exceptions list.\n\nSystem protection always applies and cannot be disabled by profiles. Right-click a capsule to edit, duplicate or delete; deletion requires confirmation.
 dialog.help.topic.security.title	Process protection
-dialog.help.topic.security.body	App Opener closes only applications from its own list. The app itself and critical system processes are always protected.\n\nRow protection\nThe Protect from closing item prevents closing an application in the main table; toggle it in the menu or with Ctrl+L. Profiles ignore this protection.\n\nSystem protection\nCommand Prompt, PowerShell, Windows Terminal, system tools and some service programs are not closed by default, but they remain visible in the list and can be launched.\n\nRemoving protection\nIn settings, on the Protection tab, you can allow closing system tools and consoles — confirmation is required. App Opener itself always stays protected.\n\nHidden applications\nHidden applications do not take part in bulk START and STOP until selected explicitly, for example by a profile.
+dialog.help.topic.security.body	AppDeck closes only applications from its own list. The app itself and critical system processes are always protected.\n\nRow protection\nThe Protect from closing item prevents closing an application in the main table; toggle it in the menu or with Ctrl+L. Profiles ignore user protection but respect system protection.\n\nSystem protection\nCommand Prompt, PowerShell, Windows Terminal, system tools and some service programs are not closed by default, but they remain visible in the list and can be launched.\n\nRemoving protection\nIn settings, on the Protection tab, you can allow closing system tools and consoles — confirmation is required. AppDeck itself and critical system processes always stay protected.\n\nHidden applications\nHidden applications do not take part in bulk START and STOP until selected explicitly, for example by a profile.
 dialog.help.topic.settings.title	Settings and appearance
-dialog.help.topic.settings.body	Settings open with the gear button or Ctrl+, and are split into tabs.\n\nTabs\n• General — language, Path and Selection columns.\n• Appearance — theme and accent.\n• Finding apps — where to look for applications.\n• Protection — system tools and console protection.\n• Tray and notifications — tray mode, start with Windows, and the global Ctrl+Alt+Space hotkey.\n• About — application info.\n\nAppearance\nTheme and accent apply immediately. Five accents: Mono, Copper, Brass, Plum, Sage; the light theme is warm, the dark theme is almost black.\n\nFinding apps\nApplications are searched in the Start menu, desktop and taskbar, among installed programs, in Microsoft Store and in portable folders. Manually added applications always stay in the list; source changes apply on the next list refresh.\n\nReset appearance\nThe Reset appearance button returns column widths, window size, filter panel state and dialog sizes to defaults; applications, profiles and statuses stay unchanged.
+dialog.help.topic.settings.body	Settings open with the gear button or Ctrl+, and are split into tabs.\n\nTabs\n• General — language, Path and Select columns.\n• Appearance — theme and accent.\n• Finding apps — where to look for applications.\n• Keyboard shortcuts — the list of key combinations.\n• Protection — system tools and console protection.\n• Tray and notifications — tray mode, start with Windows and the global Ctrl+Alt+Space hotkey.\n• About — application info.\n\nAppearance\nTheme and accent apply immediately. Five accents: Mono, Copper, Brass, Plum, Sage; the light theme is warm, the dark theme is almost black.\n\nFinding apps\nApplications are searched in the Start menu, desktop and taskbar, among installed programs, in Microsoft Store and in portable folders. Manually added applications always stay in the list; source changes apply on the next list refresh.\n\nReset appearance\nThe Reset appearance button returns column widths, window size, filter panel state and dialog sizes to defaults; applications, profiles and statuses stay unchanged.
 dialog.help.topic.hotkeys.title	Keyboard shortcuts
 app.details.log.clear	Clear
 app.bug.tooltip	Report a bug
 dialog.report.title	Report a bug
 dialog.report.type.label	Type
 dialog.report.type.bug	Bug
-dialog.report.type.feature	Idea
+dialog.report.type.feature	Suggestion
 dialog.report.type.other	Other
 dialog.report.description.label	Description
 dialog.report.description.placeholder	What went wrong?
 dialog.report.steps.label	Steps to reproduce
-dialog.report.steps.placeholder	1. Open...\n2. Click...
+dialog.report.steps.placeholder	1. Open…\n2. Click…
 dialog.report.include_log	Include recent log lines
 dialog.report.include_system	Include app version and OS
 dialog.report.includes_none	The report will include only type, description and steps.
@@ -598,7 +526,7 @@ dialog.report.includes_system	The app version and system info will be added.
 dialog.report.includes_both	The last {count} log lines, app version and system info will be added.
 dialog.report.copy	Copy report
 dialog.report.github	Open on GitHub
-dialog.report.github.unavailable	The project page link is not set yet
+dialog.report.github.unavailable	Repository link is not configured
 dialog.report.copied	Report copied to clipboard
 dialog.report.error.description	Please describe the problem.
 report.text.type	Type: {value}
@@ -609,8 +537,6 @@ report.text.log	Log (last {count} lines):\n{value}
 report.text.log_empty	Log is empty
 app.details.log.empty	The log is empty
 app.details.log.cleared	Log cleared
-app.profile.action.shortcut	Create desktop shortcut
-app.profile.shortcut.stub	A desktop shortcut for profile “{name}” is coming soon.
 dialog.running.loading	Loading the application list…
 dialog.report.freeform.label	Your message
 dialog.report.freeform.placeholder.feature	Describe your idea…
@@ -622,7 +548,7 @@ dialog.settings.close_to_tray.hint	The close button hides the window to the tray
 dialog.settings.start_minimized	Start minimized to tray
 dialog.settings.start_minimized.hint	The window stays hidden at startup; open it from the tray or with Ctrl+Alt+Space.
 dialog.settings.autostart	Start with Windows
-dialog.settings.autostart.hint	Adds App Opener to the current user's startup items (HKCU registry).
+dialog.settings.autostart.hint	Adds AppDeck to the current user's startup items (HKCU registry).
 dialog.settings.global_hotkey	Global hotkey Ctrl+Alt+Space
 dialog.settings.global_hotkey.hint	Shows or hides the window from any application. If another program uses the combination, it will not be registered.
 tray.menu.open	Open
@@ -633,11 +559,22 @@ tray.menu.settings	Settings
 tray.menu.help	Help
 tray.menu.report	Report a bug
 tray.menu.exit	Exit
-tray.message.hidden.title	App Opener is minimized to the tray
+tray.message.hidden.title	AppDeck is minimized to the tray
 tray.message.hidden.body	The app keeps running. Click the tray icon or press Ctrl+Alt+Space to open the window.
 app.log.error.autostart	Could not change autostart
 app.log.error.global_hotkey	Could not register the global hotkey Ctrl+Alt+Space
-app.log.single_instance	App Opener is already running
+app.log.single_instance	AppDeck is already running
 app.log.single_instance_activated	Repeated launch: activated the running app window
-dialog.single_instance.title	App Opener is already running
+dialog.single_instance.title	AppDeck is already running
 dialog.single_instance.message	The running app window was not found. Open it from the tray icon or press Ctrl+Alt+Space.
+dialog.settings.language.system	System (Windows language)
+dialog.settings.shortcut.heading	Desktop shortcut
+dialog.settings.shortcut.hint	Create an AppDeck shortcut on the desktop to launch the app directly from there.
+dialog.settings.shortcut.button	Create desktop shortcut
+dialog.settings.shortcut.done	Shortcut created: {path}
+dialog.settings.shortcut.error	Could not create the shortcut: {error}
+app.log.shortcut_created	Desktop shortcut created: {path}
+app.log.error.shortcut	Could not create desktop shortcut: {error}
+app.log.error.quit	Error while shutting down
+shortcut.error.desktop	Desktop folder not found: {path}
+shortcut.error.missing	Shortcut was not created: {path}

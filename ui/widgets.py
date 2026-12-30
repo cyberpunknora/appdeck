@@ -12,6 +12,7 @@ from typing import Any, Callable
 from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
+    QPoint,
     QPropertyAnimation,
     QRectF,
     QSize,
@@ -34,6 +35,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QFrame,
     QGraphicsDropShadowEffect,
@@ -86,6 +88,7 @@ DIALOG_FADE_MS = 140
 MENU_FADE_MS = 90
 INFO_BAR_FADE_MS = 160
 TOGGLE_ANIM_MS = 120
+COMBO_POPUP_GAP = 4
 
 
 class ElidedLabel(QLabel):
@@ -613,7 +616,33 @@ class StyledComboBox(QComboBox):
             Qt.WidgetAttribute.WA_TranslucentBackground, True
         )
         container.setAutoFillBackground(False)
+        self._position_popup(container)
         self._apply_popup_mask(container)
+
+    def _position_popup(self, container: QWidget) -> None:
+        """Поставить список под полем (или над ним) по его левому краю.
+
+        Fusion по умолчанию накрывает popup само поле выбора; здесь список
+        выравнивается по ширине поля и открывается рядом с ним.
+        """
+
+        screen = self.screen() or QApplication.primaryScreen()
+        top_left = self.mapToGlobal(QPoint(0, 0))
+        width = self.width()
+        height = container.height()
+        x = top_left.x()
+        below = top_left.y() + self.height() + COMBO_POPUP_GAP
+        above = top_left.y() - height - COMBO_POPUP_GAP
+        y = below
+        if screen is not None:
+            area = screen.availableGeometry()
+            space_below = area.bottom() - (top_left.y() + self.height())
+            space_above = top_left.y() - area.top()
+            if space_below < height and space_above > space_below:
+                y = above
+            y = max(area.top(), min(y, area.bottom() - height + 1))
+            x = max(area.left(), min(x, area.right() - width + 1))
+        container.setGeometry(x, y, width, height)
 
     def _apply_popup_mask(self, container: QWidget) -> None:
         path = _rounded_rect_path(

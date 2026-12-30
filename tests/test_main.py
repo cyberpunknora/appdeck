@@ -20,45 +20,25 @@ from main import (  # noqa: E402
     fresh_environment,
     is_fresh_run,
     is_profile_run,
-    parse_ui_argument,
 )
 
 
-class UiArgumentTest(unittest.TestCase):
-    def test_default_is_qt(self) -> None:
-        self.assertEqual(parse_ui_argument([]), "qt")
-
-    def test_qt_flag(self) -> None:
-        self.assertEqual(parse_ui_argument(["--ui", "qt"]), "qt")
-
-    def test_equals_form(self) -> None:
-        self.assertEqual(parse_ui_argument(["--ui=tk"]), "tk")
-
-    def test_last_value_wins(self) -> None:
-        self.assertEqual(parse_ui_argument(["--ui", "qt", "--ui=tk"]), "tk")
-
-    def test_unknown_value_is_rejected(self) -> None:
-        with self.assertRaises(SystemExit):
-            parse_ui_argument(["--ui", "gtk"])
-
-    def test_missing_value_is_rejected(self) -> None:
-        with self.assertRaises(SystemExit):
-            parse_ui_argument(["--ui"])
-
-    def test_unrelated_arguments_are_ignored(self) -> None:
-        self.assertEqual(parse_ui_argument(["--verbose", "main.py"]), "qt")
-
+class CliFlagsTest(unittest.TestCase):
     def test_fresh_flag_is_recognized(self) -> None:
         self.assertTrue(is_fresh_run(["--fresh"]))
-        self.assertTrue(is_fresh_run(["--ui", "qt", "--fresh"]))
         self.assertFalse(is_fresh_run([]))
         self.assertFalse(is_fresh_run(["--freshness"]))
 
     def test_profile_flag_is_recognized(self) -> None:
         self.assertTrue(is_profile_run(["--profile"]))
-        self.assertTrue(is_profile_run(["--ui", "qt", "--profile"]))
         self.assertFalse(is_profile_run([]))
         self.assertFalse(is_profile_run(["--profiles"]))
+
+    def test_legacy_ui_flag_is_gone(self) -> None:
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertNotIn("tkinter", source)
+        self.assertNotIn("parse_ui_argument", source)
+        self.assertFalse((ROOT / "gui.py").exists())
 
 
 class SingleInstanceMainTest(unittest.TestCase):
@@ -90,7 +70,7 @@ class SingleInstanceMainTest(unittest.TestCase):
                 main_module.window_activation, "notify_already_running"
             ) as notify,
         ):
-            main_module.main(["--ui", "qt"])
+            main_module.main([])
         activate.assert_called_once_with(main_module.tr("app.window_title"))
         notify.assert_not_called()
         self.assertEqual(instance.acquire_calls, 1)
@@ -112,7 +92,7 @@ class SingleInstanceMainTest(unittest.TestCase):
                 main_module.window_activation, "notify_already_running"
             ) as notify,
         ):
-            main_module.main(["--ui", "qt"])
+            main_module.main([])
         notify.assert_called_once_with(
             main_module.tr("dialog.single_instance.title"),
             main_module.tr("dialog.single_instance.message"),
@@ -156,7 +136,7 @@ class SingleInstanceMainTest(unittest.TestCase):
             patch("controller.AppController", FakeController),
             patch.object(main_module, "run_qt"),
         ):
-            main_module.main(["--ui", "qt"])
+            main_module.main([])
         write_pid.assert_called_once_with()
         clear_pid.assert_called_once_with()
         self.assertEqual(instance.release_calls, 1)
@@ -223,7 +203,7 @@ class FreshEnvironmentTest(unittest.TestCase):
             patch.object(main_module, "configure_logging"),
             patch.object(main_module, "run_qt", side_effect=fake_run_qt),
         ):
-            main_module.main(["--fresh", "--ui", "qt"])
+            main_module.main(["--fresh"])
 
         settings_path = captured["settings_path"]
         assert isinstance(settings_path, Path)

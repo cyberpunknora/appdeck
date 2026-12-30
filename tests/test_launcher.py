@@ -165,7 +165,7 @@ class AutostartTest(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "win32", "Windows named mutex")
 class SingleInstanceTest(unittest.TestCase):
     def test_second_instance_is_rejected_until_release(self) -> None:
-        name = f"Local\\AppOpenerTest-{uuid.uuid4().hex}"
+        name = f"Local\\AppDeckTest-{uuid.uuid4().hex}"
         first = SingleInstance(name)
         second = SingleInstance(name)
         self.assertTrue(first.acquire())
@@ -179,7 +179,7 @@ class SingleInstanceTest(unittest.TestCase):
             second.release()
 
     def test_release_is_idempotent(self) -> None:
-        instance = SingleInstance(f"Local\\AppOpenerTest-{uuid.uuid4().hex}")
+        instance = SingleInstance(f"Local\\AppDeckTest-{uuid.uuid4().hex}")
         self.assertTrue(instance.acquire())
         instance.release()
         instance.release()
@@ -311,22 +311,22 @@ class WindowActivationTest(unittest.TestCase):
 
     def test_find_window_prefers_visible_main_window_of_pid(self) -> None:
         records = [
-            {"hwnd": 10, "pid": 1, "title": "App Opener", "visible": True, "minimized": False},
-            {"hwnd": 20, "pid": 2, "title": "App Opener", "visible": False, "minimized": False},
+            {"hwnd": 10, "pid": 1, "title": "AppDeck", "visible": True, "minimized": False},
+            {"hwnd": 20, "pid": 2, "title": "AppDeck", "visible": False, "minimized": False},
             {"hwnd": 30, "pid": 2, "title": "Настройки", "visible": True, "minimized": False},
-            {"hwnd": 40, "pid": 2, "title": "App Opener", "visible": True, "minimized": False},
+            {"hwnd": 40, "pid": 2, "title": "AppDeck", "visible": True, "minimized": False},
         ]
         with self._window_patches(records):
             self.assertEqual(window_activation.find_window_for_pid(2), 40)
 
     def test_find_window_returns_minimized_visible_or_hidden_main(self) -> None:
         minimized = [
-            {"hwnd": 40, "pid": 2, "title": "App Opener", "visible": True, "minimized": True},
+            {"hwnd": 40, "pid": 2, "title": "AppDeck", "visible": True, "minimized": True},
         ]
         with self._window_patches(minimized):
             self.assertEqual(window_activation.find_window_for_pid(2), 40)
         hidden = [
-            {"hwnd": 20, "pid": 2, "title": "App Opener", "visible": False, "minimized": False},
+            {"hwnd": 20, "pid": 2, "title": "AppDeck", "visible": False, "minimized": False},
             {"hwnd": 21, "pid": 2, "title": "", "visible": False, "minimized": False},
         ]
         with self._window_patches(hidden):
@@ -335,14 +335,14 @@ class WindowActivationTest(unittest.TestCase):
     def test_find_window_prefers_foreground_dialog_of_pid(self) -> None:
         records = [
             {"hwnd": 30, "pid": 2, "title": "Настройки", "visible": True, "minimized": False},
-            {"hwnd": 40, "pid": 2, "title": "App Opener", "visible": True, "minimized": False},
+            {"hwnd": 40, "pid": 2, "title": "AppDeck", "visible": True, "minimized": False},
         ]
         with self._window_patches(records, foreground=30):
             self.assertEqual(window_activation.find_window_for_pid(2), 30)
 
     def test_find_window_ignores_foreign_pid_and_invalid_input(self) -> None:
         records = [
-            {"hwnd": 10, "pid": 1, "title": "App Opener", "visible": True, "minimized": False},
+            {"hwnd": 10, "pid": 1, "title": "AppDeck", "visible": True, "minimized": False},
         ]
         with self._window_patches(records):
             self.assertIsNone(window_activation.find_window_for_pid(2))

@@ -163,7 +163,7 @@ class NormalizeSettingsTest(StorageTestBase):
 
     def test_language_and_theme_defaults_and_validation(self) -> None:
         normalized = normalize_settings({})["ui"]
-        self.assertEqual(normalized["language"], "ru")
+        self.assertEqual(normalized["language"], "system")
         self.assertEqual(normalized["theme"], "dark")
         self.assertEqual(normalized["accent"], "mono")
 
@@ -174,13 +174,19 @@ class NormalizeSettingsTest(StorageTestBase):
         self.assertEqual(normalized["theme"], "system")
         self.assertEqual(normalized["accent"], "sage")
 
+        normalized = normalize_settings(
+            {"ui": {"language": "system", "theme": "light"}}
+        )["ui"]
+        self.assertEqual(normalized["language"], "system")
+        self.assertEqual(normalized["theme"], "light")
+
         for ui in (
             {"language": "de", "theme": "blue", "accent": "blue"},
             {"language": 1, "theme": True, "accent": 1},
         ):
             with self.subTest(ui=ui):
                 fixed = normalize_settings({"ui": ui})["ui"]
-                self.assertEqual(fixed["language"], "ru")
+                self.assertEqual(fixed["language"], "system")
                 self.assertEqual(fixed["theme"], "dark")
                 self.assertEqual(fixed["accent"], "mono")
 

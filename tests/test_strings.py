@@ -156,9 +156,10 @@ class I18nRuntimeTest(unittest.TestCase):
         self.assertEqual(i18n.trn("app.start.tooltip", 2), "Launch: 2 applications")
 
     def test_resolve_language(self) -> None:
+        self.assertEqual(i18n.DEFAULT_LANGUAGE, "system")
         self.assertEqual(i18n.resolve_language("ru"), "ru")
         self.assertEqual(i18n.resolve_language("en"), "en")
-        self.assertEqual(i18n.resolve_language("de"), "ru")
+        self.assertEqual(i18n.resolve_language("de"), "en")
         with patch.object(i18n, "_system_language", return_value="en"):
             self.assertEqual(i18n.resolve_language("system"), "en")
         with patch.object(i18n, "_system_language", return_value="ru"):

@@ -1,8 +1,8 @@
-"""Чтение и запись пользовательских данных App Opener.
+"""Чтение и запись пользовательских данных AppDeck.
 
-Модуль ничего не знает про интерфейс и процессы: только JSON-файлы рядом
-с приложением. Все записи атомарные, чтобы сбой питания или падение
-приложения не оставило полузаписанный файл.
+Модуль ничего не знает про интерфейс и процессы: только JSON-файлы в
+папке данных пользователя (``%APPDATA%\\AppDeck``). Все записи атомарные,
+чтобы сбой питания или падение приложения не оставило полузаписанный файл.
 """
 
 from __future__ import annotations
@@ -16,9 +16,11 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import paths
+
 BASE_DIR = Path(__file__).resolve().parent
-SETTINGS_PATH = BASE_DIR / "settings.json"
-APPS_CONFIG_PATH = BASE_DIR / "apps.json"
+SETTINGS_PATH = paths.DATA_DIR / "settings.json"
+APPS_CONFIG_PATH = paths.DATA_DIR / "apps.json"
 
 SETTINGS_SCHEMA_VERSION = 11
 
@@ -99,13 +101,13 @@ UI_DEFAULTS: dict[str, Any] = {
     # пусто — колонки подгоняются по содержимому.
     "small_column_widths": {},
     # Язык, тема и акцент оформления (шаги S7 и 18a).
-    "language": "ru",
+    "language": "system",
     "theme": "dark",
     "accent": "mono",
 }
 
 # Допустимые значения ui.language, ui.theme и ui.accent.
-LANGUAGE_KEYS: tuple[str, ...] = ("ru", "en")
+LANGUAGE_KEYS: tuple[str, ...] = ("system", "ru", "en")
 THEME_KEYS: tuple[str, ...] = ("system", "dark", "light")
 ACCENT_KEYS: tuple[str, ...] = ("mono", "copper", "brass", "plum", "sage")
 

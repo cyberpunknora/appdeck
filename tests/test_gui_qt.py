@@ -17,6 +17,11 @@ if str(ROOT) not in sys.path:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import i18n  # noqa: E402
+import shortcut  # noqa: E402
+
+i18n.set_language("ru")
+
 from PySide6.QtCore import (  # noqa: E402
     QEvent,
     QModelIndex,
@@ -568,7 +573,7 @@ class FakeController:
                 if isinstance(ui.get("small_column_widths"), dict)
                 else {}
             ),
-            "language": ui.get("language", "ru"),
+            "language": ui.get("language", "system"),
             "theme": ui.get("theme", "dark"),
         }
 
@@ -623,7 +628,7 @@ class FakeController:
             if not isinstance(value, bool):
                 return False
         elif key == "language":
-            if value not in ("ru", "en"):
+            if value not in ("system", "ru", "en"):
                 return False
         elif key == "theme":
             if value not in ("dark", "light"):
@@ -866,7 +871,7 @@ class GuiQtTest(QtTestCase):
         self.window.deleteLater()
 
     def test_window_builds_with_visible_path_column(self) -> None:
-        self.assertEqual(self.window.windowTitle(), "App Opener")
+        self.assertEqual(self.window.windowTitle(), "AppDeck")
         self.assertFalse(self.window.table.isColumnHidden(COLUMN_PATH))
         self.assertEqual(self.window.model.rowCount(), 0)
 
@@ -1614,7 +1619,7 @@ class GuiQtTest(QtTestCase):
 
         tip = self.window.refresh_button.toolTip()
         self.assertIn("Обновлено: только что", tip)
-        self.assertIn("Обновлено:", tip)
+        self.assertIn("Точное время:", tip)
 
     def test_selected_count_is_plain_text_in_second_row(self) -> None:
         self.window._apply_filter()
@@ -2559,7 +2564,7 @@ class GuiQtTest(QtTestCase):
         window = FirstRunWindow()
         self.addCleanup(window.deleteLater)
 
-        self.assertEqual(window.windowTitle(), "App Opener")
+        self.assertEqual(window.windowTitle(), "AppDeck")
         self.assertEqual(window.objectName(), "firstRunWindow")
         self.assertEqual(
             list(window.source_checkboxes),
@@ -6528,7 +6533,7 @@ class RefreshAgeTextTest(QtTestCase):
     def test_tooltip_shows_exact_time(self) -> None:
         moment = datetime(2026, 12, 9, 9, 5, 7, tzinfo=timezone.utc)
         tooltip = refresh_tooltip(moment)
-        self.assertIn("Обновлено:", tooltip)
+        self.assertIn("Точное время:", tooltip)
         self.assertRegex(tooltip, r"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}")
         self.assertEqual(
             refresh_tooltip(None), "Время обновления неизвестно"
@@ -7323,14 +7328,10 @@ class ProfileCapsuleTest(QtTestCase):
                 if action.data() is not None
             }
             self.assertEqual(
-                set(actions), {"edit", "duplicate", "shortcut", "delete"}
+                set(actions), {"edit", "duplicate", "delete"}
             )
             self.assertEqual(actions["edit"].text(), "Редактировать")
             self.assertEqual(actions["duplicate"].text(), "Дублировать")
-            self.assertEqual(
-                actions["shortcut"].text(),
-                "Создать ярлык на рабочем столе",
-            )
             self.assertEqual(actions["delete"].text(), "Удалить")
 
             order = [
@@ -7348,7 +7349,6 @@ class ProfileCapsuleTest(QtTestCase):
                     "separator",
                     "edit",
                     "duplicate",
-                    "shortcut",
                     "separator",
                     "delete",
                 ],
@@ -8168,7 +8168,7 @@ class ProfileEditorDialogTest(QtTestCase):
             self.assertTrue(dialog.close_list_title.isHidden())
             self.assertEqual(dialog.close_count_label.text(), "—")
             self.assertIn(
-                "не закрываются", dialog.close_list_label.text()
+                "Ничего не закроется", dialog.close_list_label.text()
             )
 
             dialog.close_mode_combo.setCurrentIndex(
@@ -9508,6 +9508,8 @@ class LauncherTrayTest(QtTestCase):
         self.assertIsNotNone(window.tray_icon)
         assert window.tray_icon is not None
         self.assertFalse(window.tray_icon.icon().isNull())
+        self.assertIn(QSize(16, 16), window.tray_icon.icon().availableSizes())
+        self.assertIn(QSize(32, 32), window.tray_icon.icon().availableSizes())
 
         menu = window._tray_menu
         assert menu is not None
@@ -9552,6 +9554,87 @@ class LauncherTrayTest(QtTestCase):
         empty = profiles_menu.actions()[0]
         self.assertEqual(empty.text(), "Нет профилей")
         self.assertFalse(empty.isEnabled())
+
+    def test_tray_exit_is_deferred_until_menu_closes(self) -> None:
+        window = self._create_window()
+        menu = window._tray_menu
+        assert menu is not None
+        exit_action = [
+            action for action in menu.actions() if not action.isSeparator()
+        ][-1]
+        self.assertEqual(exit_action.text(), "Выход")
+        with patch("gui_qt.QTimer.singleShot") as single_shot:
+            exit_action.trigger()
+        self.assertFalse(window._quitting)
+        single_shot.assert_called_once()
+        delay, callback = single_shot.call_args[0]
+        self.assertEqual(delay, 0)
+        self.assertEqual(callback, window._quit_application)
+
+    def test_quit_survives_shutdown_error(self) -> None:
+        window = self._create_window()
+        with (
+            patch.object(
+                window, "_shutdown_launcher", side_effect=RuntimeError("boom")
+            ),
+            patch.object(window, "close") as close,
+            patch("gui_qt.QApplication.quit") as quit_app,
+            patch("gui_qt.LOG.exception") as log_exception,
+        ):
+            window._quit_application()
+        self.assertTrue(window._quitting)
+        close.assert_called_once()
+        quit_app.assert_called_once()
+        log_exception.assert_called_once()
+
+    def test_settings_create_shortcut_button_reports_result(self) -> None:
+        window = self._create_window()
+        dialog = SettingsDialog(
+            window.controller.ui_settings(),
+            window,
+            launcher=window.controller.launcher_settings(),
+        )
+        try:
+            emitted: list[bool] = []
+            dialog.create_shortcut_requested.connect(
+                lambda: emitted.append(True)
+            )
+            dialog.create_shortcut_button.click()
+            self.assertEqual(emitted, [True])
+            self.assertTrue(dialog.shortcut_status.isHidden())
+
+            target = Path(tempfile.gettempdir()) / "AppDeck.lnk"
+            with patch(
+                "gui_qt.shortcut.create_desktop_shortcut",
+                return_value=target,
+            ) as create:
+                window._on_create_shortcut(dialog)
+            create.assert_called_once()
+            self.assertIn(str(target), dialog.shortcut_status.text())
+            self.assertEqual(
+                dialog.shortcut_status.property("severity"), "success"
+            )
+            self.assertFalse(dialog.shortcut_status.isHidden())
+            messages = [
+                message for _time, message, _level in window._log_entries
+            ]
+            self.assertTrue(any(str(target) in message for message in messages))
+
+            with patch(
+                "gui_qt.shortcut.create_desktop_shortcut",
+                side_effect=shortcut.ShortcutError("denied"),
+            ):
+                window._on_create_shortcut(dialog)
+            self.assertIn("denied", dialog.shortcut_status.text())
+            self.assertEqual(
+                dialog.shortcut_status.property("severity"), "error"
+            )
+            messages = [
+                message for _time, message, _level in window._log_entries
+            ]
+            self.assertTrue(any("denied" in message for message in messages))
+        finally:
+            dialog.deleteLater()
 
     def test_open_hide_action_toggles_window(self) -> None:
         window = self._create_window()
@@ -9869,6 +9952,29 @@ class DialogSkeletonTest(QtTestCase):
             dialog.theme_combo.hidePopup()
             dialog.deleteLater()
 
+    def test_combo_popup_opens_below_field_aligned_by_left_edge(self) -> None:
+        dialog = SettingsDialog({"theme": "dark"})
+        try:
+            dialog.show()
+            self.application.processEvents()
+            combo = dialog.theme_combo
+            combo.showPopup()
+            self.application.processEvents()
+            container = combo.view().window()
+            combo_top_left = combo.mapToGlobal(QPoint(0, 0))
+            container_top_left = container.mapToGlobal(QPoint(0, 0))
+            self.assertEqual(container_top_left.x(), combo_top_left.x())
+            self.assertGreaterEqual(
+                container_top_left.y(),
+                combo_top_left.y() + combo.height(),
+            )
+            self.assertEqual(container.width(), combo.width())
+            self.assertFalse(container.mask().isEmpty())
+            combo.hidePopup()
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+
     def test_info_bar_shows_and_dismisses(self) -> None:
         bar = InfoBar()
         try:
@@ -9981,13 +10087,13 @@ class DialogSkeletonTest(QtTestCase):
             dialog.deleteLater()
 
     def test_report_dialog_builds_and_copies_report(self) -> None:
+        import gui_qt
+
         dialog = ReportDialog(log_lines=["[10:00:00] Ошибка: тест"])
         try:
             self.assertIsInstance(dialog.type_combo, StyledComboBox)
-            self.assertFalse(dialog.github_button.isEnabled())
-            self.assertIn(
-                "Ссылка", dialog.github_button.toolTip()
-            )
+            self.assertTrue(dialog.github_button.isEnabled())
+            self.assertIn("github.com", gui_qt.BUG_REPORT_URL)
             self.assertIn(
                 "журнала", dialog.composition_label.text()
             )

@@ -1,4 +1,4 @@
-"""Активация окна уже работающего экземпляра App Opener.
+"""Активация окна уже работающего экземпляра AppDeck.
 
 Первый экземпляр после захвата mutex пишет свой PID в файл во временной
 папке и удаляет его при выходе. Второй экземпляр при повторном запуске
@@ -17,8 +17,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-INSTANCE_PID_FILENAME = "AppOpenerSingleInstance.pid"
-DEFAULT_WINDOW_TITLE = "App Opener"
+INSTANCE_PID_FILENAME = "AppDeckSingleInstance.pid"
+DEFAULT_WINDOW_TITLE = "AppDeck"
 MESSAGEBOX_ICON_INFORMATION = 0x00000040
 MESSAGEBOX_SET_FOREGROUND = 0x00010000
 

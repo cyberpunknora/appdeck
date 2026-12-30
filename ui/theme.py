@@ -788,6 +788,15 @@ QSS = """
     QLabel#settingsHint, QLabel#dialogHint {
         color: %(text_muted)s;
     }
+    QLabel#settingsStatus {
+        color: %(text_muted)s;
+    }
+    QLabel#settingsStatus[severity="success"] {
+        color: %(success)s;
+    }
+    QLabel#settingsStatus[severity="error"] {
+        color: %(danger)s;
+    }
     QPushButton#accentPreview {
         background: %(surface_alt)s;
         border: 1px solid %(border_strong)s;

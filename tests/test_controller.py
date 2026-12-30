@@ -12,6 +12,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import i18n  # noqa: E402
+
+i18n.set_language("ru")
+
 import controller as controller_module
 from app_control import (
     ALREADY_RUNNING,
@@ -74,6 +78,10 @@ def drain(controller: AppController) -> list[ControllerEvent]:
     return events
 
 
+def forbid_real_launch(*_args, **_kwargs) -> None:
+    raise AssertionError("тест попытался запустить настоящее приложение")
+
+
 class ControllerTestBase(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -81,6 +89,21 @@ class ControllerTestBase(unittest.TestCase):
         self.temp_dir = Path(temp.name)
         self.settings_path = self.temp_dir / "settings.json"
         self.apps_path = self.temp_dir / "apps.json"
+        # Реальные приложения не должны запускаться из тестов контроллера:
+        # точечные mock.patch внутри тестов по-прежнему перекрывают эту защиту.
+        for target, name in (
+            ("app_control.launch_app", "launch_app"),
+            (controller_module, "launch_app"),
+        ):
+            patcher = (
+                mock.patch(target, side_effect=forbid_real_launch)
+                if isinstance(target, str)
+                else mock.patch.object(
+                    target, name, side_effect=forbid_real_launch
+                )
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def make_controller(
         self,
@@ -1406,7 +1429,7 @@ class SettingsTest(ControllerTestBase):
         self.assertEqual(
             controller.ui_settings(),
             {
-                "show_path": False,
+                "show_path": True,
                 "show_checkboxes": True,
                 "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
                 "column_widths_custom": True,
@@ -1417,7 +1440,7 @@ class SettingsTest(ControllerTestBase):
                 "geometry": "",
                 "dialog_sizes": dict(DIALOG_SIZE_DEFAULTS),
                 "small_column_widths": {},
-                "language": "ru",
+                "language": "system",
                 "theme": "dark",
                 "accent": "mono",
             },
@@ -1603,7 +1626,7 @@ class SettingsTest(ControllerTestBase):
             raw["ui"]["dialog_sizes"],
             {key: list(value) for key, value in DIALOG_SIZE_DEFAULTS.items()},
         )
-        self.assertEqual(raw["ui"]["show_path"], False)
+        self.assertEqual(raw["ui"]["show_path"], True)
         self.assertEqual(raw["ui"]["filters_open"], False)
         self.assertEqual(raw["ui"]["details_open"], False)
         self.assertEqual(raw["ui"]["active_filter"], "all")
@@ -1614,7 +1637,7 @@ class SettingsTest(ControllerTestBase):
         self.assertEqual(
             expected,
             {
-                "show_path": False,
+                "show_path": True,
                 "show_checkboxes": True,
                 "column_widths": dict(COLUMN_WIDTH_DEFAULTS),
                 "column_widths_custom": True,
@@ -1625,7 +1648,7 @@ class SettingsTest(ControllerTestBase):
                 "geometry": "",
                 "dialog_sizes": dict(DIALOG_SIZE_DEFAULTS),
                 "small_column_widths": {},
-                "language": "ru",
+                "language": "system",
                 "theme": "dark",
                 "accent": "mono",
             },
@@ -2020,7 +2043,7 @@ class SecuritySettingsTest(ControllerTestBase):
 
         events = drain(controller)
         self.assertIn(
-            "Защита снята настройкой",
+            "Защита системных утилит и консолей отключена",
             "\n".join(
                 str(event.payload) for event in events if event.kind == "log"
             ),
@@ -2050,7 +2073,10 @@ class SecuritySettingsTest(ControllerTestBase):
             if event.kind == "log"
         ]
         self.assertTrue(
-            any("Защита снята настройкой" in line for line in logs),
+            any(
+                "Защита системных утилит и консолей отключена" in line
+                for line in logs
+            ),
             logs,
         )
 
@@ -2220,8 +2246,16 @@ class ScanSourcesTest(ControllerTestBase):
         self.assertEqual(controller.busy_reason, "")
         self.assertFalse(controller.busy_hides_rows)
 
+        calls: list[tuple] = []
+
+        def fake_apply(*args, **kwargs):
+            calls.append((args, kwargs))
+            return OperationResult()
+
         workers = []
-        controller = self.make_controller([NOTEPAD], spawn=workers.append)
+        controller = self.make_controller(
+            [NOTEPAD], apply=fake_apply, spawn=workers.append
+        )
         controller.start()
         workers[-1]()
         drain(controller)
@@ -2232,6 +2266,7 @@ class ScanSourcesTest(ControllerTestBase):
         )
         self.assertFalse(controller.busy_hides_rows)
         workers[-1]()
+        self.assertEqual(len(calls), 1)
         self.assertEqual(controller.busy_reason, "")
         self.assertFalse(controller.busy)
 
@@ -2521,7 +2556,7 @@ class QuickActionTest(ControllerTestBase):
             if event.kind == "app_action" and not event.payload["busy"]
         ]
         self.assertFalse(done[0]["ok"])
-        self.assertIn("нужно подтверждение", done[0]["message"])
+        self.assertIn("не закрыто", done[0]["message"])
 
     def test_remove_manual_app_deletes_record_and_selection(self) -> None:
         controller, app = self.make_manual_controller()
@@ -2632,19 +2667,6 @@ class ArchitectureTest(unittest.TestCase):
         source = Path(controller_module.__file__).read_text(encoding="utf-8")
         self.assertNotIn("import PySide6", source)
         self.assertNotIn("from PySide6", source)
-
-    def test_gui_does_not_contain_business_logic(self) -> None:
-        source = (Path(controller_module.__file__).parent / "gui.py").read_text(
-            encoding="utf-8"
-        )
-        for forbidden in (
-            "apply_actions",
-            "load_or_discover",
-            "from discovery",
-            "import storage",
-            "running_process_snapshot",
-        ):
-            self.assertNotIn(forbidden, source, f"gui.py не должен использовать {forbidden}")
 
     def test_gui_qt_does_not_contain_business_logic(self) -> None:
         source = (

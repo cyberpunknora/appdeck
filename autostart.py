@@ -1,4 +1,4 @@
-"""Автозагрузка App Opener при входе в Windows.
+"""Автозагрузка AppDeck при входе в Windows.
 
 Запись живёт в HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run
 текущего пользователя. Для выключения запись удаляется, а отметка
@@ -24,7 +24,7 @@ APPROVED_KEY = (
     r"Software\Microsoft\Windows\CurrentVersion\Explorer"
     r"\StartupApproved\Run"
 )
-VALUE_NAME = "App Opener"
+VALUE_NAME = "AppDeck"
 
 
 def build_command(
@@ -74,7 +74,7 @@ def is_registered() -> bool:
 
 
 def startup_approved_value() -> bytes | None:
-    """Значение StartupApproved\\Run для App Opener (Task Manager)."""
+    """Значение StartupApproved\\Run для AppDeck (Task Manager)."""
 
     if winreg is None:
         return None

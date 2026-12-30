@@ -1,8 +1,9 @@
-"""Локализация App Opener: каталоги ru/en, override-файл и плейсхолдеры.
+"""Локализация AppDeck: каталоги ru/en, override-файл и плейсхолдеры.
 
 Каталоги лежат в ``locales/ru.tsv`` и ``locales/en.tsv`` (UTF-8, колонки
 ``key`` и ``text``). Пользовательский override читается из
-``%APPDATA%\\apps-opener\\strings_override.tsv`` поверх активного языка.
+``%APPDATA%\\AppDeck\\strings_override.tsv`` поверх активного языка.
+Язык по умолчанию — системный (``system``) с запасным английским.
 Смена языка применяется при следующем запуске окна/приложения.
 """
 
@@ -15,20 +16,23 @@ import re
 from pathlib import Path
 from typing import Any
 
+from version import APP_DATA_DIR
+
 LOG = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
 LOCALES_DIR = BASE_DIR / "locales"
 SUPPORTED_LANGUAGES: tuple[str, ...] = ("ru", "en")
-DEFAULT_LANGUAGE = "ru"
+DEFAULT_LANGUAGE = "system"
 FALLBACK_LANGUAGE = "en"
+CATALOG_FALLBACK_LANGUAGE = "ru"
 OVERRIDE_FILENAME = "strings_override.tsv"
 OVERRIDE_PATH: Path | None = None
 
 _PLACEHOLDER_RE = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 
 _catalogs: dict[str, dict[str, str]] = {}
-_active_language = DEFAULT_LANGUAGE
+_active_language = FALLBACK_LANGUAGE
 _active_catalog: dict[str, str] = {}
 _override: dict[str, str] = {}
 _loaded = False
@@ -38,7 +42,7 @@ def default_override_path() -> Path:
     """Путь пользовательского override-файла рядом с данными приложения."""
 
     appdata = os.environ.get("APPDATA") or str(Path.home())
-    return Path(appdata) / "apps-opener" / OVERRIDE_FILENAME
+    return Path(appdata) / APP_DATA_DIR / OVERRIDE_FILENAME
 
 
 def _unescape(text: str) -> str:
@@ -140,7 +144,7 @@ def resolve_language(value: Any) -> str:
             return candidate
         if candidate == "system":
             return _system_language()
-    return DEFAULT_LANGUAGE
+    return FALLBACK_LANGUAGE
 
 
 def _system_language() -> str:
@@ -237,7 +241,7 @@ def tr(message_key: str, **kwargs: Any) -> str:
     if text is None:
         text = _active_catalog.get(message_key)
     if text is None:
-        text = _catalog_for(DEFAULT_LANGUAGE).get(message_key)
+        text = _catalog_for(CATALOG_FALLBACK_LANGUAGE).get(message_key)
     if text is None:
         text = message_key
     if not kwargs:
@@ -266,9 +270,10 @@ def trn(base_key: str, count: int, **kwargs: Any) -> str:
     key = f"{base_key}.{suffix}"
     if not _loaded:
         set_language(DEFAULT_LANGUAGE)
-    if key not in _override and key not in _active_catalog and key not in _catalog_for(DEFAULT_LANGUAGE):
+    fallback_catalog = _catalog_for(CATALOG_FALLBACK_LANGUAGE)
+    if key not in _override and key not in _active_catalog and key not in fallback_catalog:
         key = f"{base_key}.many"
-        if key not in _override and key not in _active_catalog and key not in _catalog_for(DEFAULT_LANGUAGE):
+        if key not in _override and key not in _active_catalog and key not in fallback_catalog:
             return tr(base_key, count=count, **kwargs)
     kwargs.pop("count", None)
     return tr(key, count=count, **kwargs)
